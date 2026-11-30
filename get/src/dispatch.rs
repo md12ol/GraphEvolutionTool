@@ -2557,6 +2557,14 @@ mod tests {
         let contents = std::fs::read_to_string(&path).expect("the results file was written");
         assert!(contents.contains(&format!("best_fitness = {}", result.best_fitness)));
         assert!(contents.contains(&result.best_genome_repr));
+        // An evolver that never declared a numbering writes 0-indexed.
+        assert!(
+            contents.contains(&format!(
+                "# nodes = {}\n# min_node_index = 0\n",
+                result.num_nodes
+            )),
+            "{contents}"
+        );
         for &(u, v, weight) in &result.best_edges {
             assert!(contents.contains(&format!("{u},{v},{weight}")));
         }
