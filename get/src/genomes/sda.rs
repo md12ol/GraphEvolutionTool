@@ -336,8 +336,8 @@ impl Genome for SdaGenome {
     type Context = SdaContext;
 
     /// Run the automaton for one character per upper-triangle vertex pair: the
-    /// character at output index `i` is the weight of the `i`-th pair in
-    /// row-major order, `(0,1), (0,2), ..., (0,n-1), (1,2), ...`.
+    /// character at output index `i` is the weight of the `i`-th pair in diagonal
+    /// order, `(0,1), (1,2), ..., (n-2,n-1)`, then `(0,2), (1,3), ..., (0,n-1)`.
     ///
     /// Panics unless this genome's alphabet (`num_chars`, the width of a
     /// transition/response row) is `context.max_edge_multiplicity` plus one:
@@ -363,9 +363,9 @@ impl Genome for SdaGenome {
         let output = self.run(context.init_state, output_len);
 
         let mut idx = 0;
-        for u in 0..context.num_nodes {
-            for v in (u + 1)..context.num_nodes {
-                graph.set_edge(u, v, output[idx] as u32);
+        for offset in 1..context.num_nodes {
+            for u in 0..(context.num_nodes - offset) {
+                graph.set_edge(u, u + offset, output[idx] as u32);
                 idx += 1;
             }
         }
@@ -487,17 +487,44 @@ mod tests {
     }
 
     #[test]
-    fn express_folds_the_run_into_the_upper_triangle_in_row_major_order() {
+    fn express_folds_the_run_into_the_upper_triangle_in_diagonal_order() {
         let genome = small_genome();
         // small_genome has a 2-char alphabet, so the matching cap is 1.
         let context = express_context(3, 1);
 
         let graph = genome.express(&context);
 
-        // run(0, 3) = [0, 0, 1] maps onto (0,1), (0,2), (1,2) in that order.
+        // run(0, 3) = [0, 0, 1] maps onto (0,1), (1,2), (0,2) in that order.
         assert_eq!(graph.weight(0, 1), 0);
-        assert_eq!(graph.weight(0, 2), 0);
-        assert_eq!(graph.weight(1, 2), 1);
+        assert_eq!(graph.weight(1, 2), 0);
+        assert_eq!(graph.weight(0, 2), 1);
+    }
+
+    #[test]
+    fn express_of_n_minus_one_ones_then_zeros_is_the_path_graph() {
+        // Emits 1 from states 0 to 2 and 0 from state 3 onward, whatever it reads.
+        let genome = SdaGenome {
+            init_char: 1,
+            transitions: vec![vec![1, 1], vec![2, 2], vec![3, 3], vec![3, 3]],
+            responses: vec![
+                vec![vec![1], vec![1]],
+                vec![vec![1], vec![1]],
+                vec![vec![1], vec![1]],
+                vec![vec![0], vec![0]],
+            ],
+            max_resp_len: 1,
+        };
+        let num_nodes = 5;
+        assert_eq!(genome.run(0, 10), vec![1, 1, 1, 1, 0, 0, 0, 0, 0, 0]);
+
+        let graph = genome.express(&express_context(num_nodes, 1));
+
+        for u in 0..num_nodes {
+            for v in (u + 1)..num_nodes {
+                let expected = if v == u + 1 { 1 } else { 0 };
+                assert_eq!(graph.weight(u, v), expected, "edge ({u},{v})");
+            }
+        }
     }
 
     #[test]
