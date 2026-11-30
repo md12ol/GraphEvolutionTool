@@ -6,8 +6,8 @@
 # Both entries need write access for the request to be made at all. Order does
 # not matter: every listed owner is requested, not just the last match.
 #
-# GET-claude cannot do this. CODEOWNERS is a paid feature on private
-# repositories, and that one is private on a free plan, so its pull requests
-# name a reviewer at creation time instead.
+# Do not copy this file to GET-claude: it would sit there and do nothing.
+# CODEOWNERS is a paid feature on private repositories, and that one is
+# private on a free plan.
 
 *  @md12ol @shorinbonsai
