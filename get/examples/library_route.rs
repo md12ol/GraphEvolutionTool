@@ -224,6 +224,7 @@ fn run_once(seed: u64) -> get::evolver::EvolutionOutcome<SdaGenome> {
     // 4. The strategy's own configuration, and the run.
     let strategy = GenerationalContext {
         num_generations: 200,
+        max_evaluations: None,
         elite_count: 1,
     };
     let fitness = Regularity { target_degree: 4 };

@@ -214,6 +214,7 @@ fn main() {
     // 6. The strategy's own configuration, and the run.
     let strategy = GenerationalContext {
         num_generations: 40,
+        max_evaluations: None,
         elite_count: 1,
     };
 

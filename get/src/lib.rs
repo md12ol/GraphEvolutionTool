@@ -1952,7 +1952,8 @@ mod tests {
     fn a_valid_config() -> PyConfig {
         PyConfig::new(
             PyEvolutionConfig::Generational {
-                num_generations: 500,
+                num_generations: Some(500),
+                max_evaluations: None,
                 elite_count: 1,
             },
             200,

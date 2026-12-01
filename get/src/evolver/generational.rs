@@ -106,6 +106,14 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
             type_context.elite_count,
             population.len(),
         );
+        if let Some(budget) = type_context.max_evaluations {
+            assert!(
+                budget >= population.len(),
+                "max_evaluations of {budget} cannot cover scoring the starting \
+                 population of {}",
+                population.len(),
+            );
+        }
 
         Self {
             shared,
@@ -135,6 +143,11 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
             .push(generation_stats(0, evaluations, &fitnesses));
 
         for generation in 1..=self.context.num_generations {
+            if let Some(budget) = self.context.max_evaluations
+                && evaluations + self.population.len() > budget
+            {
+                break;
+            }
             self.advance_generation(&fitnesses, &mut rng);
 
             let scored = express_and_score(&self.population, &self.shared.genome_context, fitness);
@@ -222,6 +235,7 @@ mod tests {
         };
         let context = GenerationalContext {
             num_generations,
+            max_evaluations: None,
             elite_count,
         };
         let population = values.iter().map(|&v| Val(v)).collect();
@@ -241,6 +255,7 @@ mod tests {
         };
         let context = GenerationalContext {
             num_generations,
+            max_evaluations: None,
             elite_count: 1,
         };
         let population = (0..size).map(|i| Walk(i + 20)).collect();
@@ -336,6 +351,22 @@ mod tests {
         assert_eq!(outcome.history[1].best_fitness, 2.0);
         assert_eq!(outcome.best_genome, Val(0));
         assert_eq!(outcome.best_fitness_engine, 2.0);
+    }
+
+    #[test]
+    fn a_budget_stops_the_run_before_the_generation_that_would_pass_it() {
+        // 50 fits the starting population and four generations of ten exactly,
+        // and 55 leaves the fifth, which would reach 60, unaffordable.
+        for (generations, budget, expected) in
+            [(usize::MAX, 50, 50), (usize::MAX, 55, 50), (2, 1000, 30)]
+        {
+            let mut evolver = walk_evolver(10, generations);
+            evolver.context.max_evaluations = Some(budget);
+            let outcome = evolver.run(&NodeCount, 9);
+
+            assert_eq!(outcome.evaluations, expected, "budget {budget}");
+            assert_eq!(outcome.history.len(), expected / 10);
+        }
     }
 
     #[test]

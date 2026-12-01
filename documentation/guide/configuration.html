@@ -58,17 +58,25 @@
 <table>
   <thead><tr><th><code>type</code></th><th>Key</th><th>Default</th><th>What it does</th></tr></thead>
   <tbody>
-    <tr><td rowspan="2"><code>"generational"</code></td>
-        <td><code>num_generations</code></td><td>required</td>
+    <tr><td rowspan="3"><code>"generational"</code></td>
+        <td><code>num_generations</code></td><td>required, or <code>max_evaluations</code></td>
         <td>Whole-population replacements to run.</td></tr>
+    <tr><td><code>max_evaluations</code></td><td>required, or <code>num_generations</code></td>
+        <td>A budget in fitness evaluations, in place of <code>num_generations</code>. The run
+            stops before the generation that would pass it, so it never goes over. Must be at
+            least <code>population_size</code>.</td></tr>
     <tr><td><code>elite_count</code></td><td><code>1</code></td>
         <td>Best individuals carried forward untouched each generation. Must be
             <b>less than</b> <code>population_size</code>; equal would mean nothing ever
             changes.</td></tr>
-    <tr><td rowspan="2"><code>"steady_state"</code></td>
-        <td><code>num_mating_events</code></td><td>required</td>
+    <tr><td rowspan="3"><code>"steady_state"</code></td>
+        <td><code>num_mating_events</code></td><td>required, or <code>max_evaluations</code></td>
         <td>Single breeding events to run. One event touches one scope, not the whole
             population.</td></tr>
+    <tr><td><code>max_evaluations</code></td><td>required, or <code>num_mating_events</code></td>
+        <td>A budget in fitness evaluations, in place of <code>num_mating_events</code>. The
+            starting population costs <code>population_size</code> and each event two more; the
+            run stops before the event that would pass the budget.</td></tr>
     <tr><td><code>replacement</code></td><td><code>{ type = "worst" }</code></td>
         <td>Who the children overwrite. See <a href="new-replacement.html">Add a Replacement
             Policy</a> for the axis. <code>worst</code> is what makes steady-state self-elitist;

@@ -57,6 +57,9 @@ pub struct SharedEvolutionContext<G: Genome> {
 pub struct GenerationalContext {
     /// Number of generations to evolve.
     pub num_generations: usize,
+    /// Evaluation budget: the run stops before the generation that would pass
+    /// it, or at `num_generations`, whichever comes first.
+    pub max_evaluations: Option<usize>,
     /// Number of best individuals copied unchanged into each next generation.
     pub elite_count: usize,
 }
@@ -65,6 +68,9 @@ pub struct GenerationalContext {
 pub struct SteadyStateContext {
     /// Number of mate-and-replace events to perform.
     pub num_mating_events: usize,
+    /// Evaluation budget: the run stops before the mating event that would pass
+    /// it, or at `num_mating_events`, whichever comes first.
+    pub max_evaluations: Option<usize>,
     /// Which members of the scope a mating event's children overwrite.
     pub replacement: Replacement,
 }

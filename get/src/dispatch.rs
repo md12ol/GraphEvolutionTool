@@ -564,12 +564,16 @@ fn run_strategy<G: Genome, F: Fitness>(
     };
 
     match &config.evolution {
+        // Validation leaves exactly one of each strategy's count and
+        // `max_evaluations` set, so a missing count never binds.
         EvolutionConfig::Generational {
             num_generations,
+            max_evaluations,
             elite_count,
         } => {
             let type_context = GenerationalContext {
-                num_generations: *num_generations,
+                num_generations: num_generations.unwrap_or(usize::MAX),
+                max_evaluations: *max_evaluations,
                 elite_count: *elite_count,
             };
             let mut evolver = GenerationalEvolver::new(shared, type_context, population);
@@ -577,10 +581,12 @@ fn run_strategy<G: Genome, F: Fitness>(
         }
         EvolutionConfig::SteadyState {
             num_mating_events,
+            max_evaluations,
             replacement: replacement_config,
         } => {
             let type_context = SteadyStateContext {
-                num_mating_events: *num_mating_events,
+                num_mating_events: num_mating_events.unwrap_or(usize::MAX),
+                max_evaluations: *max_evaluations,
                 replacement: replacement(replacement_config),
             };
             let mut evolver = SteadyStateEvolver::new(shared, type_context, population);

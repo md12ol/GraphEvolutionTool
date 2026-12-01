@@ -102,6 +102,11 @@ impl<G: Genome> SteadyStateEvolver<G> {
         let log_interval = self.population.len();
 
         for event in 1..=self.context.num_mating_events {
+            if let Some(budget) = self.context.max_evaluations
+                && self.evaluations + REPLACED_PER_EVENT > budget
+            {
+                break;
+            }
             self.mating_event(fitness, fitnesses, rng);
 
             if event % log_interval == 0 {
@@ -156,6 +161,14 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
                  distinct individuals cannot be drawn",
                 population.len(),
                 size,
+            );
+        }
+        if let Some(budget) = type_context.max_evaluations {
+            assert!(
+                budget >= population.len(),
+                "max_evaluations of {budget} cannot cover scoring the starting \
+                 population of {}",
+                population.len(),
             );
         }
 
@@ -225,6 +238,7 @@ mod tests {
         };
         let context = SteadyStateContext {
             num_mating_events: 0,
+            max_evaluations: None,
             replacement: Replacement::Worst,
         };
 
@@ -247,6 +261,7 @@ mod tests {
         };
         let context = SteadyStateContext {
             num_mating_events: events,
+            max_evaluations: None,
             replacement: Replacement::Worst,
         };
         let population = (0..size).map(|i| Walk(i + 20)).collect();
@@ -379,6 +394,7 @@ mod tests {
         };
         let context = SteadyStateContext {
             num_mating_events: 0,
+            max_evaluations: None,
             replacement: Replacement::Worst,
         };
         SteadyStateEvolver::new(shared, context, (0..10).map(Val).collect());
@@ -398,6 +414,7 @@ mod tests {
         };
         let context = SteadyStateContext {
             num_mating_events: 0,
+            max_evaluations: None,
             replacement: Replacement::Worst,
         };
         SteadyStateEvolver::new(shared, context, (0..3).map(Val).collect());
@@ -439,6 +456,29 @@ mod tests {
             }
         }
         assert!(!histories_match, "two seeds produced identical histories");
+    }
+
+    /// The run must finish at or under the budget, and close enough to it that
+    /// two population sizes given one budget have spent the same effort.
+    #[test]
+    fn a_budget_stops_the_run_before_the_event_that_would_pass_it() {
+        // An exact fit, which a stop one event early misses, and a budget one
+        // over it, which a stop one event late passes.
+        for (size, events, budget, expected) in [
+            (250, usize::MAX, 5000, 5000),
+            (1000, usize::MAX, 5001, 5000),
+            // The count binds first when it is the smaller limit.
+            (10, 5, 1000, 20),
+        ] {
+            let mut evolver = walk_evolver(size, events);
+            evolver.context.max_evaluations = Some(budget);
+            let outcome = evolver.run(&NodeCount, 9);
+
+            assert_eq!(
+                outcome.evaluations, expected,
+                "population {size}, budget {budget}"
+            );
+        }
     }
 
     #[test]
