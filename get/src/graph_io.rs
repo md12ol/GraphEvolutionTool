@@ -9,6 +9,9 @@
 //! `highest index + 1`, so a count taken from the data is short by exactly the
 //! nodes hardest to notice, and short silently.
 //!
+//! An optional `# patient_zero = N` names the node a run's epidemics started
+//! from, in the same numbering as the rows, so it is shifted with them.
+//!
 //! **Everything is validated before anything is built**, because
 //! [`Graph::set_edge`](crate::graph::Graph::set_edge) absorbs the failures this
 //! module reports — returning early on a bad endpoint or a self-loop, clamping
@@ -34,6 +37,9 @@ pub struct EdgeFile {
     pub source: String,
     /// The node count from the file's `# nodes = N` header.
     pub num_nodes: usize,
+    /// The node from the file's `# patient_zero = N` header, shifted to
+    /// 0-indexing like the edges. `None` when the file has no such header.
+    pub patient_zero: Option<usize>,
 }
 
 impl EdgeFile {
@@ -78,6 +84,13 @@ pub enum RowProblem {
     NodeCountBelowIndices { declared: usize, needed: usize },
     /// A `# nodes` header above the count this run allows. Carries both.
     NodeCountAboveCap { declared: usize, cap: usize },
+    /// A `# patient_zero` header whose value is not a whole number.
+    NonNumericPatientZero,
+    /// A second `# patient_zero` header. Carries the line the first one was on.
+    RepeatedPatientZero { first: usize },
+    /// A `# patient_zero` header naming a node outside the file's own
+    /// `# nodes` range. Carries the index and the range it missed.
+    PatientZeroOutOfRange { index: i64, low: i64, high: i64 },
 }
 
 impl std::fmt::Display for RowProblem {
@@ -133,6 +146,22 @@ impl std::fmt::Display for RowProblem {
                 "the `# nodes` header says {declared}, above the {cap} this run allows; \
                  an index that high is rejected row by row, and a header claiming one \
                  is rejected for the same reason"
+            ),
+            RowProblem::NonNumericPatientZero => write!(
+                f,
+                "the `# patient_zero` header is not a whole number; write it as \
+                 `# patient_zero = 0`"
+            ),
+            RowProblem::RepeatedPatientZero { first } => write!(
+                f,
+                "a second `# patient_zero` header, line {first} having already given \
+                 one; a run has one patient zero, so two is a contradiction rather than \
+                 an override"
+            ),
+            RowProblem::PatientZeroOutOfRange { index, low, high } => write!(
+                f,
+                "the `# patient_zero` header names node {index}, outside this file's \
+                 {low}..={high}; patient zero must be a node of the graph"
             ),
         }
     }
@@ -318,6 +347,7 @@ pub fn parse_edge_list(
     let mut parsed: Vec<SourcedEdge> = Vec::new();
     let mut warnings = Vec::new();
     let mut declared_nodes: Option<(usize, usize)> = None;
+    let mut declared_patient_zero: Option<(i64, usize)> = None;
 
     for (index, raw_line) in text.lines().enumerate() {
         let line = index + 1;
@@ -327,7 +357,28 @@ pub fn parse_edge_list(
         }
 
         if let Some(comment) = trimmed.strip_prefix('#') {
-            let Some(value) = node_count_header(comment) else {
+            if let Some(value) = header_value(comment, "patient_zero") {
+                let Ok(node) = value.trim().parse::<i64>() else {
+                    return Err(GraphLoadError::Row {
+                        path: source.to_string(),
+                        line,
+                        problem: RowProblem::NonNumericPatientZero,
+                    });
+                };
+
+                if let Some((_, first)) = declared_patient_zero {
+                    return Err(GraphLoadError::Row {
+                        path: source.to_string(),
+                        line,
+                        problem: RowProblem::RepeatedPatientZero { first },
+                    });
+                }
+
+                declared_patient_zero = Some((node, line));
+                continue;
+            }
+
+            let Some(value) = header_value(comment, "nodes") else {
                 continue;
             };
 
@@ -468,6 +519,23 @@ pub fn parse_edge_list(
         });
     }
 
+    let mut patient_zero = None;
+    if let Some((node, line)) = declared_patient_zero {
+        let last = min_node_index + count as i64 - 1;
+        if node < min_node_index || node > last {
+            return Err(GraphLoadError::Row {
+                path: source.to_string(),
+                line,
+                problem: RowProblem::PatientZeroOutOfRange {
+                    index: node,
+                    low: min_node_index,
+                    high: last,
+                },
+            });
+        }
+        patient_zero = Some((node - min_node_index) as usize);
+    }
+
     let (edges, duplicates) = canonicalize(&parsed, min_node_index);
     warnings.extend(duplicates);
 
@@ -476,17 +544,19 @@ pub fn parse_edge_list(
         warnings,
         source: source.to_string(),
         num_nodes: count,
+        patient_zero,
     })
 }
 
-/// The value of a `# nodes = N` header, or `None` for any other comment.
+/// The value of a `# <key> = N` header, or `None` for any other comment.
 ///
 /// `comment` is what followed the `#`. The key is matched case-insensitively
 /// and the `=` is required, so `# nodes: 5` and `# 200 nodes` are prose: they
-/// are skipped, and the file then fails as though it stated no count.
-fn node_count_header(comment: &str) -> Option<&str> {
+/// are skipped, and a file whose count is written that way fails as though it
+/// stated none.
+fn header_value<'a>(comment: &'a str, wanted: &str) -> Option<&'a str> {
     let (key, value) = comment.split_once('=')?;
-    if key.trim().eq_ignore_ascii_case("nodes") {
+    if key.trim().eq_ignore_ascii_case(wanted) {
         Some(value)
     } else {
         None
@@ -622,6 +692,7 @@ mod tests {
 
         assert_eq!(loaded.edges, vec![(0, 1, 1), (1, 2, 3)]);
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.patient_zero, None);
     }
 
     #[test]
@@ -665,7 +736,7 @@ mod tests {
     /// is not a header must not be half-read, or a provenance note becomes a
     /// silent resize.
     #[test]
-    fn comments_are_skipped_and_only_the_nodes_key_is_read() {
+    fn comments_are_skipped_and_only_header_keys_are_read() {
         let loaded =
             parse_raw("# converted from MUTAG\n#NODES=7\n0,1,1\n# trailing note\n").expect("valid");
 
@@ -680,20 +751,27 @@ mod tests {
         ));
     }
 
-    /// The header is a count, not an index, so `min_node_index` must not touch
-    /// it. A 1-indexed file of 5 nodes says 5, not 6 — and shifting it would be
-    /// the kind of off-by-one that produces a valid-looking graph.
+    /// The node count is a count and must not be shifted: a 1-indexed file of
+    /// 5 nodes says 5, not 6. Patient zero is an index and must be, or it
+    /// names a different node from the rows beside it.
     #[test]
-    fn the_node_count_is_not_shifted_by_min_node_index() {
-        let loaded = parse_edge_list("# nodes = 5\n1,2,1\n2,3,1\n", "test", 10, 3, 1)
-            .expect("a 1-indexed file that states five nodes");
+    fn the_node_count_is_not_shifted_by_min_node_index_and_patient_zero_is() {
+        let loaded = parse_edge_list(
+            "# nodes = 5\n# patient_zero = 5\n1,2,1\n2,3,1\n",
+            "test",
+            10,
+            3,
+            1,
+        )
+        .expect("a 1-indexed file that states five nodes");
 
         assert_eq!(loaded.num_nodes, 5);
         assert_eq!(loaded.edges, vec![(0, 1, 1), (1, 2, 1)]);
+        assert_eq!(loaded.patient_zero, Some(4));
     }
 
     #[test]
-    fn a_malformed_or_repeated_node_count_is_rejected() {
+    fn a_malformed_or_repeated_header_is_rejected() {
         assert_eq!(
             problem(parse_raw("# nodes = many\n0,1,1\n")),
             (1, RowProblem::NonNumericNodeCount)
@@ -705,6 +783,28 @@ mod tests {
         assert_eq!(
             problem(parse_raw("# nodes = 5\n0,1,1\n# nodes = 6\n")),
             (3, RowProblem::RepeatedNodeCount { first: 1 })
+        );
+        assert_eq!(
+            problem(parse_raw("# nodes = 5\n# patient_zero = first\n0,1,1\n")),
+            (2, RowProblem::NonNumericPatientZero)
+        );
+        assert_eq!(
+            problem(parse_raw(
+                "# patient_zero = 1\n# nodes = 5\n0,1,1\n# patient_zero = 1\n"
+            )),
+            (4, RowProblem::RepeatedPatientZero { first: 1 })
+        );
+        // Checked against the file's own count, not the caller's cap of 10.
+        assert_eq!(
+            problem(parse_raw("# nodes = 5\n# patient_zero = 5\n0,1,1\n")),
+            (
+                2,
+                RowProblem::PatientZeroOutOfRange {
+                    index: 5,
+                    low: 0,
+                    high: 4,
+                }
+            )
         );
     }
 
@@ -1073,6 +1173,19 @@ mod tests {
             &["18"],
         );
         contains_all(&RowProblem::NonNumeric("weight").to_string(), &["weight"]);
+        contains_all(
+            &RowProblem::RepeatedPatientZero { first: 23 }.to_string(),
+            &["23"],
+        );
+        contains_all(
+            &RowProblem::PatientZeroOutOfRange {
+                index: 64,
+                low: 3,
+                high: 57,
+            }
+            .to_string(),
+            &["64", "3", "57"],
+        );
 
         // A rejected row reports where it was and keeps the problem's own
         // words, rather than replacing them with a summary of its own.
