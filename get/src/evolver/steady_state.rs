@@ -38,6 +38,7 @@ pub struct SteadyStateEvolver<G: Genome> {
     population: Vec<G>,
     history: Vec<GenerationStats>,
     scope_buffer: Vec<usize>,
+    evaluations: usize,
 }
 
 impl<G: Genome> SteadyStateEvolver<G> {
@@ -71,6 +72,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
 
         let children = [first, second];
         let (_, scores) = express_and_score(&children, &self.shared.genome_context, fitness);
+        self.evaluations += children.len();
 
         let worst =
             self.context
@@ -103,7 +105,8 @@ impl<G: Genome> SteadyStateEvolver<G> {
             self.mating_event(fitness, fitnesses, rng);
 
             if event % log_interval == 0 {
-                self.history.push(generation_stats(event, fitnesses));
+                self.history
+                    .push(generation_stats(event, self.evaluations, fitnesses));
             }
         }
     }
@@ -122,6 +125,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
             direction,
             best_genome,
             history: std::mem::take(&mut self.history),
+            evaluations: self.evaluations,
         }
     }
 }
@@ -161,6 +165,7 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
             population,
             history: Vec::new(),
             scope_buffer: Vec::new(),
+            evaluations: 0,
         }
     }
 
@@ -169,9 +174,11 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
 
         let (_, mut fitnesses) =
             express_and_score(&self.population, &self.shared.genome_context, fitness);
+        self.evaluations = fitnesses.len();
 
         self.history.clear();
-        self.history.push(generation_stats(0, &fitnesses));
+        self.history
+            .push(generation_stats(0, self.evaluations, &fitnesses));
 
         self.evolve(fitness, &mut fitnesses, &mut rng);
         self.outcome(&fitnesses, fitness.direction())
@@ -450,7 +457,10 @@ mod tests {
             // at 0 for the population before any breeding.
             for (row, i) in outcome.history.iter().zip(0..) {
                 assert_eq!(row.iteration, i * population_size);
+                // The starting population, then two children per event.
+                assert_eq!(row.evaluations, population_size + 2 * row.iteration);
             }
+            assert_eq!(outcome.evaluations, population_size + 2 * events);
         }
     }
 

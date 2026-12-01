@@ -86,6 +86,8 @@ pub struct GenerationStats {
     /// *sample* deviation (divides by `n - 1`) rather than `std_dev`'s
     /// population deviation (divides by `n`). Zero when `n == 1`, never `NaN`.
     pub ci_95: f64,
+    /// Individuals scored from the start of the run up to this row.
+    pub evaluations: usize,
 }
 
 /// The result of an evolution run.
@@ -102,6 +104,8 @@ pub struct EvolutionOutcome<G: Genome> {
     pub direction: Direction,
     /// One row per logged iteration, engine-oriented like `best_fitness_engine`.
     pub history: Vec<GenerationStats>,
+    /// Individuals scored over the whole run, the starting population included.
+    pub evaluations: usize,
 }
 
 /// A genetic-algorithm evolution strategy over genome type `G`.

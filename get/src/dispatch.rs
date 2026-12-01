@@ -58,6 +58,8 @@ pub(crate) struct ErasedOutcome {
     pub best_genome_repr: String,
     /// The convergence log, one row per logged iteration.
     pub history: Vec<GenerationStats>,
+    /// Individuals scored over the whole run.
+    pub evaluations: usize,
 }
 
 /// The node index a reference file may not exceed, whatever the run's own
@@ -624,6 +626,7 @@ fn erase<G: Genome>(outcome: EvolutionOutcome<G>) -> ErasedOutcome {
             mean_fitness: direction.orient(row.mean_fitness),
             std_dev: row.std_dev,
             ci_95: row.ci_95,
+            evaluations: row.evaluations,
         });
     }
 
@@ -633,6 +636,7 @@ fn erase<G: Genome>(outcome: EvolutionOutcome<G>) -> ErasedOutcome {
         num_nodes: outcome.best_graph.num_nodes,
         best_genome_repr: outcome.best_genome.print(),
         history,
+        evaluations: outcome.evaluations,
     }
 }
 
@@ -2452,8 +2456,10 @@ mod tests {
         // `num_mating_events / population_size + 1` under steady-state.
         // `GENERATIONAL` and `STEADY_STATE` are `runnable`'s fixtures:
         // population_size 6, num_generations 3, num_mating_events 12 — 4 and
-        // 3 rows respectively.
-        for (evolution, expected_rows) in [(GENERATIONAL, 4), (STEADY_STATE, 3)] {
+        // 3 rows respectively, and 6 * 4 and 6 + 2 * 12 evaluations.
+        for (evolution, expected_rows, expected_evaluations) in
+            [(GENERATIONAL, 4, 24), (STEADY_STATE, 3, 30)]
+        {
             let mut evolver = GraphEvolver {
                 config: runnable(evolution, EDGE_EDIT),
                 fitness_function: None,
@@ -2468,6 +2474,7 @@ mod tests {
             )
             .expect("one run returns exactly one result");
             assert_eq!(result.history.len(), expected_rows);
+            assert_eq!(result.evaluations, expected_evaluations);
 
             let path = std::env::temp_dir().join(format!(
                 "get_save_logs_test_{}_{expected_rows}.csv",
@@ -2483,7 +2490,7 @@ mod tests {
             let lines: Vec<&str> = contents.lines().collect();
             assert_eq!(
                 lines[0],
-                "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index",
+                "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations",
             );
             assert_eq!(
                 lines.len(),
@@ -2492,7 +2499,7 @@ mod tests {
             );
             for line in &lines[1..] {
                 let fields: Vec<&str> = line.split(',').collect();
-                assert_eq!(fields.len(), 7);
+                assert_eq!(fields.len(), 8);
                 assert_eq!(fields[5], "3", "seed column carries the run's seed");
                 assert_eq!(fields[6], "0", "run_index column is the hard 0");
             }

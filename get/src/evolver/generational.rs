@@ -74,6 +74,7 @@ impl<G: Genome> GenerationalEvolver<G> {
         mut graphs: Vec<Graph>,
         fitnesses: &[f64],
         direction: Direction,
+        evaluations: usize,
     ) -> EvolutionOutcome<G> {
         let best = best_index(fitnesses);
 
@@ -83,6 +84,7 @@ impl<G: Genome> GenerationalEvolver<G> {
             best_fitness_engine: fitnesses[best],
             direction,
             history: std::mem::take(&mut self.history),
+            evaluations,
         }
     }
 }
@@ -126,9 +128,11 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
 
         let (mut graphs, mut fitnesses) =
             express_and_score(&self.population, &self.shared.genome_context, fitness);
+        let mut evaluations = fitnesses.len();
 
         self.history.clear();
-        self.history.push(generation_stats(0, &fitnesses));
+        self.history
+            .push(generation_stats(0, evaluations, &fitnesses));
 
         for generation in 1..=self.context.num_generations {
             self.advance_generation(&fitnesses, &mut rng);
@@ -136,11 +140,13 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
             let scored = express_and_score(&self.population, &self.shared.genome_context, fitness);
             graphs = scored.0;
             fitnesses = scored.1;
+            evaluations += fitnesses.len();
 
-            self.history.push(generation_stats(generation, &fitnesses));
+            self.history
+                .push(generation_stats(generation, evaluations, &fitnesses));
         }
 
-        self.outcome(graphs, &fitnesses, fitness.direction())
+        self.outcome(graphs, &fitnesses, fitness.direction(), evaluations)
     }
 }
 
@@ -345,7 +351,10 @@ mod tests {
             );
             for (row, i) in outcome.history.iter().zip(0..) {
                 assert_eq!(row.iteration, i);
+                // Every generation rescores the whole population, elites included.
+                assert_eq!(row.evaluations, 10 * (i + 1));
             }
+            assert_eq!(outcome.evaluations, 10 * (generations + 1));
             // Row 0 is the population before any breeding: Walk(20..30), so the
             // best expresses 21 nodes.
             assert_eq!(outcome.history[0].best_fitness, 21.0);

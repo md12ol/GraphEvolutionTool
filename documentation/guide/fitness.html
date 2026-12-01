@@ -428,12 +428,14 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
   iteration 0, so the two share an axis.
 </p>
 
-<pre><code class="language-text" data-no-tint>iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index</code></pre>
+<pre><code class="language-text" data-no-tint>iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations</code></pre>
 
 <p>
   <code>seed</code> and <code>run_index</code> repeat on every row so that replicate logs can be
   concatenated into one file and still be separated, with no naming convention and no
-  parse-the-filename step in whatever plots them.
+  parse-the-filename step in whatever plots them. <code>evaluations</code> is the number of
+  individuals scored since the run began, the starting population included, so runs of different
+  population sizes can be plotted against the same budget.
 </p>
 
 <div class="note">

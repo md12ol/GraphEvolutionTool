@@ -196,7 +196,8 @@ output/20260821-141233-7/config.toml</code></pre>
 <p>
   <code>run_log.csv</code> has a header row and one row per logged iteration:
   <code>iteration</code>, <code>best_fitness</code>, <code>mean_fitness</code>,
-  <code>std_dev</code>, <code>ci_95</code>, and the seed and replicate index the row came from.
+  <code>std_dev</code>, <code>ci_95</code>, the seed and replicate index the row came from, and
+  <code>evaluations</code>, the individuals scored so far.
 </p>
 
 <pre><code class="language-bash"># best-of-run per replicate, across a --runs sweep

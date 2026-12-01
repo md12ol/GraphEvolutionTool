@@ -604,6 +604,10 @@ class RunResult:
         """
         ...
     @property
+    def evaluations(self) -> int:
+        """Individuals scored over the whole run, the starting population included."""
+        ...
+    @property
     def history(self) -> list[GenerationStats]:
         """The convergence log, one row per logged iteration."""
         ...
@@ -663,6 +667,10 @@ class GenerationStats:
         **sample** deviation, dividing by `n - 1` — not `std_dev` beside it.
         Zero for a population of one, never `NaN`.
         """
+        ...
+    @property
+    def evaluations(self) -> int:
+        """Individuals scored from the start of the run up to this row."""
         ...
     @property
     def iteration(self) -> int:
