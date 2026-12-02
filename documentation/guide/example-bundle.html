@@ -1722,6 +1722,9 @@ if __name__ == &quot;__main__&quot;:
 One required argument, the graph file. With a second, that is where the image
 goes; without one it is the input path with its extension replaced by `.png`.
 
+A file carrying `# patient_zero = N` has that node drawn in red with a dark
+ring, so the node a run&#x27;s epidemics started from can be found at a glance.
+
 **Standard library only, like everything else in `tools/`.** No matplotlib, no
 networkx, no install step. The PNG is encoded here with `zlib` and the layout
 is a plain force-directed one, so this runs on the same bare interpreter that
@@ -1759,6 +1762,8 @@ BACKGROUND = (255, 255, 255)
 EDGE_COLOUR = (150, 160, 175)
 NODE_FILL = (40, 90, 160)
 NODE_EDGE = (255, 255, 255)
+PATIENT_ZERO_FILL = (215, 45, 40)
+PATIENT_ZERO_RING = (30, 30, 30)
 
 NODE_RADIUS = 9  # in output pixels, before supersampling
 LAYOUT_ITERATIONS = 300
@@ -1773,8 +1778,15 @@ def read_graph(path):
     no edges is invisible to the edge rows, so a count taken from them is short
     by exactly the nodes hardest to notice.
     &quot;&quot;&quot;
+    num_nodes, edges, _ = read_graph_with_patient_zero(path)
+    return num_nodes, edges
+
+
+def read_graph_with_patient_zero(path):
+    &quot;&quot;&quot;`read_graph`&#x27;s pair plus the `# patient_zero = N` node, or `None` without one.&quot;&quot;&quot;
     num_nodes = None
     edges = []
+    patient_zero = None
 
     with open(path, encoding=&quot;utf-8&quot;) as handle:
         for number, raw in enumerate(handle, start=1):
@@ -1784,7 +1796,19 @@ def read_graph(path):
 
             if line.startswith(&quot;#&quot;):
                 body = line[1:].strip()
-                if body.lower().startswith(&quot;nodes&quot;):
+                key, equals, value = body.partition(&quot;=&quot;)
+                if equals and key.strip().lower() == &quot;patient_zero&quot;:
+                    if patient_zero is not None:
+                        raise SystemExit(
+                            f&quot;{path}:{number}: a second &#x27;# patient_zero&#x27; header&quot;
+                        )
+                    try:
+                        patient_zero = int(value.strip())
+                    except ValueError:
+                        raise SystemExit(
+                            f&quot;{path}:{number}: could not read a patient zero from {line!r}&quot;
+                        )
+                elif body.lower().startswith(&quot;nodes&quot;):
                     _, _, value = body.partition(&quot;=&quot;)
                     try:
                         num_nodes = int(value.strip())
@@ -1818,7 +1842,12 @@ def read_graph(path):
                 &quot;is 1-indexed, the header and the indices disagree.&quot;
             )
 
-    return num_nodes, edges
+    if patient_zero is not None and not 0 &lt;= patient_zero &lt; num_nodes:
+        raise SystemExit(
+            f&quot;{path}: patient zero {patient_zero} is outside 0..{num_nodes - 1}.&quot;
+        )
+
+    return num_nodes, edges, patient_zero
 
 
 def layout(num_nodes, edges):
@@ -1995,7 +2024,7 @@ def write_png(path, size, pixels):
         handle.write(chunk(b&quot;IEND&quot;, b&quot;&quot;))
 
 
-def draw(num_nodes, edges, positions):
+def draw(num_nodes, edges, positions, patient_zero=None):
     scale = SIZE * SUPERSAMPLE
     margin = MARGIN * SUPERSAMPLE
     usable = scale - 2 * margin
@@ -2025,6 +2054,12 @@ def draw(num_nodes, edges, positions):
         canvas.disc(x, y, radius, NODE_EDGE)
         canvas.disc(x, y, radius - SUPERSAMPLE, NODE_FILL)
 
+    # Drawn last and larger, so no neighbouring node can cover it.
+    if patient_zero is not None:
+        x, y = to_pixels(positions[patient_zero])
+        canvas.disc(x, y, radius + 3 * SUPERSAMPLE, PATIENT_ZERO_RING)
+        canvas.disc(x, y, radius, PATIENT_ZERO_FILL)
+
     return canvas.downsample(SUPERSAMPLE)
 
 
@@ -2036,16 +2071,17 @@ def main(argv):
     source = argv[1]
     destination = argv[2] if len(argv) == 3 else os.path.splitext(source)[0] + &quot;.png&quot;
 
-    num_nodes, edges = read_graph(source)
+    num_nodes, edges, patient_zero = read_graph_with_patient_zero(source)
     positions = layout(num_nodes, edges)
-    size, pixels = draw(num_nodes, edges, positions)
+    size, pixels = draw(num_nodes, edges, positions, patient_zero)
 
     parent = os.path.dirname(destination)
     if parent:
         os.makedirs(parent, exist_ok=True)
     write_png(destination, size, pixels)
 
-    print(f&quot;{source}: {num_nodes} nodes, {len(edges)} edges -&gt; {destination}&quot;)
+    marked = &quot;&quot; if patient_zero is None else f&quot;, patient zero {patient_zero} marked&quot;
+    print(f&quot;{source}: {num_nodes} nodes, {len(edges)} edges{marked} -&gt; {destination}&quot;)
     return 0
 
 
