@@ -217,6 +217,11 @@
     <tr><td><code>transition_vs_response_rate</code></td><td><code>0.5</code></td>
         <td>Given the tables are targeted, the split between transitions and responses. In
             <code>[0, 1]</code>.</td></tr>
+    <tr><td><code>zero_probability</code></td><td>unset</td>
+        <td>Chance each response character of a new random SDA starts as <code>0</code>; otherwise
+            it is uniform over <code>1..=max_edge_multiplicity</code>. Unset, every character is
+            uniform over the whole alphabet. Creation only: mutation and <code>init_char</code>
+            stay uniform. In <code>[0, 1]</code>.</td></tr>
     <tr><td><code>mutation</code></td><td><code>{ type = "redraw_one" }</code></td>
         <td>Which mutation operator applies.</td></tr>
   </tbody>

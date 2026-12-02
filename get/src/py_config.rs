@@ -250,6 +250,7 @@ pub enum PyGenomeConfig {
         init_char_mutation_rate = None,
         transition_vs_response_rate = None,
         mutation = None,
+        zero_probability = None,
     ))]
     Sda {
         num_states: usize,
@@ -264,6 +265,10 @@ pub enum PyGenomeConfig {
         transition_vs_response_rate: Option<f64>,
         /// Which mutation the run applies; omitted, the default one.
         mutation: Option<PySdaMutationConfig>,
+        /// Chance each response character of a new random SDA starts as 0,
+        /// otherwise uniform over the non-zero characters; omitted, uniform
+        /// over the whole alphabet. Mutation is never biased.
+        zero_probability: Option<f64>,
     },
     // ADD A GENOME STEP 7 — the Python-side variant, if the representation should
     // be selectable from Python, plus its arm in `to_toml_value` below writing
@@ -473,6 +478,7 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "init_state" => Some("config.genome.init_state"),
         "init_char_mutation_rate" => Some("config.genome.init_char_mutation_rate"),
         "transition_vs_response_rate" => Some("config.genome.transition_vs_response_rate"),
+        "zero_probability" => Some("config.genome.zero_probability"),
         // ADD A GENOME STEP 7 — one line per field step 4's validation names, or a
         // Python caller gets an error naming a TOML field they never wrote.
         //
@@ -821,6 +827,7 @@ impl PyGenomeConfig {
                 init_char_mutation_rate,
                 transition_vs_response_rate,
                 mutation,
+                zero_probability,
             } => {
                 table.insert("type".to_string(), Value::String("sda".to_string()));
                 table.insert(
@@ -845,6 +852,9 @@ impl PyGenomeConfig {
                         "transition_vs_response_rate".to_string(),
                         Value::Float(*rate),
                     );
+                }
+                if let Some(probability) = zero_probability {
+                    table.insert("zero_probability".to_string(), Value::Float(*probability));
                 }
                 if let Some(mutation) = mutation {
                     table.insert("mutation".to_string(), mutation.to_toml_value());
@@ -1155,6 +1165,7 @@ mod tests {
             init_char_mutation_rate: Some(0.1),
             transition_vs_response_rate: Some(0.25),
             mutation: None,
+            zero_probability: Some(0.9),
         };
         config.max_edge_multiplicity = 5;
 
@@ -1186,6 +1197,7 @@ mod tests {
                 init_state,
                 init_char_mutation_rate,
                 transition_vs_response_rate,
+                zero_probability,
                 mutation,
             }) => {
                 assert_eq!(mutation, SdaMutationConfig::RedrawOne);
@@ -1194,6 +1206,7 @@ mod tests {
                 assert_eq!(init_state, 3);
                 assert_eq!(init_char_mutation_rate, 0.1);
                 assert_eq!(transition_vs_response_rate, 0.25);
+                assert_eq!(zero_probability, Some(0.9));
             }
             other => panic!("expected sda, got {other:?}"),
         }

@@ -220,7 +220,7 @@ applies, so a file this page hands you loads.</p>
           is a legal edge weight.</p>
 
           <details class="cb-adv">
-            <summary>Start state and mutation rates <span class="sum-note">all default, omitted unless changed</span></summary>
+            <summary>Start state, mutation rates and zero bias <span class="sum-note">all default, omitted unless changed</span></summary>
             <div class="cb-adv-body">
               <div class="cb-grid2">
                 <div class="cb-field">
@@ -234,10 +234,17 @@ applies, so a file this page hands you loads.</p>
                   <p class="cb-hint" data-hint="init_char_mutation_rate">Chance a mutation redraws the first character instead.</p>
                 </div>
               </div>
-              <div class="cb-field" style="max-width:20rem">
-                <label class="cb-label" for="transition_vs_response_rate">Transition vs response <span class="key">transition_vs_response_rate</span></label>
-                <input type="number" id="transition_vs_response_rate" min="0" max="1" step="0.01" value="0.5">
-                <p class="cb-hint" data-hint="transition_vs_response_rate">Applies only when the initial character was not redrawn.</p>
+              <div class="cb-grid2">
+                <div class="cb-field">
+                  <label class="cb-label" for="transition_vs_response_rate">Transition vs response <span class="key">transition_vs_response_rate</span></label>
+                  <input type="number" id="transition_vs_response_rate" min="0" max="1" step="0.01" value="0.5">
+                  <p class="cb-hint" data-hint="transition_vs_response_rate">Applies only when the initial character was not redrawn.</p>
+                </div>
+                <div class="cb-field">
+                  <label class="cb-label" for="zero_probability">Zero bias at creation <span class="key">zero_probability</span></label>
+                  <input type="number" id="zero_probability" min="0" max="1" step="0.01" placeholder="left out: uniform responses">
+                  <p class="cb-hint" data-hint="zero_probability">Chance each response character of a new SDA starts as 0. Mutation stays uniform.</p>
+                </div>
               </div>
             </div>
           </details>
@@ -552,7 +559,7 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
      keeps a rate visibly a rate. */
   var FLOAT_KEYS = {
     crossover_rate: 1, mutation_rate: 1,
-    init_char_mutation_rate: 1, transition_vs_response_rate: 1,
+    init_char_mutation_rate: 1, transition_vs_response_rate: 1, zero_probability: 1,
     infection_rate: 1, density_weight: 1
   };
   WEIGHTS.forEach(function (w) { FLOAT_KEYS[w] = 1; });
@@ -723,6 +730,10 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
         }
         opt(L, "init_char_mutation_rate", rate("init_char_mutation_rate", ""));
         opt(L, "transition_vs_response_rate", rate("transition_vs_response_rate", ""));
+        var zp = num("zero_probability", "", { min: 0, max: 1, optional: true,
+                                               minMsg: "must be between 0.0 and 1.0",
+                                               maxMsg: "must be between 0.0 and 1.0" });
+        if (zp !== null) { kv(L, "zero_probability", zp); }
       }
     }
 
