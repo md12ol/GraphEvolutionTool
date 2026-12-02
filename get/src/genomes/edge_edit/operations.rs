@@ -80,29 +80,29 @@ impl GraphOperation {
     fn two_hop_endpoint(
         graph: &Graph,
         start: usize,
-        first_neighbor_index: usize,
-        second_neighbor_index: usize,
+        first_neighbour_index: usize,
+        second_neighbour_index: usize,
     ) -> Option<(usize, usize)> {
-        let first_neighbor = graph.get_neighbour_at_index(start, first_neighbor_index)?;
-        if graph.neighbour_count(first_neighbor) < 2 {
+        let first_neighbour = graph.get_neighbour_at_index(start, first_neighbour_index)?;
+        if graph.neighbour_count(first_neighbour) < 2 {
             return None;
         }
-        let endpoint = graph.get_neighbour_at_index(first_neighbor, second_neighbor_index)?;
+        let endpoint = graph.get_neighbour_at_index(first_neighbour, second_neighbour_index)?;
         if endpoint == start {
             return None;
         }
-        Some((first_neighbor, endpoint))
+        Some((first_neighbour, endpoint))
     }
 
     fn local_toggle(
         graph: &mut Graph,
         start: usize,
-        first_neighbor_index: usize,
-        second_neighbor_index: usize,
+        first_neighbour_index: usize,
+        second_neighbour_index: usize,
         direction: usize,
     ) {
         let Some((_, endpoint)) =
-            Self::two_hop_endpoint(graph, start, first_neighbor_index, second_neighbor_index)
+            Self::two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
         else {
             return;
         };
@@ -112,11 +112,11 @@ impl GraphOperation {
     fn local_add(
         graph: &mut Graph,
         start: usize,
-        first_neighbor_index: usize,
-        second_neighbor_index: usize,
+        first_neighbour_index: usize,
+        second_neighbour_index: usize,
     ) {
         let Some((_, endpoint)) =
-            Self::two_hop_endpoint(graph, start, first_neighbor_index, second_neighbor_index)
+            Self::two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
         else {
             return;
         };
@@ -126,11 +126,11 @@ impl GraphOperation {
     fn local_delete(
         graph: &mut Graph,
         start: usize,
-        first_neighbor_index: usize,
-        second_neighbor_index: usize,
+        first_neighbour_index: usize,
+        second_neighbour_index: usize,
     ) {
         let Some((_, endpoint)) =
-            Self::two_hop_endpoint(graph, start, first_neighbor_index, second_neighbor_index)
+            Self::two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
         else {
             return;
         };
@@ -140,11 +140,11 @@ impl GraphOperation {
     fn hop(
         graph: &mut Graph,
         start: usize,
-        first_neighbor_index: usize,
-        second_neighbor_index: usize,
+        first_neighbour_index: usize,
+        second_neighbour_index: usize,
     ) {
-        let Some((first_neighbor, endpoint)) =
-            Self::two_hop_endpoint(graph, start, first_neighbor_index, second_neighbor_index)
+        let Some((first_neighbour, endpoint)) =
+            Self::two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
         else {
             return;
         };
@@ -154,15 +154,15 @@ impl GraphOperation {
         if !graph.add_edge(start, endpoint) {
             return;
         }
-        graph.remove_edge(start, first_neighbor);
+        graph.remove_edge(start, first_neighbour);
     }
 
     fn swap(
         graph: &mut Graph,
         first_vertex: usize,
         second_vertex: usize,
-        first_neighbor_index: usize,
-        second_neighbor_index: usize,
+        first_neighbour_index: usize,
+        second_neighbour_index: usize,
     ) {
         if graph.num_nodes < 4
             || first_vertex >= graph.num_nodes
@@ -175,32 +175,38 @@ impl GraphOperation {
             return;
         }
 
-        let Some(first_neighbor) = graph.get_neighbour_at_index(first_vertex, first_neighbor_index)
+        let Some(first_neighbour) =
+            graph.get_neighbour_at_index(first_vertex, first_neighbour_index)
         else {
             return;
         };
-        let Some(second_neighbor) =
-            graph.get_neighbour_at_index(second_vertex, second_neighbor_index)
+        let Some(second_neighbour) =
+            graph.get_neighbour_at_index(second_vertex, second_neighbour_index)
         else {
             return;
         };
 
-        // `has_edge(first_neighbor, second_neighbor)` below is an anti-clustering
+        // `has_edge(first_neighbour, second_neighbour)` below is an anti-clustering
         // guard, not a would-be edge: the swap never creates that pair.
-        let mut quartet = [first_vertex, first_neighbor, second_vertex, second_neighbor];
+        let mut quartet = [
+            first_vertex,
+            first_neighbour,
+            second_vertex,
+            second_neighbour,
+        ];
         quartet.sort_unstable();
         if quartet.windows(2).any(|pair| pair[0] == pair[1])
-            || graph.has_edge(first_vertex, second_neighbor)
-            || graph.has_edge(second_vertex, first_neighbor)
-            || graph.has_edge(first_neighbor, second_neighbor)
+            || graph.has_edge(first_vertex, second_neighbour)
+            || graph.has_edge(second_vertex, first_neighbour)
+            || graph.has_edge(first_neighbour, second_neighbour)
         {
             return;
         }
 
-        graph.remove_edge(first_vertex, first_neighbor);
-        graph.remove_edge(second_vertex, second_neighbor);
-        graph.add_edge(first_vertex, second_neighbor);
-        graph.add_edge(second_vertex, first_neighbor);
+        graph.remove_edge(first_vertex, first_neighbour);
+        graph.remove_edge(second_vertex, second_neighbour);
+        graph.add_edge(first_vertex, second_neighbour);
+        graph.add_edge(second_vertex, first_neighbour);
     }
 }
 
@@ -441,9 +447,9 @@ mod tests {
     }
 
     #[test]
-    fn swap_rejects_when_the_two_neighbors_are_already_adjacent() {
-        // Same quartet as the conflict case above — 0 and 2 swap their
-        // neighbors 1 and 3 — except the edge that already exists is (1, 3),
+    fn swap_rejects_when_the_two_neighbours_are_already_adjacent() {
+        // Same quartet as the conflict case above (0 and 2 swap their
+        // neighbours 1 and 3), except the edge that already exists is (1, 3),
         // the pair the swap never touches. Both would-be edges (0, 3) and
         // (2, 1) are absent, so only the anti-clustering guard can reject it.
         let mut clustered = graph_with_edges(

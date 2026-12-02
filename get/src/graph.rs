@@ -95,9 +95,9 @@ impl Graph {
             return Vec::new();
         }
         let mut found = Vec::new();
-        for (neighbor, &weight) in self.adjacency[node].iter().enumerate() {
+        for (neighbour, &weight) in self.adjacency[node].iter().enumerate() {
             if weight > 0 {
-                found.push(neighbor);
+                found.push(neighbour);
             }
         }
         found
@@ -123,10 +123,10 @@ impl Graph {
         }
         let target = index % count;
         let mut seen = 0;
-        for (neighbor, &weight) in self.adjacency[node].iter().enumerate() {
+        for (neighbour, &weight) in self.adjacency[node].iter().enumerate() {
             if weight > 0 {
                 if seen == target {
-                    return Some(neighbor);
+                    return Some(neighbour);
                 }
                 seen += 1;
             }
@@ -251,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn neighbour_count_and_selection_use_distinct_neighbors() {
+    fn neighbour_count_and_selection_use_distinct_neighbours() {
         let mut graph = Graph::new(4, 5);
         graph.set_edge(0, 1, 2);
         graph.set_edge(0, 3, 1);
