@@ -83,11 +83,11 @@ impl GraphOperation {
         first_neighbor_index: usize,
         second_neighbor_index: usize,
     ) -> Option<(usize, usize)> {
-        let first_neighbor = graph.get_neighbor_at_index(start, first_neighbor_index)?;
-        if graph.neighbor_count(first_neighbor) < 2 {
+        let first_neighbor = graph.get_neighbour_at_index(start, first_neighbor_index)?;
+        if graph.neighbour_count(first_neighbor) < 2 {
             return None;
         }
-        let endpoint = graph.get_neighbor_at_index(first_neighbor, second_neighbor_index)?;
+        let endpoint = graph.get_neighbour_at_index(first_neighbor, second_neighbor_index)?;
         if endpoint == start {
             return None;
         }
@@ -168,19 +168,19 @@ impl GraphOperation {
             || first_vertex >= graph.num_nodes
             || second_vertex >= graph.num_nodes
             || first_vertex == second_vertex
-            || graph.neighbor_count(first_vertex) <= 2
-            || graph.neighbor_count(second_vertex) <= 2
+            || graph.neighbour_count(first_vertex) <= 2
+            || graph.neighbour_count(second_vertex) <= 2
             || graph.has_edge(first_vertex, second_vertex)
         {
             return;
         }
 
-        let Some(first_neighbor) = graph.get_neighbor_at_index(first_vertex, first_neighbor_index)
+        let Some(first_neighbor) = graph.get_neighbour_at_index(first_vertex, first_neighbor_index)
         else {
             return;
         };
         let Some(second_neighbor) =
-            graph.get_neighbor_at_index(second_vertex, second_neighbor_index)
+            graph.get_neighbour_at_index(second_vertex, second_neighbor_index)
         else {
             return;
         };

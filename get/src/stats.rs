@@ -59,7 +59,7 @@ pub fn degree_histogram(graph: &Graph, max_degree: usize, num_bins: usize) -> Ve
     }
 
     for node in 0..graph.num_nodes {
-        let degree = graph.neighbor_count(node) as f64;
+        let degree = graph.neighbour_count(node) as f64;
         let index = bin_index(degree, max_degree as f64, num_bins);
         hist[index] += 1.0;
     }
@@ -81,7 +81,7 @@ pub fn clustering_histogram(graph: &Graph, num_bins: usize) -> Vec<f64> {
     }
 
     for node in 0..graph.num_nodes {
-        let neighbours = graph.neighbors(node);
+        let neighbours = graph.neighbours(node);
         let degree = neighbours.len();
 
         let coefficient = if degree < 2 {
@@ -118,7 +118,7 @@ fn normalized_laplacian(graph: &Graph) -> Vec<Vec<f64>> {
     let n = graph.num_nodes;
     let mut inverse_sqrt_degree = Vec::with_capacity(n);
     for node in 0..n {
-        let degree = graph.neighbor_count(node);
+        let degree = graph.neighbour_count(node);
         if degree > 0 {
             inverse_sqrt_degree.push(1.0 / (degree as f64).sqrt());
         } else {
@@ -129,7 +129,7 @@ fn normalized_laplacian(graph: &Graph) -> Vec<Vec<f64>> {
     let mut laplacian = vec![vec![0.0; n]; n];
     for u in 0..n {
         // An isolated node keeps an all-zero row, the diagonal included.
-        if graph.neighbor_count(u) > 0 {
+        if graph.neighbour_count(u) > 0 {
             laplacian[u][u] = 1.0;
         }
         for v in 0..n {
