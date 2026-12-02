@@ -110,6 +110,7 @@ print("history rows:", len(result.history))</code></pre>
     <tr><td><code>best_fitness</code></td><td>The objective value of the winning graph, in the direction you requested.</td></tr>
     <tr><td><code>best_edges</code></td><td><code>(u, v, multiplicity)</code> triples for the winning network.</td></tr>
     <tr><td><code>best_genome_repr</code></td><td>The winning individual's genome, formatted by its genome implementation.</td></tr>
+    <tr><td><code>patient_zero</code></td><td>The node every epidemic of the run started from, in the numbering of <code>best_edges</code>. <code>None</code> when each epidemic drew its own, or the objective runs no epidemic.</td></tr>
     <tr><td><code>history</code></td><td>The best and population-level scores at each logged iteration.</td></tr>
   </tbody>
 </table>
