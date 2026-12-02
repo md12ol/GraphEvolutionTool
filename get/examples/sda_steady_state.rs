@@ -30,9 +30,8 @@
 //!   nodes are newly infected at each timestep — supplied inline here, where a
 //!   config file would name it under `[fitness]`. It is *minimized*: the score
 //!   is an error against the target, so lower is better and the engine needs no
-//!   conversion. Reading the result still goes through `direction.orient`,
-//!   which is its own inverse and so is correct either way — writing it
-//!   unconditionally is what keeps a program correct when its objective
+//!   conversion. Reading the result still goes through `direction.orient`:
+//!   calling it unconditionally keeps a program correct when its objective
 //!   changes.
 //! - **`EpiSpread`** is built at the end and used to score the winner once,
 //!   rather than to drive a second run. It is *maximized* — how many nodes an
@@ -196,7 +195,7 @@ fn main() {
         SEED,
     );
 
-    // `evaluate` scores one graph in the objective's own units. EpiSpread is
+    // `evaluate` returns one graph's as-measured score. EpiSpread is
     // maximized, so this is a count of nodes reached and higher is better.
     let reached = spread.evaluate(&outcome.best_graph);
     println!("  the same graph, scored under a second objective:");
