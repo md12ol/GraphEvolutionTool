@@ -497,12 +497,14 @@ def heading_ids():
 def external_links():
     """Every outward link must still resolve.
 
-    Eleven of them, ten to github.com, so this is really one host, and a failure
+    Nearly all of them go to github.com, so this is really one host, and a failure
     is far more likely to mean GitHub is briefly unreachable than that the site is
     wrong. Hence the retries: each URL gets three attempts with a growing pause
     before it is called broken, and a network that is down entirely reports as
     skipped rather than failing, because a documentation edit must not go red for
-    someone else's outage.
+    someone else's outage. A 5xx still standing after the retries is the same kind
+    of outage, and github.com answers automated GETs of `/blob/` pages with 503,
+    so it is reported as unchecked rather than broken; a 4xx still fails.
 
     HEAD first, then GET: some hosts answer HEAD with 405 while serving the page
     perfectly well.
@@ -545,30 +547,40 @@ def external_links():
             time.sleep(2 * (attempt + 1))
         return last
 
-    results = {url: reach(url) for url in sorted(urls)}
-    unreachable = [u for u, why in results.items() if why and why.startswith("unreachable")]
-    if len(unreachable) == len(results):
+    def advise(message):
         # A skip is a pass that checked nothing, and "skipped" printed into a log
         # nobody opens is how the mypy probe and the pa11y step both went green
         # for a day. Staying advisory is right, since an outage must not redden a
         # documentation edit, so the visibility is what has to improve: an
         # annotation surfaces on the run without anyone reading raw output.
-        message = f"{len(results)} external links were not checked: no network"
-        print(f"{len(results)} external links, skipped: no network")
         if os.environ.get("GITHUB_ACTIONS"):
             print(f"::warning title=External links unchecked::{message}")
             summary = os.environ.get("GITHUB_STEP_SUMMARY")
             if summary:
                 with open(summary, "a", encoding="utf-8") as out:
                     out.write(f"- :warning: {message}\n")
+
+    results = {url: reach(url) for url in sorted(urls)}
+    unreachable = [u for u, why in results.items() if why and why.startswith("unreachable")]
+    if len(unreachable) == len(results):
+        print(f"{len(results)} external links, skipped: no network")
+        advise(f"{len(results)} external links were not checked: no network")
         return 0
 
     bad = 0
+    unchecked = []
     for url, why in sorted(results.items()):
-        if why:
+        if not why:
+            continue
+        if why.startswith("HTTP 5"):
+            unchecked.append(url)
+            print(f"  {urls[url]}: {url} -> {why}, unchecked")
+        else:
             bad += 1
             print(f"  {urls[url]}: {url} -> {why}")
-    print(f"{len(results)} external links, {bad} broken")
+    print(f"{len(results)} external links, {bad} broken, {len(unchecked)} unchecked")
+    for url in unchecked:
+        advise(f"{url} on {urls[url]} was not checked: {results[url]}")
     return bad
 
 
