@@ -301,9 +301,10 @@ the two evolution strategies cannot drift apart on what a mutation means.</figca
 
 <p>
   <b>Logging cadence:</b> the starting population as iteration 0, then one row per
-  <code>population_size</code> events, a "generation equivalent", so
-  <code>history.len() == num_mating_events / population_size + 1</code>. Logging every event would
-  give a 100,000-row history.
+  <code>population_size</code> events, a "generation equivalent", and a closing row when the run
+  ends between two of them, so the last row always carries the final evaluation count and
+  <code>history.len() == num_mating_events.div_ceil(population_size) + 1</code> for a run that is not
+  stopped early by <code>max_evaluations</code>. Logging every event would give a 100,000-row history.
 </p>
 
 <h3>Choosing Between Them</h3>

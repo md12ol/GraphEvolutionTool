@@ -2508,7 +2508,7 @@ mod tests {
     #[test]
     fn save_logs_writes_one_row_per_logged_iteration_plus_a_header() {
         // Row count is `num_generations + 1` under generational and
-        // `num_mating_events / population_size + 1` under steady-state.
+        // `num_mating_events.div_ceil(population_size) + 1` under steady-state.
         // `GENERATIONAL` and `STEADY_STATE` are `runnable`'s fixtures:
         // population_size 6, num_generations 3, num_mating_events 12 — 4 and
         // 3 rows respectively, and 6 * 4 and 6 + 2 * 12 evaluations.

@@ -87,11 +87,13 @@ impl<G: Genome> SteadyStateEvolver<G> {
         }
     }
 
-    /// Run every mating event, logging one row every `population_size` events.
+    /// Run every mating event, logging one row every `population_size` events
+    /// and a closing row for a run that ends between them.
     ///
     /// Row 0 is already in place, seeded by [`Evolver::run`] from the starting
-    /// population, so `history.len()` ends at
-    /// `num_mating_events / population_size + 1`.
+    /// population, so a run of `n` events ends with
+    /// `n.div_ceil(population_size) + 1` rows, the last carrying the final
+    /// evaluation count.
     fn evolve<F, R>(&mut self, fitness: &F, fitnesses: &mut [f64], rng: &mut R)
     where
         F: Fitness,
@@ -100,6 +102,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
         // Non-zero by the time the `%` below runs: `mating_event` draws a scope
         // first, and an empty population is rejected there.
         let log_interval = self.population.len();
+        let mut events_run = 0;
 
         for event in 1..=self.context.num_mating_events {
             if let Some(budget) = self.context.max_evaluations
@@ -108,11 +111,17 @@ impl<G: Genome> SteadyStateEvolver<G> {
                 break;
             }
             self.mating_event(fitness, fitnesses, rng);
+            events_run = event;
 
             if event % log_interval == 0 {
                 self.history
                     .push(generation_stats(event, self.evaluations, fitnesses));
             }
+        }
+
+        if events_run % log_interval != 0 {
+            self.history
+                .push(generation_stats(events_run, self.evaluations, fitnesses));
         }
     }
 
@@ -478,6 +487,11 @@ mod tests {
                 outcome.evaluations, expected,
                 "population {size}, budget {budget}"
             );
+            let last = outcome.history.last().expect("row 0 is always logged");
+            assert_eq!(
+                last.evaluations, expected,
+                "population {size}, budget {budget}"
+            );
         }
     }
 
@@ -490,13 +504,14 @@ mod tests {
 
             assert_eq!(
                 outcome.history.len(),
-                events / population_size + 1,
+                events.div_ceil(population_size) + 1,
                 "{events} events over a population of {population_size}",
             );
             // Rows are stamped with the event number they summarize, starting
-            // at 0 for the population before any breeding.
+            // at 0 for the population before any breeding; a closing row
+            // carries the last event when it falls between intervals.
             for (row, i) in outcome.history.iter().zip(0..) {
-                assert_eq!(row.iteration, i * population_size);
+                assert_eq!(row.iteration, (i * population_size).min(events));
                 // The starting population, then two children per event.
                 assert_eq!(row.evaluations, population_size + 2 * row.iteration);
             }
