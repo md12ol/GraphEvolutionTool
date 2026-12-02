@@ -584,6 +584,11 @@ impl GraphEvolver {
         // `seed` is the master, not the per-run draw: the pair that reproduces a
         // replicate is `(master, run_index)`. Handing back the derived seed
         // would make the stream draw from *it*, producing a different run.
+        let mut patient_zero = None;
+        if let Some(node) = recorded_patient_zero(&self.config.fitness) {
+            patient_zero = Some(node_out(node, self.min_node_index));
+        }
+
         let mut results = Vec::with_capacity(outcomes.len());
         for (run_index, mut outcome) in outcomes.into_iter().enumerate() {
             // The one place a node index goes back to the caller's numbering.
@@ -591,6 +596,7 @@ impl GraphEvolver {
 
             results.push(PyRunResult::from_erased(
                 outcome,
+                patient_zero,
                 seed,
                 run_index,
                 self.config_toml.clone(),
@@ -629,16 +635,33 @@ impl GraphEvolver {
 
 /// Put an evolved edge list back into the caller's own numbering.
 fn shift_out(edges: &mut [(usize, usize, u32)], min_node_index: Option<i64>) {
-    let shift = match min_node_index {
-        Some(0) | None => return,
-        Some(shift) => shift,
-    };
-
     for edge in edges.iter_mut() {
-        // Every index here came from the engine, so it is within
-        // `0..network_size` and shifting it back lands where it came from.
-        edge.0 = (edge.0 as i64 + shift) as usize;
-        edge.1 = (edge.1 as i64 + shift) as usize;
+        edge.0 = node_out(edge.0, min_node_index);
+        edge.1 = node_out(edge.1, min_node_index);
+    }
+}
+
+/// Put one engine node index back into the caller's own numbering.
+fn node_out(node: usize, min_node_index: Option<i64>) -> usize {
+    // Every index here came from the engine, so it is within
+    // `0..network_size` and shifting it back lands where it came from.
+    match min_node_index {
+        Some(shift) => (node as i64 + shift) as usize,
+        None => node,
+    }
+}
+
+/// The patient zero a run records: the pinned node of an epidemic objective, in
+/// the engine's numbering.
+///
+/// `None` when each epidemic draws its own node, since no single node then
+/// describes the run, and for an objective that runs no epidemic.
+fn recorded_patient_zero(fitness: &FitnessConfig) -> Option<usize> {
+    match fitness {
+        FitnessConfig::EpiSpread { sir }
+        | FitnessConfig::EpiLength { sir }
+        | FitnessConfig::EpiProfMatch { sir, .. } => sir.patient_zero,
+        FitnessConfig::StructMatch { .. } | FitnessConfig::Python => None,
     }
 }
 
@@ -653,6 +676,9 @@ pub struct RunSummary {
     /// How many nodes that network has, isolated ones included. Stated rather
     /// than counted from `best_edges`, which cannot see an isolated node.
     pub num_nodes: usize,
+    /// The node every epidemic of this run started from. `None` when each
+    /// epidemic drew its own, or when the objective runs no epidemic.
+    pub patient_zero: Option<usize>,
     /// The best individual's genome, via `Genome::print`.
     pub best_genome_repr: String,
     /// The convergence log, one row per logged iteration.
@@ -712,6 +738,9 @@ impl RunSummary {
         let header =
             py_result::result_header(self.best_fitness, &self.best_genome_repr, self.num_nodes, 0);
         write!(file, "{header}")?;
+        if let Some(node) = self.patient_zero {
+            writeln!(file, "# patient_zero = {node}")?;
+        }
         for &(u, v, weight) in &self.best_edges {
             writeln!(file, "{u},{v},{weight}")?;
         }
@@ -909,6 +938,7 @@ pub fn run_many_from_toml(
             best_fitness: outcome.best_fitness,
             best_edges: outcome.best_edges,
             num_nodes: outcome.num_nodes,
+            patient_zero: recorded_patient_zero(&evolver.config.fitness),
             best_genome_repr: outcome.best_genome_repr,
             history: outcome.history,
             seed,
@@ -1042,6 +1072,7 @@ mod tests {
             best_genome_repr: String::new(),
             best_edges: Vec::new(),
             num_nodes: 0,
+            patient_zero: None,
             history: Vec::new(),
             seed: 7,
             run_index: 0,

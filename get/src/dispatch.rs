@@ -377,7 +377,14 @@ pub(crate) fn sda_start<R: Rng + ?Sized>(
 
     let mut population = Vec::with_capacity(config.population_size);
     for _ in 0..config.population_size {
-        population.push(SdaGenome::random_with_dimensions(&dimensions, rng));
+        let genome = match sda.zero_probability {
+            None => SdaGenome::random_with_dimensions(&dimensions, rng),
+            Some(zero_probability) => {
+                SdaGenome::random_with_zero_probability(&dimensions, zero_probability, rng)
+                    .map_err(PyValueError::new_err)?
+            }
+        };
+        population.push(genome);
     }
 
     let context = SdaContext {
@@ -1522,6 +1529,48 @@ mod tests {
             let graph = genome.express(&context);
             assert_eq!(graph.num_nodes, 8);
         }
+    }
+
+    #[test]
+    fn the_sda_start_biases_responses_only_when_zero_probability_is_set() {
+        let genome = "[genome]\ntype = \"sda\"\nnum_states = 40\nmax_resp_len = 3\n";
+
+        let unset = evolver_with_genome(genome);
+        let GenomeConfig::Sda(sda) = &unset.config.genome else {
+            panic!("the fixture above configures an sda genome");
+        };
+        let (_, population) = sda_start(&unset.config, sda, &mut test_rng()).unwrap();
+        let dimensions = SdaDimensions::from_edge_multiplicity_cap(40, 3, 3).unwrap();
+        let mut rng = test_rng();
+        for genome in &population {
+            assert_eq!(
+                *genome,
+                SdaGenome::random_with_dimensions(&dimensions, &mut rng),
+                "without the key the seed builds the unbiased population",
+            );
+        }
+
+        let biased = evolver_with_genome(&format!("{genome}zero_probability = 0.9\n"));
+        let GenomeConfig::Sda(sda) = &biased.config.genome else {
+            panic!("the fixture above configures an sda genome");
+        };
+        let (_, population) = sda_start(&biased.config, sda, &mut test_rng()).unwrap();
+        let mut zeros = 0;
+        let mut total = 0;
+        for genome in &population {
+            for state_responses in genome.responses() {
+                for response in state_responses {
+                    for &emitted in response {
+                        total += 1;
+                        if emitted == 0 {
+                            zeros += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let share = zeros as f64 / total as f64;
+        assert!((0.85..=0.95).contains(&share), "zero share {share}");
     }
 
     #[test]

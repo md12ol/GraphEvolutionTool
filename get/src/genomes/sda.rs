@@ -126,6 +126,37 @@ impl SdaGenome {
         dimensions: &SdaDimensions,
         rng: &mut R,
     ) -> Self {
+        Self::random_with_response_bias(dimensions, None, rng)
+    }
+
+    /// Build a random genome whose response characters start biased toward
+    /// zero: each is `0` with probability `zero_probability` and uniform over
+    /// the non-zero characters otherwise. `init_char` stays uniform, and
+    /// mutation redraws uniformly over the whole alphabet.
+    ///
+    /// Returns an error if `zero_probability` is outside `0.0..=1.0`.
+    pub fn random_with_zero_probability<R: Rng + ?Sized>(
+        dimensions: &SdaDimensions,
+        zero_probability: f64,
+        rng: &mut R,
+    ) -> Result<Self, &'static str> {
+        if !(0.0..=1.0).contains(&zero_probability) {
+            return Err("zero_probability must be between 0.0 and 1.0");
+        }
+        Ok(Self::random_with_response_bias(
+            dimensions,
+            Some(zero_probability),
+            rng,
+        ))
+    }
+
+    /// With `zero_probability` `None`, the draws are exactly those of an
+    /// unbiased genome, so an existing seed reproduces its population.
+    fn random_with_response_bias<R: Rng + ?Sized>(
+        dimensions: &SdaDimensions,
+        zero_probability: Option<f64>,
+        rng: &mut R,
+    ) -> Self {
         let SdaDimensions {
             num_states,
             num_chars,
@@ -150,7 +181,14 @@ impl SdaGenome {
                 let resp_len = rng.random_range(1..=max_resp_len);
                 let mut response = Vec::with_capacity(resp_len);
                 for _ in 0..resp_len {
-                    response.push(rng.random_range(0..num_chars) as u8);
+                    let character = match zero_probability {
+                        None => rng.random_range(0..num_chars),
+                        // A one-character alphabet has no non-zero character to draw.
+                        Some(_) if num_chars == 1 => 0,
+                        Some(p) if rng.random_bool(p) => 0,
+                        Some(_) => rng.random_range(1..num_chars),
+                    };
+                    response.push(character as u8);
                 }
                 state_responses.push(response);
             }
@@ -336,8 +374,8 @@ impl Genome for SdaGenome {
     type Context = SdaContext;
 
     /// Run the automaton for one character per upper-triangle vertex pair: the
-    /// character at output index `i` is the weight of the `i`-th pair in
-    /// row-major order, `(0,1), (0,2), ..., (0,n-1), (1,2), ...`.
+    /// character at output index `i` is the weight of the `i`-th pair in diagonal
+    /// order, `(0,1), (1,2), ..., (n-2,n-1)`, then `(0,2), (1,3), ..., (0,n-1)`.
     ///
     /// Panics unless this genome's alphabet (`num_chars`, the width of a
     /// transition/response row) is `context.max_edge_multiplicity` plus one:
@@ -363,9 +401,9 @@ impl Genome for SdaGenome {
         let output = self.run(context.init_state, output_len);
 
         let mut idx = 0;
-        for u in 0..context.num_nodes {
-            for v in (u + 1)..context.num_nodes {
-                graph.set_edge(u, v, output[idx] as u32);
+        for offset in 1..context.num_nodes {
+            for u in 0..(context.num_nodes - offset) {
+                graph.set_edge(u, u + offset, output[idx] as u32);
                 idx += 1;
             }
         }
@@ -487,17 +525,44 @@ mod tests {
     }
 
     #[test]
-    fn express_folds_the_run_into_the_upper_triangle_in_row_major_order() {
+    fn express_folds_the_run_into_the_upper_triangle_in_diagonal_order() {
         let genome = small_genome();
         // small_genome has a 2-char alphabet, so the matching cap is 1.
         let context = express_context(3, 1);
 
         let graph = genome.express(&context);
 
-        // run(0, 3) = [0, 0, 1] maps onto (0,1), (0,2), (1,2) in that order.
+        // run(0, 3) = [0, 0, 1] maps onto (0,1), (1,2), (0,2) in that order.
         assert_eq!(graph.weight(0, 1), 0);
-        assert_eq!(graph.weight(0, 2), 0);
-        assert_eq!(graph.weight(1, 2), 1);
+        assert_eq!(graph.weight(1, 2), 0);
+        assert_eq!(graph.weight(0, 2), 1);
+    }
+
+    #[test]
+    fn express_of_n_minus_one_ones_then_zeros_is_the_path_graph() {
+        // Emits 1 from states 0 to 2 and 0 from state 3 onward, whatever it reads.
+        let genome = SdaGenome {
+            init_char: 1,
+            transitions: vec![vec![1, 1], vec![2, 2], vec![3, 3], vec![3, 3]],
+            responses: vec![
+                vec![vec![1], vec![1]],
+                vec![vec![1], vec![1]],
+                vec![vec![1], vec![1]],
+                vec![vec![0], vec![0]],
+            ],
+            max_resp_len: 1,
+        };
+        let num_nodes = 5;
+        assert_eq!(genome.run(0, 10), vec![1, 1, 1, 1, 0, 0, 0, 0, 0, 0]);
+
+        let graph = genome.express(&express_context(num_nodes, 1));
+
+        for u in 0..num_nodes {
+            for v in (u + 1)..num_nodes {
+                let expected = if v == u + 1 { 1 } else { 0 };
+                assert_eq!(graph.weight(u, v), expected, "edge ({u},{v})");
+            }
+        }
     }
 
     #[test]
@@ -641,6 +706,15 @@ mod tests {
             SdaGenome::random_with_edge_multiplicity_cap(10, 2, 0, &mut rng).unwrap_err(),
             "max_resp_len must be at least 1"
         );
+        // `random_bool` panics outside 0..=1, and NaN fails every comparison.
+        let dimensions = SdaDimensions::from_edge_multiplicity_cap(10, 2, 4).unwrap();
+        for zero_probability in [-0.1, 1.5, f64::NAN] {
+            assert_eq!(
+                SdaGenome::random_with_zero_probability(&dimensions, zero_probability, &mut rng)
+                    .unwrap_err(),
+                "zero_probability must be between 0.0 and 1.0"
+            );
+        }
     }
 
     #[test]
@@ -708,6 +782,66 @@ mod tests {
         let direct = SdaGenome::random_with_dimensions(&dimensions, &mut direct_rng);
 
         assert_eq!(wrapped, direct);
+    }
+
+    #[test]
+    fn an_unbiased_random_genome_keeps_the_draws_an_existing_seed_produced() {
+        // Captured before the zero bias existed: a config without
+        // `zero_probability` must reproduce the population its seed always built.
+        let dimensions = SdaDimensions::from_edge_multiplicity_cap(2, 2, 2).unwrap();
+        let mut rng = StdRng::seed_from_u64(306);
+
+        let genome = SdaGenome::random_with_dimensions(&dimensions, &mut rng);
+
+        let expected = SdaGenome {
+            init_char: 1,
+            transitions: vec![vec![1, 0, 1], vec![0, 1, 0]],
+            responses: vec![
+                vec![vec![2, 1], vec![1], vec![1, 0]],
+                vec![vec![2], vec![1], vec![1, 2]],
+            ],
+            max_resp_len: 2,
+        };
+        assert_eq!(genome, expected);
+    }
+
+    #[test]
+    fn a_zero_probability_sets_the_share_of_zero_response_characters() {
+        let cap = 5;
+        let dimensions = SdaDimensions::from_edge_multiplicity_cap(200, cap, 4).unwrap();
+        for (zero_probability, low, high) in [(0.9, 0.87, 0.93), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)] {
+            let mut rng = StdRng::seed_from_u64(7);
+            let genome =
+                SdaGenome::random_with_zero_probability(&dimensions, zero_probability, &mut rng)
+                    .unwrap();
+
+            let mut zeros = 0;
+            let mut total = 0;
+            let mut seen_non_zero = [false; 6];
+            for state_responses in &genome.responses {
+                for response in state_responses {
+                    for &character in response {
+                        total += 1;
+                        if character == 0 {
+                            zeros += 1;
+                        } else {
+                            seen_non_zero[character as usize] = true;
+                        }
+                    }
+                }
+            }
+            let share = zeros as f64 / total as f64;
+            assert!(
+                (low..=high).contains(&share),
+                "zero_probability {zero_probability} gave a zero share of {share}"
+            );
+            if zero_probability < 1.0 {
+                assert!(
+                    seen_non_zero[1..].iter().all(|&seen| seen),
+                    "every non-zero character stays reachable: {seen_non_zero:?}"
+                );
+            }
+        }
     }
 
     /// How many init_chars, transition targets and response characters differ

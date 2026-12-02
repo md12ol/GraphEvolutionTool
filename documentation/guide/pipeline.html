@@ -266,9 +266,9 @@ and mutation. Every one is set from the config and has an
 
 <p>
   Reading a graph out gives <code>get_edge_list()</code>: every edge once as
-  <code>(u, v, multiplicity)</code> with <code>u &lt; v</code>, row-major. That is the order SDA
-  expression writes in, and the shape a run hands back to Python. <code>degree</code> counts
-  <b>distinct neighbours</b>, not edge copies; on a multigraph the two differ.
+  <code>(u, v, multiplicity)</code> with <code>u &lt; v</code>, row-major. That is the shape a run
+  hands back to Python; SDA expression writes in a different order, along diagonals.
+  <code>degree</code> counts <b>distinct neighbours</b>, not edge copies; on a multigraph the two differ.
 </p>
 
 <h2 id="genomes">Genomes</h2>
@@ -384,9 +384,12 @@ and mutation. Every one is set from the config and has an
 <p>
   <b>Expression emits one character per upper-triangle vertex pair, and each character's raw value
   <i>is</i> that edge's weight.</b> There is no decoding step. Output length is
-  <code>n(n-1)/2</code>, in the same row-major order <code>get_edge_list</code> uses, so
-  <code>output[0]</code> is <code>init_char</code> and sets edge <code>(0,1)</code>. Every response
-  is at least one character long, so the tape always grows and the run always terminates.
+  <code>n(n-1)/2</code>, laid out along diagonals: <code>(0,1), (1,2), …, (n-2,n-1)</code>, then
+  <code>(0,2), (1,3), …</code>, ending at <code>(0,n-1)</code>. So <code>output[0]</code> is
+  <code>init_char</code> and sets edge <code>(0,1)</code>, and the first <code>n-1</code>
+  characters are the path through every node in order, which makes a chain cheap to reach. This is
+  not the row-major order <code>get_edge_list</code> uses. Every response is at least one
+  character long, so the tape always grows and the run always terminates.
 </p>
 
 <figure>
@@ -427,19 +430,19 @@ and mutation. Every one is set from the config and has an
     <text x="20" y="176" class="d-text-acc">the same tape, read as edges</text>
     <g class="d-text-mono" font-size="13">
       <text x="20"  y="204">(0,1) = 1</text>
-      <text x="130" y="204">(0,2) = 0</text>
-      <text x="240" y="204">(0,3) = 2</text>
-      <text x="350" y="204">(1,2) = 1</text>
+      <text x="130" y="204">(1,2) = 0</text>
+      <text x="240" y="204">(2,3) = 2</text>
+      <text x="350" y="204">(0,2) = 1</text>
       <text x="460" y="204">(1,3) = 1</text>
-      <text x="570" y="204">(2,3) = 0</text>
+      <text x="570" y="204">(0,3) = 0</text>
     </g>
     <text x="20" y="234" class="d-text-sm">Four nodes need 4×3/2 = 6 characters. The automaton stops the moment it has them.</text>
-    <text x="20" y="258" class="d-text-sm">Weight 2 on (0,3) means two parallel edges, legal here because the cap is at least 2.</text>
+    <text x="20" y="258" class="d-text-sm">Weight 2 on (2,3) means two parallel edges, legal here because the cap is at least 2.</text>
     <text x="20" y="282" class="d-text-sm">Every character is a legal weight by construction, so nothing is ever clamped.</text>
   </g>
 </svg>
-<figcaption>The automaton writes characters; the characters are edge weights, in
-<code>get_edge_list</code> order.</figcaption>
+<figcaption>The automaton writes characters; the characters are edge weights, one diagonal of
+the upper triangle at a time.</figcaption>
 </figure>
 
 <div class="note">

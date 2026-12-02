@@ -365,7 +365,7 @@ class GenomeConfig:
         No `num_chars`: the alphabet is `max_edge_multiplicity + 1`, so every
         character is a legal edge weight.
         """
-        def __init__(self, num_states: int, max_resp_len: int, init_state: int=0, init_char_mutation_rate: float | None=None, transition_vs_response_rate: float | None=None, mutation: SdaMutationConfig | None=None) -> None:
+        def __init__(self, num_states: int, max_resp_len: int, init_state: int=0, init_char_mutation_rate: float | None=None, transition_vs_response_rate: float | None=None, mutation: SdaMutationConfig | None=None, zero_probability: float | None=None) -> None:
             ...
         @property
         def init_char_mutation_rate(self) -> float | None:
@@ -399,6 +399,13 @@ class GenomeConfig:
         def transition_vs_response_rate(self) -> float | None:
             """Chance of redrawing a transition's target rather than its response, once
             the initial character was not chosen.
+            """
+            ...
+        @property
+        def zero_probability(self) -> float | None:
+            """Chance each response character of a new random SDA starts as 0,
+            otherwise uniform over the non-zero characters; omitted, uniform over the
+            whole alphabet. Mutation is never biased.
             """
             ...
 
@@ -610,6 +617,13 @@ class RunResult:
     @property
     def num_nodes(self) -> int:
         """How many nodes that network has, isolated ones included."""
+        ...
+    @property
+    def patient_zero(self) -> int | None:
+        """The node every epidemic of this run started from, in the same numbering
+        as `best_edges`. `None` when each epidemic drew its own, or when the
+        objective runs no epidemic.
+        """
         ...
     @property
     def run_index(self) -> int:
