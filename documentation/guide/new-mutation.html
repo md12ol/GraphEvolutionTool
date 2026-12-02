@@ -93,11 +93,11 @@ mutation    = { type = "my_mutation", some_param = 0.5 }</code></pre>
     <tr><td>2</td><td><code>get/src/genomes/edge_edit.rs:238</code></td>
         <td>The arm in <code>EdgeEditGenome::mutate</code> that performs it.</td></tr>
     <tr><td>3</td><td><code>get/src/config.rs:211</code> and
-        <code>get/src/dispatch.rs:666</code></td>
+        <code>get/src/dispatch.rs:673</code></td>
         <td>The mirrored variant on <code>enum EdgeEditMutationConfig</code>, and the arm mapping it
             onto the engine enum.</td></tr>
-    <tr><td>4</td><td><code>get/src/py_config.rs:758</code>, <code>:758</code> and
-        <code>config.example.toml:196</code></td>
+    <tr><td>4</td><td><code>get/src/py_config.rs:764</code>, <code>:764</code> and
+        <code>config.example.toml:200</code></td>
         <td><b>Optional.</b> The Python-side variant, its matching arm, and a
             <code>mutation</code> line in the example config.</td></tr>
   </tbody>
@@ -115,7 +115,7 @@ EdgeEditMutation::MyMutation { some_param } =&gt; {
 // step 3a: config.rs:211
 MyMutation { some_param: f64 },
 
-// step 3b: dispatch.rs:666
+// step 3b: dispatch.rs:673
 EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
     EdgeEditMutation::MyMutation { some_param: *some_param }
 }</code></pre>
@@ -134,14 +134,14 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
   <tbody>
     <tr><td>1</td><td><code>get/src/genomes/genome.rs:121</code></td>
         <td>A variant on <code>enum SdaMutation</code>, plus any parameters it reads.</td></tr>
-    <tr><td>2</td><td><code>get/src/genomes/sda.rs:408</code></td>
+    <tr><td>2</td><td><code>get/src/genomes/sda.rs:446</code></td>
         <td>The arm in <code>SdaGenome::mutate</code> that performs it.</td></tr>
-    <tr><td>3</td><td><code>get/src/config.rs:253</code> and
-        <code>get/src/dispatch.rs:680</code></td>
+    <tr><td>3</td><td><code>get/src/config.rs:258</code> and
+        <code>get/src/dispatch.rs:687</code></td>
         <td>The mirrored variant on <code>enum SdaMutationConfig</code>, and the arm mapping it onto
             the engine enum.</td></tr>
-    <tr><td>4</td><td><code>get/src/py_config.rs:795</code>, <code>:795</code> and
-        <code>config.example.toml:203</code></td>
+    <tr><td>4</td><td><code>get/src/py_config.rs:801</code>, <code>:801</code> and
+        <code>config.example.toml:207</code></td>
         <td><b>Optional.</b> The Python-side variant, its matching arm, and a
             <code>mutation</code> line in the example config.</td></tr>
   </tbody>
@@ -151,13 +151,13 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
 <pre><code class="language-rust">// step 1: genomes/genome.rs:121
 MyMutation { some_param: f64 },
 
-// step 2: genomes/sda.rs:408
+// step 2: genomes/sda.rs:446
 SdaMutation::MyMutation { some_param } =&gt; self.my_mutation(context, rng),
 
-// step 3a: config.rs:253
+// step 3a: config.rs:258
 MyMutation { some_param: f64 },
 
-// step 3b: dispatch.rs:680
+// step 3b: dispatch.rs:687
 SdaMutationConfig::MyMutation { some_param } =&gt; {
     SdaMutation::MyMutation { some_param: *some_param }
 }</code></pre>

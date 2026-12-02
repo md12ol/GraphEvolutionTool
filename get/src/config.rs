@@ -235,6 +235,11 @@ pub struct SdaGenomeConfig {
     /// redrawing a transition's target state rather than its response.
     #[serde(default = "default_transition_vs_response_rate")]
     pub transition_vs_response_rate: f64,
+    /// Chance each response character of a new random SDA starts as `0`,
+    /// otherwise uniform over `1..=max_edge_multiplicity`. Unset, every
+    /// character is uniform over the whole alphabet. Mutation is never biased.
+    #[serde(default)]
+    pub zero_probability: Option<f64>,
     /// Which mutation this representation applies. The rates above shape it;
     /// this selects it.
     #[serde(default)]
@@ -775,6 +780,11 @@ impl Config {
                         return Err(invalid(field, "must be between 0.0 and 1.0"));
                     }
                 }
+                if let Some(probability) = sda.zero_probability
+                    && !(0.0..=1.0).contains(&probability)
+                {
+                    return Err(invalid("zero_probability", "must be between 0.0 and 1.0"));
+                }
             } // ADD A GENOME STEP 4 — the validation arm for your variant.
               // Check anything that would otherwise panic during expression,
               // and report it with `invalid` rather than asserting: a panic
@@ -1122,24 +1132,28 @@ num_epidemics  = 30
     }
 
     #[test]
-    fn an_omitted_sda_init_state_defaults_to_zero() {
+    fn omitted_optional_sda_keys_take_their_defaults() {
         match Config::from_toml_str(&sda_config_text(""))
             .expect("sda config should parse")
             .genome
         {
-            GenomeConfig::Sda(sda) => assert_eq!(sda.init_state, 0),
+            GenomeConfig::Sda(sda) => {
+                assert_eq!(sda.init_state, 0);
+                assert_eq!(sda.zero_probability, None);
+            }
             other => panic!("expected an sda genome, got {other:?}"),
         }
     }
 
     #[test]
-    fn an_explicit_sda_init_state_round_trips() {
-        match Config::from_toml_str(&sda_config_text("\ninit_state = 7"))
+    fn explicit_optional_sda_keys_round_trip() {
+        match Config::from_toml_str(&sda_config_text("\ninit_state = 7\nzero_probability = 0.9"))
             .expect("sda config should parse")
             .genome
         {
             GenomeConfig::Sda(sda) => {
                 assert_eq!(sda.init_state, 7);
+                assert_eq!(sda.zero_probability, Some(0.9));
                 assert_eq!(sda.num_states, 12);
             }
             other => panic!("expected an sda genome, got {other:?}"),
@@ -1742,22 +1756,27 @@ num_epidemics  = 30
             init_state,
             init_char_mutation_rate: default_init_char_mutation_rate(),
             transition_vs_response_rate: default_transition_vs_response_rate(),
+            zero_probability: None,
             mutation: SdaMutationConfig::default(),
         })
     }
 
     #[test]
-    fn a_mutation_rate_outside_zero_to_one_is_rejected() {
-        for field in ["init_char_mutation_rate", "transition_vs_response_rate"] {
+    fn an_sda_probability_outside_zero_to_one_is_rejected() {
+        for field in [
+            "init_char_mutation_rate",
+            "transition_vs_response_rate",
+            "zero_probability",
+        ] {
             for value in ["-0.1", "1.5", "nan"] {
                 let mut config = valid_config();
                 config.genome = sda_genome(12, 0);
                 if let GenomeConfig::Sda(sda) = &mut config.genome {
                     let parsed: f64 = value.parse().expect("test literal parses");
-                    if field == "init_char_mutation_rate" {
-                        sda.init_char_mutation_rate = parsed;
-                    } else {
-                        sda.transition_vs_response_rate = parsed;
+                    match field {
+                        "init_char_mutation_rate" => sda.init_char_mutation_rate = parsed,
+                        "transition_vs_response_rate" => sda.transition_vs_response_rate = parsed,
+                        _ => sda.zero_probability = Some(parsed),
                     }
                 }
 
