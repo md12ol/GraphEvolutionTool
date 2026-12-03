@@ -119,8 +119,8 @@ const N_RUNS: usize = 2;
 ///
 /// GET writes these files for you on the config-driven routes; a library caller
 /// has an `EvolutionOutcome` and decides for itself what to keep, which is what
-/// this function is. The formats are the ones GET reads back: the log is the
-/// same seven columns `save_logs` emits, and the edge list carries
+/// this function is. The formats are the ones GET reads back: the log has the
+/// same columns `save_logs` emits, and the edge list carries
 /// `# nodes = N`, so the winner here is a loadable base graph for the next run.
 ///
 /// Every fitness written out is oriented first. Inside the engine lower is
@@ -137,17 +137,18 @@ fn write_results(
     let mut log = File::create(directory.join("run_log.csv"))?;
     writeln!(
         log,
-        "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index"
+        "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations"
     )?;
     for row in &outcome.history {
         writeln!(
             log,
-            "{},{},{},{},{},{seed},{run_index}",
+            "{},{},{},{},{},{seed},{run_index},{}",
             row.iteration,
             outcome.direction.orient(row.best_fitness),
             outcome.direction.orient(row.mean_fitness),
             row.std_dev,
             row.ci_95,
+            row.evaluations,
         )?;
     }
 

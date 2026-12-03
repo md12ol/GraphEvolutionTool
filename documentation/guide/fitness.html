@@ -487,7 +487,7 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
 best = max(results, key=lambda r: r.best_fitness)   # epi_spread maximizes
 print(best.best_fitness, best.best_edges, best.best_genome_repr)
 
-best.save_logs("convergence.csv")     # the seven columns above
+best.save_logs("convergence.csv")     # the columns above
 best.save_results("results.txt")      # the best individual, as a loadable edge file
 best.save_config(".")                 # writes one shared config.toml</code></pre>
 
