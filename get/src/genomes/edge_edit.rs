@@ -586,6 +586,50 @@ mod tests {
         assert!(right.genes.is_empty());
     }
 
+    // Each weight is its own probability, so a block is coherent only when the
+    // nine sum to 1. The guarded failure is the relative reading surviving:
+    // an all-ones block, or a typo such as `0.02` for `0.2`, would otherwise be
+    // renormalized and run as a mix its author never wrote.
+    #[test]
+    fn operation_weights_must_be_probabilities_summing_to_one() {
+        // `0.7 + 0.2 + 0.1` is `0.9999999999999999` in f64, so an exact
+        // comparison would reject a block written correctly.
+        let rounded = EdgeEditOperationWeights {
+            toggle: 0.7,
+            add: 0.2,
+            null: 0.1,
+            ..weights_for_add()
+        };
+        assert!(rounded.validate().is_ok());
+
+        let relative = EdgeEditOperationWeights {
+            toggle: 1.0,
+            hop: 1.0,
+            add: 1.0,
+            delete: 1.0,
+            swap: 1.0,
+            local_toggle: 1.0,
+            local_add: 1.0,
+            local_delete: 1.0,
+            null: 1.0,
+        };
+        let error = relative
+            .validate()
+            .expect_err("a relative-era block should be rejected");
+        assert!(error.contains("must sum to 1"), "got: {error}");
+        assert!(error.contains("sum to 9"), "got: {error}");
+        assert!(error.contains("relative"), "got: {error}");
+
+        let short = EdgeEditOperationWeights {
+            add: 0.02,
+            null: 0.8,
+            ..weights_for_add()
+        };
+        assert!(short.validate().is_err());
+
+        assert!(EdgeEditOperationWeights::default().validate().is_ok());
+    }
+
     #[test]
     fn mutation_of_an_empty_genome_is_a_noop() {
         let mut genome =

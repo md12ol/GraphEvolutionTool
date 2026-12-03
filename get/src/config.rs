@@ -1719,6 +1719,42 @@ num_epidemics  = 30
         }
     }
 
+    // An omitted operation is a probability of 0, not a share equal to the
+    // others: if it still defaulted to 1.0, a block naming only the operations
+    // its author wanted would be rejected, or worse, sum to 1 by accident.
+    // And a block written for the relative reading must fail at load, under
+    // the field's name, rather than reach a run.
+    #[test]
+    fn operation_weights_are_absolute_and_a_relative_block_fails_at_load() {
+        let weights = edge_edit_weights(&config_text(
+            "\n[genome.operation_weights]\nadd = 0.6\nnull = 0.4\n",
+        ));
+        assert_eq!(
+            weights,
+            EdgeEditOperationWeights {
+                toggle: 0.0,
+                hop: 0.0,
+                add: 0.6,
+                delete: 0.0,
+                swap: 0.0,
+                local_toggle: 0.0,
+                local_add: 0.0,
+                local_delete: 0.0,
+                null: 0.4,
+            }
+        );
+
+        let relative = Config::from_toml_str(&config_text(
+            "\n[genome.operation_weights]\n\
+             toggle = 1.0\nhop = 1.0\nadd = 2.0\ndelete = 1.0\nswap = 1.0\n\
+             local_toggle = 1.0\nlocal_add = 1.0\nlocal_delete = 1.0\nnull = 0.5\n",
+        ))
+        .expect("a relative-era block still parses");
+        assert_eq!(validation_field(&relative), "operation_weights");
+        let message = relative.validate().unwrap_err().to_string();
+        assert!(message.contains("before v0.95"), "got: {message}");
+    }
+
     #[test]
     fn all_zero_operation_weights_are_rejected() {
         // Delegated to `EdgeEditOperationWeights::validate`; this checks the
