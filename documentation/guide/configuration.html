@@ -174,7 +174,7 @@
     <tr><td><code>mutation</code></td><td><code>{ type = "reroll_gene" }</code></td>
         <td>Which mutation operator applies. See <a href="new-mutation.html">Add a Mutation
             Operator</a>.</td></tr>
-    <tr><td><code>operation_weights</code></td><td>all <code>1.0</code></td>
+    <tr><td><code>operation_weights</code></td><td>all nine equal</td>
         <td>Sub-table, below.</td></tr>
   </tbody>
 </table>
@@ -183,18 +183,25 @@
 <h4><code>[genome.operation_weights]</code></h4>
 
 <p>
-  Nine <b>relative</b> weights, one per edit operation:
+  Nine <b>probabilities</b>, one per edit operation:
   <code>toggle</code>, <code>add</code>, <code>delete</code>, <code>hop</code>, <code>swap</code>,
   <code>local_toggle</code>, <code>local_add</code>, <code>local_delete</code>, <code>null</code>.
   <a href="pipeline.html#operations">The Nine Operations</a> says what each one does to the graph.
 </p>
 
 <p>
-  They are weights, not probabilities: they are normalized, so they need not sum to anything. Each
-  must be finite and non-negative, <b>at least one must be positive</b>, and <code>0.0</code>
-  disables its operation outright. Omit the table entirely, or any field in it, and that operation
-  weighs <code>1.0</code>. Like <code>[genome]</code> itself, this sub-table <b>rejects</b> a key it
-  does not recognize.
+  Each number is that operation's own probability, so <b>the nine must sum to 1</b>, within
+  <code>1e-9</code> so that decimal rounding such as <code>0.7 + 0.2 + 0.1</code> passes. Each must be
+  finite and non-negative, and <code>0.0</code> disables its operation outright. An operation left
+  out of the table is <code>0.0</code>; leave the table out entirely and all nine are equally likely.
+  Like <code>[genome]</code> itself, this sub-table <b>rejects</b> a key it does not recognize.
+</p>
+
+<p>
+  Before v0.95 these numbers were relative weights, normalized by their total, so a block written
+  then, such as nine <code>1.0</code>s, no longer sums to 1 and is rejected at load with a message
+  saying so rather than run as a different mix. Divide each number by the block's total to keep the
+  mix it described.
 </p>
 
 <h3><code>type = "sda"</code></h3>
