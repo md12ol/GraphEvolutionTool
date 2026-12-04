@@ -68,8 +68,8 @@ struct Regularity {
 }
 
 impl Fitness for Regularity {
-    /// Score the **original**, in your own units. The engine converts it; do
-    /// not pre-negate for a maximizing objective.
+    /// Return the **as-measured** score. The engine converts it to
+    /// lower-is-better; do not pre-negate for a maximizing objective.
     fn evaluate(&self, graph: &Graph) -> f64 {
         let mut at_target = 0;
         for node in 0..NUM_NODES {
@@ -125,9 +125,9 @@ const N_RUNS: usize = 2;
 /// The winning automaton goes into the same file as `#` lines, since it is what
 /// generated the graph and the part worth reusing.
 ///
-/// Every fitness written out is oriented first. Inside the engine lower is
-/// always better, whatever the objective computed, so writing the raw numbers
-/// would record a maximizing run's scores negated.
+/// Every fitness written out is converted back to as-measured first. Inside
+/// the engine every score is lower-is-better, so writing the raw numbers would
+/// record a maximizing run's scores negated.
 fn write_results(
     directory: &std::path::Path,
     outcome: &get::evolver::EvolutionOutcome<SdaGenome>,

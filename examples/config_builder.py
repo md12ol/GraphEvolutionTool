@@ -228,7 +228,7 @@ def main():
     print(a_config_that_gets_rejected(), "\n")
 
     # `to_toml()` is the run's provenance record: write it beside the results
-    # and it re-runs verbatim, whether or not the original was built in Python.
+    # and it re-runs verbatim, whether or not the config was first built in Python.
     print("=== provenance ===")
     print("write config.to_toml() next to your results to reproduce the run")
 

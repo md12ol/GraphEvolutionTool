@@ -56,7 +56,7 @@
 //!   `F: Fitness` and never names a config variant. That is the whole reason a
 //!   user-supplied objective is kept out of the config schema: nothing
 //!   user-supplied is ever deserialized, so there is nothing new to validate.
-//!   All four shipped objectives are constructible directly — `EpiSpread` and
+//!   Every shipped objective is constructible directly: `EpiSpread` and
 //!   `EpiLength` here and in `edge_edit_steady_state.rs`, `EpiProfMatch` in
 //!   `sda_steady_state.rs`, and `StructMatch` through
 //!   `ReferenceStatistics::from_graphs`, which no shipped example runs.
