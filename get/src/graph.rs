@@ -90,21 +90,21 @@ impl Graph {
 
     /// Return the distinct nodes connected to `node`, ascending. Empty for an
     /// invalid node.
-    pub fn neighbors(&self, node: usize) -> Vec<usize> {
+    pub fn neighbours(&self, node: usize) -> Vec<usize> {
         if node >= self.num_nodes {
             return Vec::new();
         }
         let mut found = Vec::new();
-        for (neighbor, &weight) in self.adjacency[node].iter().enumerate() {
+        for (neighbour, &weight) in self.adjacency[node].iter().enumerate() {
             if weight > 0 {
-                found.push(neighbor);
+                found.push(neighbour);
             }
         }
         found
     }
 
     /// Return the number of distinct nodes connected to `node`.
-    pub fn neighbor_count(&self, node: usize) -> usize {
+    pub fn neighbour_count(&self, node: usize) -> usize {
         if node >= self.num_nodes {
             return 0;
         }
@@ -116,17 +116,17 @@ impl Graph {
 
     /// Return the distinct neighbour at `index`, wrapping modulo the number of
     /// distinct neighbours.
-    pub(crate) fn get_neighbor_at_index(&self, node: usize, index: usize) -> Option<usize> {
-        let count = self.neighbor_count(node);
+    pub(crate) fn get_neighbour_at_index(&self, node: usize, index: usize) -> Option<usize> {
+        let count = self.neighbour_count(node);
         if count == 0 {
             return None;
         }
         let target = index % count;
         let mut seen = 0;
-        for (neighbor, &weight) in self.adjacency[node].iter().enumerate() {
+        for (neighbour, &weight) in self.adjacency[node].iter().enumerate() {
             if weight > 0 {
                 if seen == target {
-                    return Some(neighbor);
+                    return Some(neighbour);
                 }
                 seen += 1;
             }
@@ -225,7 +225,7 @@ mod tests {
 
         assert_eq!(graph.get_edge_list(), vec![]);
         assert_eq!(graph.weight(1, 1), 0);
-        assert_eq!(graph.neighbor_count(1), 0);
+        assert_eq!(graph.neighbour_count(1), 0);
         // weight() answers for an out-of-range pair too, rather than indexing.
         assert_eq!(graph.weight(0, 3), 0);
         assert_eq!(graph.weight(9, 0), 0);
@@ -251,32 +251,32 @@ mod tests {
     }
 
     #[test]
-    fn neighbor_count_and_selection_use_distinct_neighbors() {
+    fn neighbour_count_and_selection_use_distinct_neighbours() {
         let mut graph = Graph::new(4, 5);
         graph.set_edge(0, 1, 2);
         graph.set_edge(0, 3, 1);
 
-        assert_eq!(graph.neighbor_count(0), 2);
+        assert_eq!(graph.neighbour_count(0), 2);
         // Two neighbours, but three edge copies between them — the distinction
-        // neighbor_count() exists to make.
+        // neighbour_count() exists to make.
         assert_eq!(graph.weight(0, 1) + graph.weight(0, 3), 3);
-        assert_eq!(graph.get_neighbor_at_index(0, 0), Some(1));
-        assert_eq!(graph.get_neighbor_at_index(0, 1), Some(3));
-        assert_eq!(graph.get_neighbor_at_index(0, 2), Some(1));
+        assert_eq!(graph.get_neighbour_at_index(0, 0), Some(1));
+        assert_eq!(graph.get_neighbour_at_index(0, 1), Some(3));
+        assert_eq!(graph.get_neighbour_at_index(0, 2), Some(1));
     }
 
     #[test]
-    fn get_neighbor_at_index_is_none_only_for_isolated_or_invalid_nodes() {
+    fn get_neighbour_at_index_is_none_only_for_isolated_or_invalid_nodes() {
         let mut graph = Graph::new(3, 5);
         graph.set_edge(0, 1, 2);
 
-        assert_eq!(graph.get_neighbor_at_index(2, 0), None);
-        assert_eq!(graph.get_neighbor_at_index(7, 0), None);
+        assert_eq!(graph.get_neighbour_at_index(2, 0), None);
+        assert_eq!(graph.get_neighbour_at_index(7, 0), None);
 
         // A node with any neighbour at all answers for every index, however
         // large — that is what lets an arbitrary payload name a real neighbour.
-        assert_eq!(graph.get_neighbor_at_index(0, 0), Some(1));
-        assert_eq!(graph.get_neighbor_at_index(0, usize::MAX), Some(1));
+        assert_eq!(graph.get_neighbour_at_index(0, 0), Some(1));
+        assert_eq!(graph.get_neighbour_at_index(0, usize::MAX), Some(1));
     }
 
     #[test]
