@@ -96,13 +96,20 @@ def a_weighted_multigraph_from_an_automaton():
 def tuning_the_edit_operations():
     """Reweighting the nine edit operations.
 
-    Weights are relative, not percentages: all-equal is the same distribution
-    whether every value is 1.0 or 10.0. Omitted fields stay at 1.0, and 0.0
-    disables an operation outright.
+    Each weight is that operation's probability and the nine must sum to 1, so
+    an operation left out is 0.0 and never drawn. Leave `operation_weights`
+    unset instead to make all nine equally likely.
     """
     weights = get.OperationWeights(
-        null=0.0,  # drop the no-op, so every gene does something
-        swap=2.0,  # and draw swaps twice as often as the rest
+        toggle=0.1,
+        hop=0.1,
+        add=0.1,
+        delete=0.1,
+        swap=0.2,  # swaps drawn twice as often as the rest
+        local_toggle=0.1,
+        local_add=0.1,
+        local_delete=0.1,
+        null=0.1,
     )
     config = the_shipped_example()
     config.genome = get.GenomeConfig.EdgeEdit(gene_length=256, operation_weights=weights)
