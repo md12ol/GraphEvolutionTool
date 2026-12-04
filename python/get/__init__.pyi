@@ -96,9 +96,9 @@ class GraphEvolver:
 
         `min_node_index` is where the caller's own numbering starts: pass `1`
         for 1-indexed edges. Results are shifted back into it, so they return
-        in the numbering the data arrived in. A list has no file to state its
-        numbering, which is why this setter takes it as an argument and
-        `set_base_graph_from_file` does not.
+        in the numbering the data arrived in, which is why it must be 0 or more.
+        A list has no file to state its numbering, which is why this setter
+        takes it as an argument and `set_base_graph_from_file` does not.
 
         **Left unset, every run starts from an empty graph.** Several edit
         opcodes need existing structure to walk, so early generations do little

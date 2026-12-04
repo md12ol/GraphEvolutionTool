@@ -309,9 +309,9 @@ impl GraphEvolver {
     ///
     /// `min_node_index` is where the caller's own numbering starts: pass `1`
     /// for 1-indexed edges. Results are shifted back into it, so they return
-    /// in the numbering the data arrived in. A list has no file to state its
-    /// numbering, which is why this setter takes it as an argument and
-    /// `set_base_graph_from_file` does not.
+    /// in the numbering the data arrived in, which is why it must be 0 or more.
+    /// A list has no file to state its numbering, which is why this setter
+    /// takes it as an argument and `set_base_graph_from_file` does not.
     ///
     /// **Left unset, every run starts from an empty graph.** Several edit
     /// opcodes need existing structure to walk, so early generations do little
@@ -329,6 +329,13 @@ impl GraphEvolver {
         edges: Vec<(usize, usize, u32)>,
         min_node_index: i64,
     ) -> PyResult<()> {
+        if min_node_index < 0 {
+            return Err(PyValueError::new_err(format!(
+                "min_node_index is {min_node_index}, and it must be 0 or more: results are \
+                 shifted back into this numbering, and an output node index cannot be negative",
+            )));
+        }
+
         if num_nodes != self.config.network_size {
             return Err(PyValueError::new_err(format!(
                 "base graph has {} nodes but [evolution] network_size is {}; \
@@ -1508,6 +1515,24 @@ mod tests {
             }
 
             std::fs::remove_file(&path).expect("cleanup");
+        });
+    }
+
+    /// A negative numbering would shift output node 0 below zero, which
+    /// `node_out` casts to a huge `usize`, so node 0 comes back as a node that
+    /// does not exist. The file line refuses one, and the setter must too.
+    #[test]
+    fn a_negative_min_node_index_is_refused_and_records_nothing() {
+        Python::attach(|py| {
+            let mut evolver = evolver_with(PYTHON_FITNESS);
+
+            let err = evolver
+                .set_base_graph(py, 8, vec![(0, 1, 1)], -1)
+                .expect_err("a negative numbering cannot be written back out");
+
+            assert!(err.to_string().contains("min_node_index"), "{err}");
+            assert!(evolver.base_graph.is_none());
+            assert_eq!(evolver.min_node_index, None);
         });
     }
 
