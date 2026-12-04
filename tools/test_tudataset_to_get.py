@@ -39,14 +39,14 @@ def edge_rows(path):
     return rows
 
 
-def stated_nodes(path):
-    """The count in the file's `# nodes = N` header, or None if it has none."""
+def stated(path, wanted="nodes"):
+    """The value of the file's `# <wanted> = N` line, or None if it has none."""
     with open(path) as handle:
         for line in handle:
             line = line.strip()
             if line.startswith("#") and "=" in line:
                 key, value = line[1:].split("=", 1)
-                if key.strip().lower() == "nodes":
+                if key.strip().lower() == wanted:
                     return int(value.strip())
     return None
 
@@ -90,16 +90,16 @@ class ConversionTest(unittest.TestCase):
                     len(row.split(",")), 3, "{} row {}".format(name, number)
                 )
 
-    def test_every_file_states_its_node_count(self):
+    def test_every_file_states_its_node_count_and_numbering(self):
         # The header is the only place a node with no edges can appear, and GET
         # refuses a file without one -- so this is what makes the output
-        # loadable at all, not merely accurate.
+        # loadable at all, not merely accurate. The same holds for the
+        # numbering line, which `graph_io.rs` requires and shifts every row by:
+        # the converter renumbers each graph from 0, so it must say 0.
         for name, expected in zip(sorted(os.listdir(self.output)), EXPECTED):
-            self.assertEqual(
-                stated_nodes(os.path.join(self.output, name)),
-                expected["num_nodes"],
-                name,
-            )
+            path = os.path.join(self.output, name)
+            self.assertEqual(stated(path), expected["num_nodes"], name)
+            self.assertEqual(stated(path, "min_node_index"), 0, name)
 
     def test_each_undirected_edge_appears_once(self):
         for name in sorted(os.listdir(self.output)):
@@ -116,12 +116,12 @@ class ConversionTest(unittest.TestCase):
         # describe three nodes; the header is the only thing that says four,
         # which is why an inferred count shifts every reference histogram.
         second = os.path.join(self.output, sorted(os.listdir(self.output))[1])
-        self.assertEqual(stated_nodes(second), 4)
+        self.assertEqual(stated(second), 4)
         self.assertEqual(len(edge_rows(second)), 3)
 
     def test_a_graph_with_no_edges_is_a_header_and_nothing_else(self):
         third = os.path.join(self.output, sorted(os.listdir(self.output))[2])
-        self.assertEqual(stated_nodes(third), 3)
+        self.assertEqual(stated(third), 3)
         self.assertEqual(edge_rows(third), [])
 
 
@@ -184,7 +184,7 @@ class MalformedInputTest(unittest.TestCase):
         self.assertEqual(rows[0]["num_nodes"], 1)
 
         first = os.path.join(output, sorted(os.listdir(output))[0])
-        self.assertEqual(stated_nodes(first), 1)
+        self.assertEqual(stated(first), 1)
         self.assertEqual(edge_rows(first), [])
 
 
@@ -220,7 +220,7 @@ class RoundTripTest(unittest.TestCase):
         with warnings.catch_warnings():
             # A graph with no edges warns by design, and the fixture has one.
             warnings.simplefilter("ignore")
-            return evolver.load_reference_graphs(self.output, 0)
+            return evolver.load_reference_graphs(self.output)
 
     def test_graph_count_matches_the_source(self):
         self.assertEqual(len(self.load()), len(EXPECTED))

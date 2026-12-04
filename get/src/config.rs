@@ -186,11 +186,9 @@ pub struct EdgeEditGenomeConfig {
     /// needs a `# nodes = N` header stating the count, and that count must be
     /// `network_size`.
     ///
-    /// Read as 0-indexed, and there is no key to say otherwise: this route
-    /// writes its output 0-indexed too, so a graph it produced reloads
-    /// unchanged. A file numbered from 1 goes through
-    /// `GraphEvolver::set_base_graph_from_file`, which takes a
-    /// `min_node_index`.
+    /// Numbered however its own `# min_node_index = N` line says, and the run's
+    /// results are written back out in that numbering, so a graph this route
+    /// produced reloads unchanged.
     ///
     /// Nested under `[genome]` because it is edge-edit's alone — SDA generates
     /// its graph rather than editing one, and naming this under an SDA

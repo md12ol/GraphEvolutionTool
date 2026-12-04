@@ -23,7 +23,8 @@ node at degree 2, where most of edge-edit's operations have nothing to work on.
 
 Regenerating is byte-stable: the ring is deterministic by construction and the
 power-law graph is seeded, so a rerun that changes a file means this script
-changed. **Output is 0-indexed**, which is what `[genome] base_graph` reads.
+changed. **Output is 0-indexed**, and each file says so in its
+`# min_node_index = 0` line.
 
 ## `build_bundle.py`
 
@@ -101,7 +102,8 @@ It prints the largest graph's node count, which is the floor for `network_size`.
 Each is silent if wrong — the run completes and the numbers are wrong.
 
 1. **Renumber global to local, 0-based**, from `DS_graph_indicator.txt` rather
-   than from edge structure, so a node with no edges still gets a number.
+   than from edge structure, so a node with no edges still gets a number, and
+   say so in a `# min_node_index = 0` line, which GET requires of every file.
 2. **Write each undirected edge once**, as `u < v`. `DS_A.txt` carries both
    directions; GET warns per collapsed duplicate but still loads, so emitting
    both produces a wrong reference set that looks fine.

@@ -162,9 +162,9 @@ def seeding_from_a_file():
 
     The base graph is not a config value — `config.example.toml` has no key for
     it — so it arrives through the evolver. `set_base_graph_from_file` reads one
-    edge per line, `start,end,weight`, and `min_node_index` says where your own
-    node numbering starts: `base_graph.csv` beside this script is 1-indexed, as
-    graph files usually are.
+    edge per line, `start,end,weight`, and the file's `# min_node_index` line
+    says where its node numbering starts: `base_graph.csv` beside this script
+    is 1-indexed, as graph files usually are.
 
     You never renumber anything by hand. Every index shifts to 0 on the way in,
     and the evolved graph comes back shifted the other way, so `best_edges` is
@@ -185,7 +185,7 @@ def seeding_from_a_file():
     evolver = get.GraphEvolver.from_config(config)
 
     here = os.path.dirname(os.path.abspath(__file__))
-    evolver.set_base_graph_from_file(os.path.join(here, "base_graph.csv"), min_node_index=1)
+    evolver.set_base_graph_from_file(os.path.join(here, "base_graph.csv"))
 
     # result = evolver.run(seed=1)[0]   -> result.best_edges is 1-indexed too
     return evolver

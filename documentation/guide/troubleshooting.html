@@ -177,9 +177,10 @@ result.save_logs("output/run_0/run_log.csv")</code></pre>
 
 <p>
   A relative <code>[genome] base_graph</code> path is resolved beside the TOML file, not from the
-  directory where you started Python. The file is read as 0-indexed and its
-  <code># nodes = N</code> header must exactly match <code>network_size</code>. Use the Python loader
-  with <code>min_node_index=1</code> when the source data is 1-indexed.
+  directory where you started Python. Its <code># nodes = N</code> header must exactly match
+  <code>network_size</code>, and it needs a <code># min_node_index = N</code> line: a file without
+  one is rejected with a message naming the line to add, <code># min_node_index = 0</code> if the
+  file counts from 0 or <code># min_node_index = 1</code> if it counts from 1.
 </p>
 
 <h3>The same seed did not reproduce a replicate</h3>

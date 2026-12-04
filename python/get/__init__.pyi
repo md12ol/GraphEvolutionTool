@@ -34,13 +34,13 @@ class GraphEvolver:
         `config.toml` writer never meets.
         """
         ...
-    def load_reference_graphs(self, folder: str, min_node_index: int=0) -> list[tuple[str, int, list[tuple[int, int, int]]]]:
+    def load_reference_graphs(self, folder: str) -> list[tuple[str, int, list[tuple[int, int, int]]]]:
         """Read a folder of graphs, one file per graph, and hand them back.
 
         The bulk counterpart to `set_base_graph_from_file`, for reference data an
         objective matches against. Each file is one edge per line,
-        `start,end,weight`, and every file in the folder shares this run's node
-        numbering.
+        `start,end,weight`, and states its own numbering in a
+        `# min_node_index = N` line, so files in one folder may differ.
 
         **A reference graph may be larger than the network being evolved**, and
         usually is — the only ceiling is a sanity bound against a file indexed
@@ -53,8 +53,9 @@ class GraphEvolver:
         appears in no edge, so each file declares its own in a `# nodes = N`
         header. Sub-directories are skipped; every other file is read.
 
-        **This call declares the run's numbering** as the base-graph setters do.
-        The reference graphs themselves come back exactly as supplied.
+        **Edges come back 0-indexed**, each file shifted by its own line, since
+        files numbered differently share no other numbering. Loading them
+        changes nothing about how a run's results are numbered.
 
         A rejection names the file and the line; the warnings are the base-graph
         loader's, each naming the file it came from.
@@ -93,10 +94,11 @@ class GraphEvolver:
         `edges` is `(u, v, multiplicity)` — the same shape `run` hands back as
         `best_edges`, so one run's output feeds the next without reshaping.
 
-        **One run has one numbering.** `min_node_index` is where the caller's
-        own numbering starts — pass `1` for 1-indexed edges. Every loader on this
-        evolver must declare the same one, and it is what results are shifted
-        back into, so they return in the numbering the data arrived in.
+        `min_node_index` is where the caller's own numbering starts: pass `1`
+        for 1-indexed edges. Results are shifted back into it, so they return
+        in the numbering the data arrived in. A list has no file to state its
+        numbering, which is why this setter takes it as an argument and
+        `set_base_graph_from_file` does not.
 
         **Left unset, every run starts from an empty graph.** Several edit
         opcodes need existing structure to walk, so early generations do little
@@ -108,17 +110,18 @@ class GraphEvolver:
         `(2, 5)` and `(5, 2)` are one undirected edge.
         """
         ...
-    def set_base_graph_from_file(self, path: str, min_node_index: int=0) -> None:
+    def set_base_graph_from_file(self, path: str) -> None:
         """Seed an edge-edit run from an edge-list file, rather than from a list
         built in Python.
 
         One edge per line, `start,end,weight`, comma-delimited, any line ending.
-        `min_node_index` is where the caller's own node numbering starts — pass
-        `1` for 1-indexed data, which is the common case in graph files.
-        1-indexed in is 1-indexed out.
+        A `# min_node_index = N` line states where the file's own numbering
+        starts, `1` for the common 1-indexed graph file, and results are shifted
+        back into it: 1-indexed in is 1-indexed out.
 
         A `# nodes = N` header is mandatory and must agree with `network_size`;
-        a file with no header is rejected rather than assumed to match it.
+        a file without it, or without the `# min_node_index` line, is rejected
+        rather than assumed.
 
         **Nothing is stored unless the whole file survives**, and a rejection
         names the line it came from. A repeated edge, a zero-weight edge and an

@@ -108,14 +108,15 @@ pub(crate) fn emit_load_warnings_maybe(
 /// The two routes that reach this both load a `Config` *from a path*, which is
 /// what makes the key resolvable at all. A config assembled in Python has no
 /// directory to resolve against, so it has no such key and uses
-/// [`GraphEvolver::set_base_graph_from_file`] — which is also the way in for a
-/// file numbered from anything but 0, since this route has no
-/// `min_node_index` to declare one.
+/// [`GraphEvolver::set_base_graph_from_file`].
+///
+/// The graph comes back with the file's own `# min_node_index`, which is the
+/// numbering the run's results are written back out in.
 fn config_base_graph(
     py: Option<Python<'_>>,
     config: &Config,
     config_path: &Path,
-) -> PyResult<Option<Graph>> {
+) -> PyResult<Option<(Graph, i64)>> {
     let GenomeConfig::EdgeEdit(edge_edit) = &config.genome else {
         return Ok(None);
     };
@@ -129,9 +130,8 @@ fn config_base_graph(
         _ => named.to_path_buf(),
     };
 
-    let loaded =
-        graph_io::load_edge_file(&path, config.network_size, config.max_edge_multiplicity, 0)
-            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    let loaded = graph_io::load_edge_file(&path, config.network_size, config.max_edge_multiplicity)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
 
     emit_load_warnings_maybe(py, &loaded.source, &loaded.warnings)?;
 
@@ -149,7 +149,7 @@ fn config_base_graph(
 
     let mut graph = Graph::new(config.network_size, config.max_edge_multiplicity);
     graph.set_edges(&loaded.edges);
-    Ok(Some(graph))
+    Ok(Some((graph, loaded.min_node_index)))
 }
 
 /// Python-facing entry point to the graph-evolution engine.
@@ -169,9 +169,11 @@ pub struct GraphEvolver {
     /// The graph an edge-edit script is applied to. `None` means every run
     /// starts from an empty graph, which is the default.
     base_graph: Option<Graph>,
-    /// Where the caller's own node numbering starts, declared by whichever
-    /// loader ran first. One per run, shared by every loader: two files
-    /// disagreeing about where counting starts would silently mix two graphs.
+    /// The numbering the base graph arrived in: its file's `# min_node_index`,
+    /// or the setter's argument. Results are shifted back into it, so they
+    /// return numbered the way the graph they grew from was. `None` with no
+    /// base graph, and results are then 0-indexed. Reference graphs play no
+    /// part: each file states its own numbering and is only ever read.
     min_node_index: Option<i64>,
     /// The TOML document `config` was parsed from — the run's provenance
     /// record, written alongside its results.
@@ -202,12 +204,16 @@ impl GraphEvolver {
         // Loaded here rather than at `run`, so a bad path is an error where the
         // config was named. A later `set_base_graph` call overwrites it: the
         // setter is the more specific instruction and it arrives second.
-        let base_graph = config_base_graph(Some(py), &config, Path::new(&config_path))?;
+        let (base_graph, min_node_index) =
+            match config_base_graph(Some(py), &config, Path::new(&config_path))? {
+                Some((graph, lowest)) => (Some(graph), Some(lowest)),
+                None => (None, None),
+            };
         Ok(Self {
             config,
             fitness_function: None,
             base_graph,
-            min_node_index: None,
+            min_node_index,
             struct_match_reference: OnceLock::new(),
             config_toml: text,
         })
@@ -301,10 +307,11 @@ impl GraphEvolver {
     /// `edges` is `(u, v, multiplicity)` — the same shape `run` hands back as
     /// `best_edges`, so one run's output feeds the next without reshaping.
     ///
-    /// **One run has one numbering.** `min_node_index` is where the caller's
-    /// own numbering starts — pass `1` for 1-indexed edges. Every loader on this
-    /// evolver must declare the same one, and it is what results are shifted
-    /// back into, so they return in the numbering the data arrived in.
+    /// `min_node_index` is where the caller's own numbering starts: pass `1`
+    /// for 1-indexed edges. Results are shifted back into it, so they return
+    /// in the numbering the data arrived in. A list has no file to state its
+    /// numbering, which is why this setter takes it as an argument and
+    /// `set_base_graph_from_file` does not.
     ///
     /// **Left unset, every run starts from an empty graph.** Several edit
     /// opcodes need existing structure to walk, so early generations do little
@@ -322,8 +329,6 @@ impl GraphEvolver {
         edges: Vec<(usize, usize, u32)>,
         min_node_index: i64,
     ) -> PyResult<()> {
-        self.check_min_node_index(min_node_index)?;
-
         if num_nodes != self.config.network_size {
             return Err(PyValueError::new_err(format!(
                 "base graph has {} nodes but [evolution] network_size is {}; \
@@ -394,7 +399,7 @@ impl GraphEvolver {
         let mut graph = Graph::new(self.config.network_size, self.config.max_edge_multiplicity);
         graph.set_edges(&deduplicated);
         self.base_graph = Some(graph);
-        self.commit_min_node_index(min_node_index);
+        self.min_node_index = Some(min_node_index);
         Ok(())
     }
 
@@ -402,23 +407,18 @@ impl GraphEvolver {
     /// built in Python.
     ///
     /// One edge per line, `start,end,weight`, comma-delimited, any line ending.
-    /// `min_node_index` is where the caller's own node numbering starts — pass
-    /// `1` for 1-indexed data, which is the common case in graph files.
-    /// 1-indexed in is 1-indexed out.
+    /// A `# min_node_index = N` line states where the file's own numbering
+    /// starts, `1` for the common 1-indexed graph file, and results are shifted
+    /// back into it: 1-indexed in is 1-indexed out.
     ///
     /// A `# nodes = N` header is mandatory and must agree with `network_size`;
-    /// a file with no header is rejected rather than assumed to match it.
+    /// a file without it, or without the `# min_node_index` line, is rejected
+    /// rather than assumed.
     ///
     /// **Nothing is stored unless the whole file survives**, and a rejection
     /// names the line it came from. A repeated edge, a zero-weight edge and an
     /// empty file are each a `UserWarning` rather than an error.
-    #[pyo3(signature = (path, min_node_index = 0))]
-    fn set_base_graph_from_file(
-        &mut self,
-        py: Python<'_>,
-        path: String,
-        min_node_index: i64,
-    ) -> PyResult<()> {
+    fn set_base_graph_from_file(&mut self, py: Python<'_>, path: String) -> PyResult<()> {
         if !matches!(self.config.genome, GenomeConfig::EdgeEdit(_)) {
             return Err(PyValueError::new_err(
                 "[genome] type is \"sda\", which generates its graph rather than editing one, \
@@ -426,13 +426,10 @@ impl GraphEvolver {
             ));
         }
 
-        self.check_min_node_index(min_node_index)?;
-
         let loaded = graph_io::load_edge_file(
             std::path::Path::new(&path),
             self.config.network_size,
             self.config.max_edge_multiplicity,
-            min_node_index,
         )
         .map_err(|err| PyValueError::new_err(err.to_string()))?;
 
@@ -449,7 +446,7 @@ impl GraphEvolver {
         let mut graph = Graph::new(self.config.network_size, self.config.max_edge_multiplicity);
         graph.set_edges(&loaded.edges);
         self.base_graph = Some(graph);
-        self.commit_min_node_index(min_node_index);
+        self.min_node_index = Some(loaded.min_node_index);
         Ok(())
     }
 
@@ -457,8 +454,8 @@ impl GraphEvolver {
     ///
     /// The bulk counterpart to `set_base_graph_from_file`, for reference data an
     /// objective matches against. Each file is one edge per line,
-    /// `start,end,weight`, and every file in the folder shares this run's node
-    /// numbering.
+    /// `start,end,weight`, and states its own numbering in a
+    /// `# min_node_index = N` line, so files in one folder may differ.
     ///
     /// **A reference graph may be larger than the network being evolved**, and
     /// usually is — the only ceiling is a sanity bound against a file indexed
@@ -471,20 +468,13 @@ impl GraphEvolver {
     /// appears in no edge, so each file declares its own in a `# nodes = N`
     /// header. Sub-directories are skipped; every other file is read.
     ///
-    /// **This call declares the run's numbering** as the base-graph setters do.
-    /// The reference graphs themselves come back exactly as supplied.
+    /// **Edges come back 0-indexed**, each file shifted by its own line, since
+    /// files numbered differently share no other numbering. Loading them
+    /// changes nothing about how a run's results are numbered.
     ///
     /// A rejection names the file and the line; the warnings are the base-graph
     /// loader's, each naming the file it came from.
-    #[pyo3(signature = (folder, min_node_index = 0))]
-    fn load_reference_graphs(
-        &mut self,
-        py: Python<'_>,
-        folder: String,
-        min_node_index: i64,
-    ) -> PyResult<Vec<NamedGraph>> {
-        self.check_min_node_index(min_node_index)?;
-
+    fn load_reference_graphs(&self, py: Python<'_>, folder: String) -> PyResult<Vec<NamedGraph>> {
         // An upper bound rather than the network size, since reference graphs
         // may be larger; the objective applies the same one.
         let index_cap = dispatch::MAX_REFERENCE_NODES;
@@ -493,7 +483,6 @@ impl GraphEvolver {
             std::path::Path::new(&folder),
             index_cap,
             self.config.max_edge_multiplicity,
-            min_node_index,
         )
         .map_err(|err| PyValueError::new_err(err.to_string()))?;
 
@@ -503,7 +492,6 @@ impl GraphEvolver {
             graphs.push((file.source, file.num_nodes, file.edges));
         }
 
-        self.commit_min_node_index(min_node_index);
         Ok(graphs)
     }
 
@@ -607,32 +595,6 @@ impl GraphEvolver {
     }
 }
 
-impl GraphEvolver {
-    /// Reject a numbering that disagrees with one already in force, recording
-    /// nothing either way.
-    ///
-    /// Separate from `commit_min_node_index` so a load that fails leaves the
-    /// evolver as it found it: a numbering recorded by a call that then failed
-    /// would shift every later run's output, with no base graph loaded.
-    fn check_min_node_index(&self, min_node_index: i64) -> PyResult<()> {
-        match self.min_node_index {
-            Some(existing) if existing != min_node_index => Err(PyValueError::new_err(format!(
-                "this evolver already reads node indices as starting at {existing}, and this \
-                 call says {min_node_index}; one run has one numbering, so two files that \
-                 disagree about where counting starts would be mixed together silently"
-            ))),
-            _ => Ok(()),
-        }
-    }
-
-    /// Record the numbering this run reads node indices in.
-    ///
-    /// Call only once every fallible step of a load has succeeded.
-    fn commit_min_node_index(&mut self, min_node_index: i64) {
-        self.min_node_index = Some(min_node_index);
-    }
-}
-
 /// Put an evolved edge list back into the caller's own numbering.
 fn shift_out(edges: &mut [(usize, usize, u32)], min_node_index: Option<i64>) {
     for edge in edges.iter_mut() {
@@ -671,13 +633,15 @@ pub struct RunSummary {
     /// Best fitness found, **as-measured**: the units and sign the objective
     /// returned, not the lower-is-better form the engine compares.
     pub best_fitness: f64,
-    /// The best individual's expressed network, as `(u, v, multiplicity)`.
+    /// The best individual's expressed network, as `(u, v, multiplicity)`,
+    /// numbered the way the config's base graph was.
     pub best_edges: Vec<(usize, usize, u32)>,
     /// How many nodes that network has, isolated ones included. Stated rather
     /// than counted from `best_edges`, which cannot see an isolated node.
     pub num_nodes: usize,
-    /// The node every epidemic of this run started from. `None` when each
-    /// epidemic drew its own, or when the objective runs no epidemic.
+    /// The node every epidemic of this run started from, in the same
+    /// numbering as `best_edges`. `None` when each epidemic drew its own, or
+    /// when the objective runs no epidemic.
     pub patient_zero: Option<usize>,
     /// The best individual's genome, via `Genome::print`.
     pub best_genome_repr: String,
@@ -694,6 +658,10 @@ pub struct RunSummary {
     /// The TOML document this run's config was parsed from. Private:
     /// `save_config` writes it into the invocation's folder as `config.toml`.
     config_toml: String,
+    /// The lowest node index `best_edges` and `patient_zero` are numbered
+    /// from: the config's base graph's own `# min_node_index`, or 0 without
+    /// one. Private: `save_results` writes it as the file's numbering line.
+    min_node_index: i64,
 }
 
 impl RunSummary {
@@ -736,10 +704,12 @@ impl RunSummary {
         use std::io::Write;
 
         let mut file = std::fs::File::create(filename)?;
-        // 0, because this route reads every input 0-indexed and never shifts
-        // the winner out of the engine's numbering.
-        let header =
-            py_result::result_header(self.best_fitness, &self.best_genome_repr, self.num_nodes, 0);
+        let header = py_result::result_header(
+            self.best_fitness,
+            &self.best_genome_repr,
+            self.num_nodes,
+            self.min_node_index,
+        );
         write!(file, "{header}")?;
         if let Some(node) = self.patient_zero {
             writeln!(file, "# patient_zero = {node}")?;
@@ -910,19 +880,29 @@ pub fn run_many_from_toml(
 
     // `None` for the GIL: this route never acquires one, so a load warning is
     // printed to stderr rather than raised as a `UserWarning`.
-    let base_graph =
-        config_base_graph(None, &config, Path::new(config_path)).map_err(|err| err.to_string())?;
+    let (base_graph, min_node_index) =
+        match config_base_graph(None, &config, Path::new(config_path))
+            .map_err(|err| err.to_string())?
+        {
+            Some((graph, lowest)) => (Some(graph), Some(lowest)),
+            None => (None, None),
+        };
 
     let evolver = GraphEvolver {
         config,
         fitness_function: None,
         base_graph,
-        min_node_index: None,
+        min_node_index,
         struct_match_reference: OnceLock::new(),
         config_toml: text.clone(),
     };
 
     let seeds = dispatch::replicate_seeds(seed, n_runs);
+
+    let mut patient_zero = None;
+    if let Some(node) = recorded_patient_zero(&evolver.config.fitness) {
+        patient_zero = Some(node_out(node, evolver.min_node_index));
+    }
 
     let mut summaries = Vec::with_capacity(n_runs);
     for (run_index, &run_seed) in seeds.iter().enumerate() {
@@ -937,17 +917,21 @@ pub fn run_many_from_toml(
         )
         .map_err(|err| err.to_string())?;
 
+        let mut best_edges = outcome.best_edges;
+        shift_out(&mut best_edges, evolver.min_node_index);
+
         summaries.push(RunSummary {
             best_fitness: outcome.best_fitness,
-            best_edges: outcome.best_edges,
+            best_edges,
             num_nodes: outcome.num_nodes,
-            patient_zero: recorded_patient_zero(&evolver.config.fitness),
+            patient_zero,
             best_genome_repr: outcome.best_genome_repr,
             history: outcome.history,
             evaluations: outcome.evaluations,
             seed,
             run_index,
             config_toml: text.clone(),
+            min_node_index: evolver.min_node_index.unwrap_or(0),
         });
     }
 
@@ -1082,6 +1066,7 @@ mod tests {
             seed: 7,
             run_index: 0,
             config_toml: config_toml.to_string(),
+            min_node_index: 0,
         };
 
         summary
@@ -1265,7 +1250,8 @@ mod tests {
     }
 
     /// Write `text` to a uniquely named file under the temp directory,
-    /// appending the `# nodes` header the loader requires.
+    /// appending the `# nodes` header the loader requires. The fixture's own
+    /// text carries its `# min_node_index` line, since tests here differ in it.
     ///
     /// Eight, because that is the `network_size` every fixture config here
     /// uses, and a base-graph file that disagrees with the run is rejected.
@@ -1322,20 +1308,19 @@ mod tests {
         let config_path = folder_holding(
             "beside",
             &config_text_with_genome_keys("base_graph = \"base_graph.csv\""),
-            Some("0,1,1\n1,2,1\n# nodes = 8\n"),
+            Some("0,1,1\n1,2,1\n# nodes = 8\n# min_node_index = 0\n"),
         );
         let config = Config::from_toml_str(
             &std::fs::read_to_string(&config_path).expect("the fixture reads"),
         )
         .expect("the fixture parses");
 
-        let graph = config_base_graph(None, &config, &config_path)
+        let (graph, lowest) = config_base_graph(None, &config, &config_path)
             .expect("the file is there and agrees with the run")
             .expect("a base graph was named, so one comes back");
 
-        // Read as 0-indexed, which is what this route promises and the only
-        // numbering it can express.
         assert_eq!(graph.get_edge_list(), vec![(0, 1, 1), (1, 2, 1)]);
+        assert_eq!(lowest, 0);
     }
 
     #[test]
@@ -1368,7 +1353,7 @@ mod tests {
             &config_text_with_genome_keys("base_graph = \"base_graph.csv\""),
             // The run is 8 nodes; a file saying 6 would otherwise load as 8,
             // padded with two isolated nodes nobody asked for.
-            Some("0,1,1\n# nodes = 6\n"),
+            Some("0,1,1\n# nodes = 6\n# min_node_index = 0\n"),
         );
         let config = Config::from_toml_str(
             &std::fs::read_to_string(&config_path).expect("the fixture reads"),
@@ -1411,7 +1396,11 @@ mod tests {
     fn an_absolute_base_graph_path_is_taken_as_given() {
         // Written into one directory and named absolutely from a config in
         // another, so resolving against the config's folder would miss it.
-        let elsewhere = folder_holding("absolute_graph", "unused", Some("0,1,1\n# nodes = 8\n"));
+        let elsewhere = folder_holding(
+            "absolute_graph",
+            "unused",
+            Some("0,1,1\n# nodes = 8\n# min_node_index = 0\n"),
+        );
         let graph_path = elsewhere
             .parent()
             .expect("the fixture has a directory")
@@ -1426,20 +1415,56 @@ mod tests {
         )
         .expect("the fixture parses");
 
-        let graph = config_base_graph(None, &config, &config_path)
+        let (graph, _) = config_base_graph(None, &config, &config_path)
             .expect("an absolute path needs no resolving")
             .expect("a base graph was named");
         assert_eq!(graph.get_edge_list(), vec![(0, 1, 1)]);
+    }
+
+    /// The config route has no argument to carry a numbering, so it is the one
+    /// a lost line would hit hardest: a 1-indexed base graph named in TOML must
+    /// come back out of `get-run` 1-indexed, patient zero included, in a file
+    /// the loader accepts as written.
+    #[test]
+    fn a_one_indexed_config_base_graph_comes_back_one_indexed_from_the_cli_route() {
+        let config_path = folder_holding(
+            "cli_one_indexed",
+            &config_text_with_genome_keys("base_graph = \"base_graph.csv\"")
+                .replace(PYTHON_FITNESS, &format!("{SIR_FITNESS}patient_zero = 0\n")),
+            Some("# nodes = 8\n# min_node_index = 1\n1,2,1\n2,3,1\n3,8,1\n"),
+        );
+
+        let [summary] = <[_; 1]>::try_from(
+            run_many_from_toml(config_path.to_str().expect("utf-8 path"), 3, 1)
+                .expect("the run completes"),
+        )
+        .unwrap_or_else(|_| panic!("one run returns one summary"));
+
+        assert_eq!(summary.min_node_index, 1);
+        assert_eq!(
+            summary.patient_zero,
+            Some(1),
+            "engine node 0 is the file's node 1"
+        );
+
+        let saved = config_path.with_file_name("best_individual.txt");
+        summary
+            .save_results(saved.to_str().expect("utf-8 path"))
+            .expect("the result saves");
+        let reloaded = graph_io::load_edge_file(&saved, 8, 1)
+            .expect("the saved winner reloads under its own numbering line");
+        assert_eq!(reloaded.min_node_index, 1);
+        assert_eq!(reloaded.patient_zero, Some(0));
     }
 
     #[test]
     fn a_base_graph_file_is_shifted_to_zero_on_the_way_in() {
         Python::attach(|py| {
             let mut evolver = evolver_with(PYTHON_FITNESS);
-            let path = file_holding("shift_in", "1,2,1\n2,3,1\n");
+            let path = file_holding("shift_in", "1,2,1\n2,3,1\n# min_node_index = 1\n");
 
             evolver
-                .set_base_graph_from_file(py, path.display().to_string(), 1)
+                .set_base_graph_from_file(py, path.display().to_string())
                 .expect("a 1-indexed file the config's size accepts");
 
             // The engine only ever sees 0-based indices, whatever the file said.
@@ -1454,10 +1479,10 @@ mod tests {
     fn a_run_hands_results_back_in_the_callers_numbering() {
         Python::attach(|py| {
             let mut evolver = evolver_with(PYTHON_FITNESS);
-            let path = file_holding("round_trip", "1,2,1\n2,3,1\n");
+            let path = file_holding("round_trip", "1,2,1\n2,3,1\n# min_node_index = 1\n");
 
             evolver
-                .set_base_graph_from_file(py, path.display().to_string(), 1)
+                .set_base_graph_from_file(py, path.display().to_string())
                 .expect("a 1-indexed file");
 
             // Maximizing edge count, so the best individual has edges to look at.
@@ -1486,24 +1511,23 @@ mod tests {
         });
     }
 
+    /// Output follows the base graph actually in use. A numbering left behind
+    /// by the graph it replaced would shift every result onto the wrong nodes.
     #[test]
-    fn two_loaders_disagreeing_about_where_counting_starts_are_rejected() {
+    fn a_second_base_graph_brings_its_own_numbering() {
         Python::attach(|py| {
             let mut evolver = evolver_with(PYTHON_FITNESS);
-            let path = file_holding("disagree", "1,2,1\n");
+            let path = file_holding("replaced", "1,2,1\n# min_node_index = 1\n");
 
             evolver
-                .set_base_graph_from_file(py, path.display().to_string(), 1)
-                .expect("the first load sets the numbering");
+                .set_base_graph_from_file(py, path.display().to_string())
+                .expect("a 1-indexed file");
+            assert_eq!(evolver.min_node_index, Some(1));
 
-            let err = evolver
-                .set_base_graph_from_file(py, path.display().to_string(), 0)
-                .expect_err("a second numbering must be rejected");
-
-            assert!(
-                err.to_string().contains("one run has one numbering"),
-                "{err}"
-            );
+            evolver
+                .set_base_graph(py, 8, vec![(0, 1, 1)], 0)
+                .expect("a 0-indexed list replaces it");
+            assert_eq!(evolver.min_node_index, Some(0));
 
             std::fs::remove_file(&path).expect("cleanup");
         });
@@ -1513,10 +1537,10 @@ mod tests {
     fn a_rejected_row_names_its_file_and_line_through_the_setter() {
         Python::attach(|py| {
             let mut evolver = evolver_with(PYTHON_FITNESS);
-            let path = file_holding("bad_row", "0,1,1\n3,3,1\n");
+            let path = file_holding("bad_row", "0,1,1\n3,3,1\n# min_node_index = 0\n");
 
             let err = evolver
-                .set_base_graph_from_file(py, path.display().to_string(), 0)
+                .set_base_graph_from_file(py, path.display().to_string())
                 .expect_err("a self-loop must be rejected");
 
             let message = err.to_string();
@@ -1573,32 +1597,30 @@ mod tests {
         });
     }
 
+    /// Reference files are read, never written back, so their numbering must
+    /// not reach the output's: before #215 a reference folder numbered unlike
+    /// the base graph either failed or renumbered the results.
     #[test]
-    fn a_list_setter_and_a_loader_that_disagree_about_numbering_are_rejected() {
+    fn a_reference_folder_numbered_differently_leaves_the_output_numbering_alone() {
         Python::attach(|py| {
             let mut evolver = evolver_with(PYTHON_FITNESS);
             let folder = std::env::temp_dir().join("get_lib_mixed_numbering");
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir_all(&folder).expect("temp folder");
-            std::fs::write(folder.join("a.csv"), "# nodes = 3\n1,2,1\n")
-                .expect("the fixture is written");
+            std::fs::write(
+                folder.join("a.csv"),
+                "# nodes = 3\n# min_node_index = 1\n1,2,1\n",
+            )
+            .expect("the fixture is written");
 
-            // The case that used to pass silently and return edges numbered to
-            // match neither input.
             evolver
                 .set_base_graph(py, 8, vec![(0, 1, 1)], 0)
-                .expect("a 0-indexed list declares numbering 0");
+                .expect("a 0-indexed list");
 
-            let err = evolver
-                .load_reference_graphs(py, folder.display().to_string(), 1)
-                .expect_err("a 1-indexed reference set disagrees with it");
-            assert!(
-                err.to_string().contains("one run has one numbering"),
-                "{err}"
-            );
-
-            // The numbering the base graph declared still stands, so output is
-            // not shifted by the call that failed.
+            let graphs = evolver
+                .load_reference_graphs(py, folder.display().to_string())
+                .expect("a 1-indexed reference set loads beside a 0-indexed base graph");
+            assert_eq!(graphs[0].2, vec![(0, 1, 1)]);
             assert_eq!(evolver.min_node_index, Some(0));
 
             std::fs::remove_dir_all(&folder).expect("cleanup");
@@ -1610,15 +1632,12 @@ mod tests {
         Python::attach(|py| {
             let mut evolver = evolver_with(PYTHON_FITNESS);
 
-            // A path that does not exist, so the load fails after the numbering
-            // has been checked but before anything is read.
-            let err = evolver
-                .set_base_graph_from_file(py, "no_such_file.csv".to_string(), 1)
-                .expect_err("a missing file must be rejected");
-            assert!(
-                !err.to_string().contains("one run has one numbering"),
-                "{err}"
-            );
+            // The numbering line is read and valid; a later row is not. A
+            // numbering recorded before the rows passed would be left behind.
+            let path = file_holding("failed_load", "# min_node_index = 1\n1,2,1\n5,5,1\n");
+            evolver
+                .set_base_graph_from_file(py, path.display().to_string())
+                .expect_err("a self-loop must be rejected");
 
             // Nothing observable changed. The numbering is the one that bites:
             // `shift_out` reads it on every later run, so a value left behind
@@ -1634,14 +1653,6 @@ mod tests {
                 "a failed load must not shift output"
             );
 
-            // And a later load is still free to choose any numbering, rather
-            // than being rejected by the one the failed call would have pinned.
-            let path = file_holding("after_failure", "0,1,1\n");
-            evolver
-                .set_base_graph_from_file(py, path.display().to_string(), 0)
-                .expect("a numbering is still free to be chosen after a failed load");
-            assert_eq!(evolver.min_node_index, Some(0));
-
             std::fs::remove_file(&path).expect("cleanup");
         });
     }
@@ -1653,7 +1664,7 @@ mod tests {
             evolver.config.genome = sda_genome();
 
             let err = evolver
-                .set_base_graph_from_file(py, "unread.csv".to_string(), 0)
+                .set_base_graph_from_file(py, "unread.csv".to_string())
                 .expect_err("an SDA run has no base graph to seed");
 
             // Rejected before the file is opened: a missing file must not be
@@ -1669,15 +1680,15 @@ mod tests {
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir_all(&folder).expect("temp folder");
             for (name, text) in [
-                ("b.csv", "# nodes = 4\n2,3,1\n"),
-                ("a.csv", "# nodes = 3\n1,2,1\n"),
+                ("b.csv", "# nodes = 4\n# min_node_index = 1\n2,3,1\n"),
+                ("a.csv", "# nodes = 3\n# min_node_index = 1\n1,2,1\n"),
             ] {
                 std::fs::write(folder.join(name), text).expect("the fixture is written");
             }
 
-            let mut evolver = evolver_with(PYTHON_FITNESS);
+            let evolver = evolver_with(PYTHON_FITNESS);
             let graphs = evolver
-                .load_reference_graphs(py, folder.display().to_string(), 1)
+                .load_reference_graphs(py, folder.display().to_string())
                 .expect("a folder of 1-indexed files");
 
             assert!(graphs[0].0.ends_with("a.csv"), "{}", graphs[0].0);
@@ -1696,53 +1707,27 @@ mod tests {
         });
     }
 
-    #[test]
-    fn a_reference_folder_shares_the_base_graphs_numbering() {
-        Python::attach(|py| {
-            let folder = std::env::temp_dir().join("get_lib_ref_disagree");
-            let _ = std::fs::remove_dir_all(&folder);
-            std::fs::create_dir_all(&folder).expect("temp folder");
-            std::fs::write(folder.join("a.csv"), "# nodes = 3\n1,2,1\n")
-                .expect("the fixture is written");
-
-            let mut evolver = evolver_with(PYTHON_FITNESS);
-            let path = file_holding("ref_base", "1,2,1\n");
-            evolver
-                .set_base_graph_from_file(py, path.display().to_string(), 1)
-                .expect("the base graph sets the numbering");
-
-            let err = evolver
-                .load_reference_graphs(py, folder.display().to_string(), 0)
-                .expect_err("a second numbering must be rejected");
-
-            assert!(
-                err.to_string().contains("one run has one numbering"),
-                "{err}"
-            );
-
-            std::fs::remove_file(&path).expect("cleanup");
-            std::fs::remove_dir_all(&folder).expect("cleanup");
-        });
-    }
-
     /// The objective reads a reference folder under a sanity bound, not
     /// under `network_size`, and this call has to agree with it or a set a
     /// run scores against cannot be inspected from Python.
     #[test]
     fn a_reference_graph_larger_than_network_size_is_read() {
         Python::attach(|py| {
-            let mut evolver = evolver_with(PYTHON_FITNESS);
+            let evolver = evolver_with(PYTHON_FITNESS);
             let folder = std::env::temp_dir().join("get_lib_big_reference");
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir_all(&folder).expect("temp folder");
 
             // 50 against the fixtures' network_size of 8 — the ordinary case,
             // since reference data is matched on normalized distributions.
-            std::fs::write(folder.join("a.csv"), "# nodes = 50\n0,49,1\n")
-                .expect("the fixture is written");
+            std::fs::write(
+                folder.join("a.csv"),
+                "# nodes = 50\n# min_node_index = 0\n0,49,1\n",
+            )
+            .expect("the fixture is written");
 
             let graphs = evolver
-                .load_reference_graphs(py, folder.display().to_string(), 0)
+                .load_reference_graphs(py, folder.display().to_string())
                 .expect("a reference graph may be larger than the evolved network");
 
             assert_eq!(graphs.len(), 1);
@@ -1758,17 +1743,20 @@ mod tests {
     #[test]
     fn a_reference_graph_above_the_sanity_bound_is_still_rejected() {
         Python::attach(|py| {
-            let mut evolver = evolver_with(PYTHON_FITNESS);
+            let evolver = evolver_with(PYTHON_FITNESS);
             let folder = std::env::temp_dir().join("get_lib_absurd_reference");
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir_all(&folder).expect("temp folder");
 
             let nodes = dispatch::MAX_REFERENCE_NODES + 1;
-            std::fs::write(folder.join("a.csv"), format!("# nodes = {nodes}\n0,1,1\n"))
-                .expect("the fixture is written");
+            std::fs::write(
+                folder.join("a.csv"),
+                format!("# nodes = {nodes}\n# min_node_index = 0\n0,1,1\n"),
+            )
+            .expect("the fixture is written");
 
             let err = evolver
-                .load_reference_graphs(py, folder.display().to_string(), 0)
+                .load_reference_graphs(py, folder.display().to_string())
                 .expect_err("above the sanity bound is still an error");
             assert!(
                 err.to_string().contains(&nodes.to_string()),

@@ -164,11 +164,11 @@ best.save_results("best_individual.txt")</code></pre>
 
 <div class="note">
   <b>A TOML config can name its starting graph.</b> Under an edge-edit <code>[genome]</code>, set
-  <code>base_graph = "base_graph.csv"</code>. A relative path is resolved beside the TOML file, the
-  graph is read as 0-indexed, and its required <code># nodes = N</code> header must equal
-  <code>network_size</code>. Use
-  <code>evolver.set_base_graph_from_file("base_graph.csv", min_node_index=1)</code> after construction
-  instead when your file is 1-indexed or selected dynamically. See
+  <code>base_graph = "base_graph.csv"</code>. A relative path is resolved beside the TOML file, its
+  required <code># nodes = N</code> header must equal <code>network_size</code>, and its
+  <code># min_node_index = N</code> line says where its numbering starts, which is the numbering
+  results come back in. Use <code>evolver.set_base_graph_from_file("base_graph.csv")</code> after
+  construction instead when the file is selected dynamically. See
   <a href="data-and-inputs.html">Data &amp; Inputs</a>.
 </div>
 
