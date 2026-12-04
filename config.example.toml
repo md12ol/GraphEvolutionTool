@@ -34,6 +34,8 @@ max_mutations  = 1            # how many mutations it then takes, from 1..=this
 type            = "generational"
 num_generations = 500
 elite_count     = 1
+# max_evaluations = 100000    # in place of num_generations: a budget in fitness
+#                             # evaluations, which the run never exceeds
 
 [scope]
 # Which slice of the population one breeding event may touch.
@@ -116,6 +118,8 @@ num_epidemics  = 30
 # [evolution]
 # type              = "steady_state"
 # num_mating_events = 100000
+# max_evaluations   = 200200  # in place of num_mating_events: a budget in
+#                             # fitness evaluations, which the run never exceeds
 # replacement       = { type = "worst" }   # the default; keeps the scope's best
 # replacement       = { type = "random" }  # uniform; the scope's best can be overwritten
 #

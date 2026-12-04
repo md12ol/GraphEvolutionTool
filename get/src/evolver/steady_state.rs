@@ -38,6 +38,7 @@ pub struct SteadyStateEvolver<G: Genome> {
     population: Vec<G>,
     history: Vec<GenerationStats>,
     scope_buffer: Vec<usize>,
+    evaluations: usize,
 }
 
 impl<G: Genome> SteadyStateEvolver<G> {
@@ -71,6 +72,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
 
         let children = [first, second];
         let (_, scores) = express_and_score(&children, &self.shared.genome_context, fitness);
+        self.evaluations += children.len();
 
         let worst =
             self.context
@@ -85,11 +87,13 @@ impl<G: Genome> SteadyStateEvolver<G> {
         }
     }
 
-    /// Run every mating event, logging one row every `population_size` events.
+    /// Run every mating event, logging one row every `population_size` events
+    /// and a closing row for a run that ends between them.
     ///
     /// Row 0 is already in place, seeded by [`Evolver::run`] from the starting
-    /// population, so `history.len()` ends at
-    /// `num_mating_events / population_size + 1`.
+    /// population, so a run of `n` events ends with
+    /// `n.div_ceil(population_size) + 1` rows, the last carrying the final
+    /// evaluation count.
     fn evolve<F, R>(&mut self, fitness: &F, fitnesses: &mut [f64], rng: &mut R)
     where
         F: Fitness,
@@ -98,13 +102,26 @@ impl<G: Genome> SteadyStateEvolver<G> {
         // Non-zero by the time the `%` below runs: `mating_event` draws a scope
         // first, and an empty population is rejected there.
         let log_interval = self.population.len();
+        let mut events_run = 0;
 
         for event in 1..=self.context.num_mating_events {
+            if let Some(budget) = self.context.max_evaluations
+                && self.evaluations + REPLACED_PER_EVENT > budget
+            {
+                break;
+            }
             self.mating_event(fitness, fitnesses, rng);
+            events_run = event;
 
             if event % log_interval == 0 {
-                self.history.push(generation_stats(event, fitnesses));
+                self.history
+                    .push(generation_stats(event, self.evaluations, fitnesses));
             }
+        }
+
+        if events_run % log_interval != 0 {
+            self.history
+                .push(generation_stats(events_run, self.evaluations, fitnesses));
         }
     }
 
@@ -122,6 +139,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
             direction,
             best_genome,
             history: std::mem::take(&mut self.history),
+            evaluations: self.evaluations,
         }
     }
 }
@@ -154,6 +172,14 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
                 size,
             );
         }
+        if let Some(budget) = type_context.max_evaluations {
+            assert!(
+                budget >= population.len(),
+                "max_evaluations of {budget} cannot cover scoring the starting \
+                 population of {}",
+                population.len(),
+            );
+        }
 
         Self {
             shared,
@@ -161,6 +187,7 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
             population,
             history: Vec::new(),
             scope_buffer: Vec::new(),
+            evaluations: 0,
         }
     }
 
@@ -169,9 +196,11 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
 
         let (_, mut fitnesses) =
             express_and_score(&self.population, &self.shared.genome_context, fitness);
+        self.evaluations = fitnesses.len();
 
         self.history.clear();
-        self.history.push(generation_stats(0, &fitnesses));
+        self.history
+            .push(generation_stats(0, self.evaluations, &fitnesses));
 
         self.evolve(fitness, &mut fitnesses, &mut rng);
         self.outcome(&fitnesses, fitness.direction())
@@ -218,6 +247,7 @@ mod tests {
         };
         let context = SteadyStateContext {
             num_mating_events: 0,
+            max_evaluations: None,
             replacement: Replacement::Worst,
         };
 
@@ -240,6 +270,7 @@ mod tests {
         };
         let context = SteadyStateContext {
             num_mating_events: events,
+            max_evaluations: None,
             replacement: Replacement::Worst,
         };
         let population = (0..size).map(|i| Walk(i + 20)).collect();
@@ -372,6 +403,7 @@ mod tests {
         };
         let context = SteadyStateContext {
             num_mating_events: 0,
+            max_evaluations: None,
             replacement: Replacement::Worst,
         };
         SteadyStateEvolver::new(shared, context, (0..10).map(Val).collect());
@@ -391,6 +423,7 @@ mod tests {
         };
         let context = SteadyStateContext {
             num_mating_events: 0,
+            max_evaluations: None,
             replacement: Replacement::Worst,
         };
         SteadyStateEvolver::new(shared, context, (0..3).map(Val).collect());
@@ -434,6 +467,34 @@ mod tests {
         assert!(!histories_match, "two seeds produced identical histories");
     }
 
+    /// The run must finish at or under the budget, and close enough to it that
+    /// two population sizes given one budget have spent the same effort.
+    #[test]
+    fn a_budget_stops_the_run_before_the_event_that_would_pass_it() {
+        // An exact fit, which a stop one event early misses, and a budget one
+        // over it, which a stop one event late passes.
+        for (size, events, budget, expected) in [
+            (250, usize::MAX, 5000, 5000),
+            (1000, usize::MAX, 5001, 5000),
+            // The count binds first when it is the smaller limit.
+            (10, 5, 1000, 20),
+        ] {
+            let mut evolver = walk_evolver(size, events);
+            evolver.context.max_evaluations = Some(budget);
+            let outcome = evolver.run(&NodeCount, 9);
+
+            assert_eq!(
+                outcome.evaluations, expected,
+                "population {size}, budget {budget}"
+            );
+            let last = outcome.history.last().expect("row 0 is always logged");
+            assert_eq!(
+                last.evaluations, expected,
+                "population {size}, budget {budget}"
+            );
+        }
+    }
+
     #[test]
     fn the_starting_population_is_row_zero_then_one_per_population_size_events() {
         let population_size = 10;
@@ -443,14 +504,18 @@ mod tests {
 
             assert_eq!(
                 outcome.history.len(),
-                events / population_size + 1,
+                events.div_ceil(population_size) + 1,
                 "{events} events over a population of {population_size}",
             );
             // Rows are stamped with the event number they summarize, starting
-            // at 0 for the population before any breeding.
+            // at 0 for the population before any breeding; a closing row
+            // carries the last event when it falls between intervals.
             for (row, i) in outcome.history.iter().zip(0..) {
-                assert_eq!(row.iteration, i * population_size);
+                assert_eq!(row.iteration, (i * population_size).min(events));
+                // The starting population, then two children per event.
+                assert_eq!(row.evaluations, population_size + 2 * row.iteration);
             }
+            assert_eq!(outcome.evaluations, population_size + 2 * events);
         }
     }
 

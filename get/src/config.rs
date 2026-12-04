@@ -44,13 +44,17 @@ pub struct Config {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EvolutionConfig {
     Generational {
-        num_generations: usize,
+        /// Exactly one of this and `max_evaluations` is set.
+        num_generations: Option<usize>,
+        max_evaluations: Option<usize>,
         /// Best individuals carried forward each generation; defaults to 1.
         #[serde(default = "default_elite_count")]
         elite_count: usize,
     },
     SteadyState {
-        num_mating_events: usize,
+        /// Exactly one of this and `max_evaluations` is set.
+        num_mating_events: Option<usize>,
+        max_evaluations: Option<usize>,
         /// Which members of the scope a mating event's children overwrite.
         #[serde(default)]
         replacement: ReplacementConfig,
@@ -615,6 +619,19 @@ impl Config {
         }
 
         match self.evolution {
+            EvolutionConfig::Generational {
+                num_generations,
+                max_evaluations,
+                ..
+            } => self.validate_budget("num_generations", num_generations, max_evaluations)?,
+            EvolutionConfig::SteadyState {
+                num_mating_events,
+                max_evaluations,
+                ..
+            } => self.validate_budget("num_mating_events", num_mating_events, max_evaluations)?,
+        }
+
+        match self.evolution {
             EvolutionConfig::Generational { elite_count, .. } => {
                 if elite_count >= self.population_size {
                     return Err(invalid(
@@ -656,6 +673,35 @@ impl Config {
               //     }
         }
         Ok(())
+    }
+
+    /// Exactly one of the strategy's own count and `max_evaluations`, and a
+    /// budget large enough to score the starting population.
+    fn validate_budget(
+        &self,
+        count_key: &'static str,
+        count: Option<usize>,
+        max_evaluations: Option<usize>,
+    ) -> Result<(), ConfigError> {
+        match (count, max_evaluations) {
+            (Some(_), Some(_)) => Err(invalid(
+                "max_evaluations",
+                format!("cannot be set together with {count_key}: set exactly one"),
+            )),
+            (None, None) => Err(invalid(
+                "max_evaluations",
+                format!("or {count_key} is required: set exactly one"),
+            )),
+            (None, Some(budget)) if budget < self.population_size => Err(invalid(
+                "max_evaluations",
+                format!(
+                    "must be at least population_size ({}), since the starting \
+                     population alone is scored that many times",
+                    self.population_size
+                ),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Constraints on the scope, which are its own and not any scheme's.
@@ -1579,7 +1625,8 @@ num_epidemics  = 30
         // not draw.
         let mut config = valid_config();
         config.evolution = EvolutionConfig::SteadyState {
-            num_mating_events: 1000,
+            num_mating_events: Some(1000),
+            max_evaluations: None,
             replacement: ReplacementConfig::Worst,
         };
         config.scope = ScopeConfig::RandomSubset { size: 6 };
@@ -1598,7 +1645,8 @@ num_epidemics  = 30
         // generational, which has no floor of its own.
         let mut config = valid_config();
         config.evolution = EvolutionConfig::Generational {
-            num_generations: 500,
+            num_generations: Some(500),
+            max_evaluations: None,
             elite_count: 1,
         };
         config.scope = ScopeConfig::RandomSubset { size: 0 };
@@ -1618,13 +1666,53 @@ num_epidemics  = 30
         assert_eq!(validation_field(&config), "tournament_size");
     }
 
+    /// A run sized by both keys, by neither, or by a budget too small to score
+    /// the starting population would otherwise reach the engine, which either
+    /// picks a limit the user did not choose or goes over the budget.
+    #[test]
+    fn a_run_needs_exactly_one_stopping_key_and_a_budget_that_covers_the_population() {
+        let population = valid_config().population_size;
+        for (count, budget) in [
+            (Some(500), Some(10_000)),
+            (None, None),
+            (None, Some(population - 1)),
+        ] {
+            let mut config = valid_config();
+            config.evolution = EvolutionConfig::Generational {
+                num_generations: count,
+                max_evaluations: budget,
+                elite_count: 1,
+            };
+            match config.validate() {
+                Err(ConfigError::Validation { field, constraint }) => {
+                    assert_eq!(field, "max_evaluations", "{count:?}, {budget:?}");
+                    if budget != Some(population - 1) {
+                        assert!(constraint.contains("num_generations"), "{constraint}");
+                    }
+                }
+                other => panic!("{count:?}, {budget:?}: expected a rejection, got {other:?}"),
+            }
+        }
+
+        let mut config = valid_config();
+        config.evolution = EvolutionConfig::SteadyState {
+            num_mating_events: None,
+            max_evaluations: Some(population),
+            replacement: ReplacementConfig::Worst,
+        };
+        config
+            .validate()
+            .expect("a budget of exactly the population is enough to start");
+    }
+
     #[test]
     fn an_elite_count_equal_to_the_population_is_rejected() {
         // Equal, not merely greater: equal already means nothing breeds and the
         // run is a fixed point.
         let mut config = valid_config();
         config.evolution = EvolutionConfig::Generational {
-            num_generations: 500,
+            num_generations: Some(500),
+            max_evaluations: None,
             elite_count: config.population_size,
         };
 
@@ -1644,7 +1732,8 @@ num_epidemics  = 30
             .expect("generational imposes no scope floor");
 
         config.evolution = EvolutionConfig::SteadyState {
-            num_mating_events: 1000,
+            num_mating_events: Some(1000),
+            max_evaluations: None,
             replacement: ReplacementConfig::Worst,
         };
         assert_eq!(validation_field(&config), "size");

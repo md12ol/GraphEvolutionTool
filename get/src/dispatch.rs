@@ -58,6 +58,8 @@ pub(crate) struct ErasedOutcome {
     pub best_genome_repr: String,
     /// The convergence log, one row per logged iteration.
     pub history: Vec<GenerationStats>,
+    /// Individuals scored over the whole run.
+    pub evaluations: usize,
 }
 
 /// The node index a reference file may not exceed, whatever the run's own
@@ -569,12 +571,16 @@ fn run_strategy<G: Genome, F: Fitness>(
     };
 
     match &config.evolution {
+        // Validation leaves exactly one of each strategy's count and
+        // `max_evaluations` set, so a missing count never binds.
         EvolutionConfig::Generational {
             num_generations,
+            max_evaluations,
             elite_count,
         } => {
             let type_context = GenerationalContext {
-                num_generations: *num_generations,
+                num_generations: num_generations.unwrap_or(usize::MAX),
+                max_evaluations: *max_evaluations,
                 elite_count: *elite_count,
             };
             let mut evolver = GenerationalEvolver::new(shared, type_context, population);
@@ -582,10 +588,12 @@ fn run_strategy<G: Genome, F: Fitness>(
         }
         EvolutionConfig::SteadyState {
             num_mating_events,
+            max_evaluations,
             replacement: replacement_config,
         } => {
             let type_context = SteadyStateContext {
-                num_mating_events: *num_mating_events,
+                num_mating_events: num_mating_events.unwrap_or(usize::MAX),
+                max_evaluations: *max_evaluations,
                 replacement: replacement(replacement_config),
             };
             let mut evolver = SteadyStateEvolver::new(shared, type_context, population);
@@ -631,6 +639,7 @@ fn erase<G: Genome>(outcome: EvolutionOutcome<G>) -> ErasedOutcome {
             mean_fitness: direction.orient(row.mean_fitness),
             std_dev: row.std_dev,
             ci_95: row.ci_95,
+            evaluations: row.evaluations,
         });
     }
 
@@ -640,6 +649,7 @@ fn erase<G: Genome>(outcome: EvolutionOutcome<G>) -> ErasedOutcome {
         num_nodes: outcome.best_graph.num_nodes,
         best_genome_repr: outcome.best_genome.print(),
         history,
+        evaluations: outcome.evaluations,
     }
 }
 
@@ -2498,11 +2508,13 @@ mod tests {
     #[test]
     fn save_logs_writes_one_row_per_logged_iteration_plus_a_header() {
         // Row count is `num_generations + 1` under generational and
-        // `num_mating_events / population_size + 1` under steady-state.
+        // `num_mating_events.div_ceil(population_size) + 1` under steady-state.
         // `GENERATIONAL` and `STEADY_STATE` are `runnable`'s fixtures:
         // population_size 6, num_generations 3, num_mating_events 12 — 4 and
-        // 3 rows respectively.
-        for (evolution, expected_rows) in [(GENERATIONAL, 4), (STEADY_STATE, 3)] {
+        // 3 rows respectively, and 6 * 4 and 6 + 2 * 12 evaluations.
+        for (evolution, expected_rows, expected_evaluations) in
+            [(GENERATIONAL, 4, 24), (STEADY_STATE, 3, 30)]
+        {
             let mut evolver = GraphEvolver {
                 config: runnable(evolution, EDGE_EDIT),
                 fitness_function: None,
@@ -2517,6 +2529,7 @@ mod tests {
             )
             .expect("one run returns exactly one result");
             assert_eq!(result.history.len(), expected_rows);
+            assert_eq!(result.evaluations, expected_evaluations);
 
             let path = std::env::temp_dir().join(format!(
                 "get_save_logs_test_{}_{expected_rows}.csv",
@@ -2532,7 +2545,7 @@ mod tests {
             let lines: Vec<&str> = contents.lines().collect();
             assert_eq!(
                 lines[0],
-                "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index",
+                "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations",
             );
             assert_eq!(
                 lines.len(),
@@ -2541,7 +2554,7 @@ mod tests {
             );
             for line in &lines[1..] {
                 let fields: Vec<&str> = line.split(',').collect();
-                assert_eq!(fields.len(), 7);
+                assert_eq!(fields.len(), 8);
                 assert_eq!(fields[5], "3", "seed column carries the run's seed");
                 assert_eq!(fields[6], "0", "run_index column is the hard 0");
             }
@@ -2606,6 +2619,14 @@ mod tests {
         let contents = std::fs::read_to_string(&path).expect("the results file was written");
         assert!(contents.contains(&format!("best_fitness = {}", result.best_fitness)));
         assert!(contents.contains(&result.best_genome_repr));
+        // An evolver that never declared a numbering writes 0-indexed.
+        assert!(
+            contents.contains(&format!(
+                "# nodes = {}\n# min_node_index = 0\n",
+                result.num_nodes
+            )),
+            "{contents}"
+        );
         for &(u, v, weight) in &result.best_edges {
             assert!(contents.contains(&format!("{u},{v},{weight}")));
         }
