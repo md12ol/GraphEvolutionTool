@@ -67,10 +67,10 @@ impl PySirParams {
     }
 }
 
-/// Relative probability of each edge-edit operation.
+/// The probability of each edge-edit operation; the nine must sum to 1.
 ///
-/// Every weight defaults to 1.0, so the operations are equally likely; 0.0
-/// disables an operation outright.
+/// Every weight defaults to 0.0, so name only the operations you want. To make
+/// all nine equally likely, leave `operation_weights` unset instead.
 #[pyclass(name = "OperationWeights", module = "get")]
 #[derive(Debug, Clone)]
 pub struct PyOperationWeights {
@@ -89,15 +89,15 @@ pub struct PyOperationWeights {
 impl PyOperationWeights {
     #[new]
     #[pyo3(signature = (
-        toggle = 1.0,
-        hop = 1.0,
-        add = 1.0,
-        delete = 1.0,
-        swap = 1.0,
-        local_toggle = 1.0,
-        local_add = 1.0,
-        local_delete = 1.0,
-        null = 1.0,
+        toggle = 0.0,
+        hop = 0.0,
+        add = 0.0,
+        delete = 0.0,
+        swap = 0.0,
+        local_toggle = 0.0,
+        local_add = 0.0,
+        local_delete = 0.0,
+        null = 0.0,
     ))]
     #[allow(clippy::too_many_arguments)] // one argument per weight is the schema, not a smell
     pub fn new(
@@ -122,12 +122,6 @@ impl PyOperationWeights {
             local_delete,
             null,
         }
-    }
-}
-
-impl Default for PyOperationWeights {
-    fn default() -> Self {
-        Self::new(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
     }
 }
 
@@ -236,7 +230,7 @@ pub enum PyGenomeConfig {
     #[pyo3(constructor = (gene_length, operation_weights = None, mutation = None))]
     EdgeEdit {
         gene_length: usize,
-        /// Omitted, every operation gets a weight of 1.0.
+        /// Omitted, every operation is equally likely.
         operation_weights: Option<PyOperationWeights>,
         /// Which mutation the run applies; omitted, the default one.
         mutation: Option<PyEdgeEditMutationConfig>,
@@ -1253,11 +1247,9 @@ mod tests {
         let mut config = mirror();
         config.genome = PyGenomeConfig::EdgeEdit {
             gene_length: 256,
-            operation_weights: Some(PyOperationWeights {
-                null: 0.0,
-                swap: 2.0,
-                ..PyOperationWeights::default()
-            }),
+            operation_weights: Some(PyOperationWeights::new(
+                0.0, 0.0, 0.4, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0,
+            )),
             mutation: None,
         };
 
@@ -1269,10 +1261,9 @@ mod tests {
 
         match round_trip(&config).genome {
             GenomeConfig::EdgeEdit(edge_edit) => {
-                assert_eq!(edge_edit.operation_weights.null, 0.0);
-                assert_eq!(edge_edit.operation_weights.swap, 2.0);
-                // Untouched fields keep the 1.0 default.
-                assert_eq!(edge_edit.operation_weights.toggle, 1.0);
+                assert_eq!(edge_edit.operation_weights.add, 0.4);
+                assert_eq!(edge_edit.operation_weights.swap, 0.6);
+                assert_eq!(edge_edit.operation_weights.toggle, 0.0);
             }
             other => panic!("expected edge_edit, got {other:?}"),
         }

@@ -131,15 +131,22 @@ fn main() {
     let mut rng = ChaCha8Rng::seed_from_u64(SEED);
 
     // 1. The operation mix, validated once and shared by the whole population.
-    //    Every weight defaults to 1.0; naming them is how a library caller sets
-    //    what `[genome.operation_weights]` sets from a config file. A weight of
-    //    0.0 disables its operation outright — `null` is off here, so every
-    //    gene does something.
+    //    Each weight is that operation's probability, and the nine must sum to
+    //    1; naming them is how a library caller sets what
+    //    `[genome.operation_weights]` sets from a config file. `null` is 0.0
+    //    here, so every gene does something, and the other eight share the rest.
     let weights = EdgeEditOperationWeights {
+        toggle: 0.125,
+        hop: 0.125,
+        add: 0.125,
+        delete: 0.125,
+        swap: 0.125,
+        local_toggle: 0.125,
+        local_add: 0.125,
+        local_delete: 0.125,
         null: 0.0,
-        ..EdgeEditOperationWeights::default()
     };
-    let operators = EdgeEditOperators::new(weights).expect("at least one weight is positive");
+    let operators = EdgeEditOperators::new(weights).expect("the weights sum to 1");
 
     // 2. A starting population. Random individuals, then one *chosen* one.
     let mut population = Vec::with_capacity(POPULATION_SIZE);
