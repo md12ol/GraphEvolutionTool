@@ -54,6 +54,11 @@ and includes exactly one node-count header. Lines beginning with <code>#</code> 
   <li>Undirected duplicates such as <code>2,4</code> and <code>4,2</code> collapse; the last weight wins with a warning.</li>
   <li>A zero-weight row adds no edge and produces a warning.</li>
   <li>The header is required because isolated nodes cannot be inferred from edge rows.</li>
+  <li>An optional <code># patient_zero = N</code> header names the node a run's epidemics started from,
+    in the same numbering as the rows. A run with a pinned <code>patient_zero</code> writes one with its
+    best individual, and <code>result.patient_zero</code> holds the same node; a run that draws a fresh
+    node per epidemic writes none. A malformed or repeated one, or one outside the file's own nodes, is
+    an error.</li>
 </ul>
 
 <pre><code class="language-python">evolver.set_base_graph_from_file("base_graph.csv", min_node_index=1)</code></pre>

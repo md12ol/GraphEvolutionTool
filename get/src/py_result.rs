@@ -33,6 +33,24 @@ pub(crate) fn as_comment(label: &str, value: &str) -> String {
     out
 }
 
+/// The `#` lines both result writers put above the edge rows.
+///
+/// `min_node_index` is the lowest node index the rows are numbered from: a
+/// run shifts its winner back into the caller's numbering, so without this
+/// line a 0-indexed and a 1-indexed file read the same.
+pub(crate) fn result_header(
+    best_fitness: f64,
+    genome: &str,
+    num_nodes: usize,
+    min_node_index: i64,
+) -> String {
+    let mut out = as_comment("best_fitness", &best_fitness.to_string());
+    out.push_str(&as_comment("genome", genome));
+    out.push_str(&format!("# nodes = {num_nodes}\n"));
+    out.push_str(&format!("# min_node_index = {min_node_index}\n"));
+    out
+}
+
 /// One row of the convergence log.
 ///
 /// `iteration` counts generations under the generational strategy and mating
@@ -90,6 +108,11 @@ pub struct PyRunResult {
     /// How many nodes that network has, isolated ones included.
     #[pyo3(get)]
     pub num_nodes: usize,
+    /// The node every epidemic of this run started from, in the same numbering
+    /// as `best_edges`. `None` when each epidemic drew its own, or when the
+    /// objective runs no epidemic.
+    #[pyo3(get)]
+    pub patient_zero: Option<usize>,
     /// The best individual's genome, via `Genome::print`.
     #[pyo3(get)]
     pub best_genome_repr: String,
@@ -110,6 +133,8 @@ pub struct PyRunResult {
     /// writes it into a folder, so the run can be reproduced.
     #[pyo3(get)]
     pub config_toml: String,
+    /// Where the caller's node numbering starts; `best_edges` is already in it.
+    min_node_index: i64,
 }
 
 #[pymethods]
@@ -168,16 +193,19 @@ impl PyRunResult {
         let mut file = File::create(filename)
             .map_err(|err| PyIOError::new_err(format!("could not create {filename}: {err}")))?;
 
-        write!(
-            file,
-            "{}",
-            as_comment("best_fitness", &self.best_fitness.to_string())
-        )
-        .map_err(|err| PyIOError::new_err(format!("could not write to {filename}: {err}")))?;
-        write!(file, "{}", as_comment("genome", &self.best_genome_repr))
+        let header = result_header(
+            self.best_fitness,
+            &self.best_genome_repr,
+            self.num_nodes,
+            self.min_node_index,
+        );
+        write!(file, "{header}")
             .map_err(|err| PyIOError::new_err(format!("could not write to {filename}: {err}")))?;
-        writeln!(file, "# nodes = {}", self.num_nodes)
-            .map_err(|err| PyIOError::new_err(format!("could not write to {filename}: {err}")))?;
+        if let Some(node) = self.patient_zero {
+            writeln!(file, "# patient_zero = {node}").map_err(|err| {
+                PyIOError::new_err(format!("could not write to {filename}: {err}"))
+            })?;
+        }
         for &(u, v, weight) in &self.best_edges {
             writeln!(file, "{u},{v},{weight}").map_err(|err| {
                 PyIOError::new_err(format!("could not write to {filename}: {err}"))
@@ -206,11 +234,16 @@ impl PyRunResult {
 impl PyRunResult {
     /// Wrap a run's outcome, its genome type already dropped, for the trip out
     /// to Python.
+    ///
+    /// `patient_zero` must already be in the numbering of `outcome.best_edges`,
+    /// or the saved file names a different node from the one the run used.
     pub(crate) fn from_erased(
         outcome: ErasedOutcome,
+        patient_zero: Option<usize>,
         seed: u64,
         run_index: usize,
         config_toml: String,
+        min_node_index: i64,
     ) -> Self {
         let mut history = Vec::with_capacity(outcome.history.len());
         for row in outcome.history {
@@ -228,12 +261,14 @@ impl PyRunResult {
             best_fitness: outcome.best_fitness,
             best_edges: outcome.best_edges,
             num_nodes: outcome.num_nodes,
+            patient_zero,
             best_genome_repr: outcome.best_genome_repr,
             history,
             evaluations: outcome.evaluations,
             seed,
             run_index,
             config_toml,
+            min_node_index,
         }
     }
 }
@@ -270,8 +305,8 @@ mod tests {
     /// one — that is what lets a run's winner go straight back in as the next
     /// run's base graph or into a reference folder with no editing step. Only
     /// `as_comment` was covered, so nothing checked the claim itself: the
-    /// header, the `# nodes` line and the rows all have to survive the parser
-    /// that will actually read them.
+    /// header, the `# nodes` and `# patient_zero` lines and the rows all have
+    /// to survive the parser that will actually read them.
     #[test]
     fn a_saved_result_loads_back_through_the_edge_list_parser() {
         let result = super::PyRunResult {
@@ -281,12 +316,14 @@ mod tests {
             // inferred.
             best_edges: vec![(0, 1, 2), (1, 3, 1)],
             num_nodes: 5,
+            patient_zero: Some(3),
             best_genome_repr: "init_char: 0\n0 + 0 -> 1 [ 1 1 1 ]".to_string(),
             history: Vec::new(),
             evaluations: 0,
             seed: 7,
             run_index: 0,
             config_toml: "population_size = 10\n".to_string(),
+            min_node_index: 0,
         };
 
         let folder = std::env::temp_dir().join("get_py_result_roundtrip");
@@ -298,12 +335,46 @@ mod tests {
             .save_results(path.to_str().expect("utf-8 path"))
             .expect("the result should save");
 
+        let text = std::fs::read_to_string(&path).expect("written");
+        assert!(
+            text.contains("# nodes = 5\n# min_node_index = 0\n"),
+            "{text}"
+        );
+
         let loaded = crate::graph_io::load_edge_file(&path, 10, 2, 0)
             .expect("a saved result must be a file the loader accepts");
 
         assert_eq!(loaded.num_nodes, 5, "the isolated node must survive");
         assert_eq!(loaded.edges, vec![(0, 1, 2), (1, 3, 1)]);
+        assert_eq!(loaded.patient_zero, Some(3));
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+
+        // The same network written 1-indexed: nothing but this line tells the
+        // two files apart, and a reader guessing wrong fails on the top node.
+        let one_indexed = super::PyRunResult {
+            best_fitness: result.best_fitness,
+            best_edges: vec![(1, 2, 2), (2, 4, 1)],
+            num_nodes: result.num_nodes,
+            best_genome_repr: result.best_genome_repr.clone(),
+            history: Vec::new(),
+            seed: result.seed,
+            run_index: result.run_index,
+            config_toml: String::new(),
+            min_node_index: 1,
+            patient_zero: None,
+        };
+        let one_indexed_path = folder.join("best_one_indexed.csv");
+        one_indexed
+            .save_results(one_indexed_path.to_str().expect("utf-8 path"))
+            .expect("the result should save");
+        let text = std::fs::read_to_string(&one_indexed_path).expect("written");
+        assert!(
+            text.contains("# nodes = 5\n# min_node_index = 1\n"),
+            "{text}"
+        );
+        let loaded = crate::graph_io::load_edge_file(&one_indexed_path, 10, 2, 1)
+            .expect("a 1-indexed result loads at its own lowest index");
+        assert_eq!(loaded.edges, vec![(0, 1, 2), (1, 3, 1)]);
 
         // The provenance TOML is written by `save_config`, into a folder of
         // its own choosing rather than derived from the results file's name.
@@ -326,6 +397,7 @@ mod tests {
             best_fitness: 1.0,
             best_edges: Vec::new(),
             num_nodes: 2,
+            patient_zero: None,
             best_genome_repr: String::new(),
             history: vec![
                 super::PyGenerationStats {
@@ -349,6 +421,7 @@ mod tests {
             seed: 99,
             run_index: 0,
             config_toml: String::new(),
+            min_node_index: 0,
         };
 
         let folder = std::env::temp_dir().join("get_py_result_logs");

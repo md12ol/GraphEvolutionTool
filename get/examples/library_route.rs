@@ -57,8 +57,8 @@ use get::evolver::common::{Crossover, Selection};
 use get::evolver::scope::Scope;
 use get::evolver::{Evolver, GenerationalContext, GenerationalEvolver, SharedEvolutionContext};
 use get::fitness::{Direction, Fitness};
-// `Genome` is imported for its `print` method at the end — a trait's methods
-// are only callable where the trait is in scope.
+// `Genome` is imported for its `print` method: a trait's methods are only
+// callable where the trait is in scope.
 use get::genomes::{Genome, SdaContext, SdaGenome, SdaMutation};
 use get::graph::Graph;
 
@@ -122,6 +122,8 @@ const N_RUNS: usize = 2;
 /// this function is. The formats are the ones GET reads back: the log has the
 /// same columns `save_logs` emits, and the edge list carries
 /// `# nodes = N`, so the winner here is a loadable base graph for the next run.
+/// The winning automaton goes into the same file as `#` lines, since it is what
+/// generated the graph and the part worth reusing.
 ///
 /// Every fitness written out is oriented first. Inside the engine lower is
 /// always better, whatever the objective computed, so writing the raw numbers
@@ -158,6 +160,18 @@ fn write_results(
         "# best_fitness = {}",
         outcome.direction.orient(outcome.best_fitness_engine)
     )?;
+    // Every line of the transition table is commented: one that is not reaches
+    // the loader as a malformed edge row.
+    let genome = outcome.best_genome.print();
+    let mut first = true;
+    for line in genome.lines() {
+        if first {
+            writeln!(best, "# genome = {line}")?;
+            first = false;
+        } else {
+            writeln!(best, "# {line}")?;
+        }
+    }
     writeln!(best, "# nodes = {NUM_NODES}")?;
     for (u, v, weight) in outcome.best_graph.get_edge_list() {
         writeln!(best, "{u},{v},{weight}")?;

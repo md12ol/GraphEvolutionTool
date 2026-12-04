@@ -634,6 +634,13 @@ class RunResult:
         """How many nodes that network has, isolated ones included."""
         ...
     @property
+    def patient_zero(self) -> int | None:
+        """The node every epidemic of this run started from, in the same numbering
+        as `best_edges`. `None` when each epidemic drew its own, or when the
+        objective runs no epidemic.
+        """
+        ...
+    @property
     def run_index(self) -> int:
         """Which replicate this is, `0`-based. With `seed`, the pair that
         reproduces this exact run.
