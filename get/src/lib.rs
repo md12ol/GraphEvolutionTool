@@ -600,6 +600,7 @@ impl GraphEvolver {
                 seed,
                 run_index,
                 self.config_toml.clone(),
+                self.min_node_index.unwrap_or(0),
             ));
         }
         Ok(results)
@@ -732,17 +733,11 @@ impl RunSummary {
         use std::io::Write;
 
         let mut file = std::fs::File::create(filename)?;
-        write!(
-            file,
-            "{}",
-            py_result::as_comment("best_fitness", &self.best_fitness.to_string())
-        )?;
-        write!(
-            file,
-            "{}",
-            py_result::as_comment("genome", &self.best_genome_repr)
-        )?;
-        writeln!(file, "# nodes = {}", self.num_nodes)?;
+        // 0, because this route reads every input 0-indexed and never shifts
+        // the winner out of the engine's numbering.
+        let header =
+            py_result::result_header(self.best_fitness, &self.best_genome_repr, self.num_nodes, 0);
+        write!(file, "{header}")?;
         if let Some(node) = self.patient_zero {
             writeln!(file, "# patient_zero = {node}")?;
         }
@@ -1066,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn save_config_writes_the_document_the_run_was_parsed_from() {
+    fn a_summary_saves_its_config_and_a_result_declared_zero_indexed() {
         let directory =
             std::env::temp_dir().join(format!("get_save_config_test_{}", std::process::id()));
         std::fs::create_dir_all(&directory).expect("the fixture directory is made");
@@ -1090,6 +1085,16 @@ mod tests {
         let written = std::fs::read_to_string(directory.join("config.toml"))
             .expect("the config was written under a fixed name");
         assert_eq!(written, config_toml);
+
+        let result_path = directory.join("best_individual.txt");
+        summary
+            .save_results(result_path.to_str().expect("temp path is valid UTF-8"))
+            .expect("save_results writes successfully");
+        let result = std::fs::read_to_string(&result_path).expect("the result was written");
+        assert!(
+            result.contains("# nodes = 0\n# min_node_index = 0\n"),
+            "{result}"
+        );
 
         std::fs::remove_dir_all(&directory).expect("the fixture cleans up");
     }
