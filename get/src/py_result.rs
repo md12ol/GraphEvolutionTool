@@ -357,6 +357,7 @@ mod tests {
             num_nodes: result.num_nodes,
             best_genome_repr: result.best_genome_repr.clone(),
             history: Vec::new(),
+            evaluations: 0,
             seed: result.seed,
             run_index: result.run_index,
             config_toml: String::new(),
