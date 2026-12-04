@@ -37,12 +37,12 @@ POWERLAW_SEED = 42
 def write_edge_file(path, num_nodes, edges):
     """Write an edge list GET can load, with the mandatory node-count header.
 
-    Indices are written 0-based, which is what `[genome] base_graph` reads
-    and what GET writes back out; a file numbered from 1 loads only through
-    `set_base_graph_from_file`, which takes a `min_node_index`.
+    Indices are written 0-based, and the `# min_node_index` line says so: GET
+    reads the numbering from the file rather than assuming one.
     """
     with open(path, "w", newline="\n") as handle:
         handle.write(f"# nodes = {num_nodes}\n")
+        handle.write("# min_node_index = 0\n")
         for start, end in edges:
             handle.write(f"{start},{end},1\n")
 

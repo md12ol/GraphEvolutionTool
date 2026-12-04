@@ -1151,8 +1151,7 @@ mod tests {
                 // so nothing here can emit one. The key is a path resolved
                 // against the config *file*, and a config assembled in Python
                 // has no file to resolve against; that route sets a base graph
-                // through `GraphEvolver::set_base_graph_from_file`, which also
-                // takes the `min_node_index` this key cannot express.
+                // through `GraphEvolver::set_base_graph_from_file`.
                 assert_eq!(base_graph, None);
             }
             other => panic!("expected edge_edit, got {other:?}"),
