@@ -39,10 +39,13 @@ def write_edge_file(path, num_nodes, edges):
 
     Indices are written 0-based, which is what `[genome] base_graph` reads
     and what GET writes back out; a file numbered from 1 loads only through
-    `set_base_graph_from_file`, which takes a `min_node_index`.
+    `set_base_graph_from_file`, which takes a `min_node_index`. The
+    `# min_node_index` line states the numbering in the file itself, in the
+    same form GET's own output uses.
     """
     with open(path, "w", newline="\n") as handle:
         handle.write(f"# nodes = {num_nodes}\n")
+        handle.write("# min_node_index = 0\n")
         for start, end in edges:
             handle.write(f"{start},{end},1\n")
 
