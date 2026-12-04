@@ -311,7 +311,11 @@ where
 /// sample. `ci_95` divides by `n - 1` on purpose: the uncertainty in
 /// `mean_fitness` as a statistic is a sample question even though the deviation
 /// beside it is not.
-pub(super) fn generation_stats(iteration: usize, fitnesses: &[f64]) -> GenerationStats {
+pub(super) fn generation_stats(
+    iteration: usize,
+    evaluations: usize,
+    fitnesses: &[f64],
+) -> GenerationStats {
     assert!(
         !fitnesses.is_empty(),
         "cannot summarize an empty population",
@@ -349,6 +353,7 @@ pub(super) fn generation_stats(iteration: usize, fitnesses: &[f64]) -> Generatio
         mean_fitness: mean,
         std_dev: variance.sqrt(),
         ci_95,
+        evaluations,
     }
 }
 
@@ -515,7 +520,7 @@ mod tests {
     #[test]
     fn generation_stats_computes_best_mean_and_population_deviation() {
         // mean 5, deviations -3,-1,1,3 -> variance (9+1+1+9)/4 = 5
-        let stats = generation_stats(7, &[2.0, 4.0, 6.0, 8.0]);
+        let stats = generation_stats(7, 0, &[2.0, 4.0, 6.0, 8.0]);
 
         assert_eq!(stats.iteration, 7);
         assert_eq!(stats.best_fitness, 2.0);
@@ -533,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_single_individual_has_zero_deviation() {
-        let stats = generation_stats(0, &[3.5]);
+        let stats = generation_stats(0, 0, &[3.5]);
         assert_eq!(stats.best_fitness, 3.5);
         assert_eq!(stats.mean_fitness, 3.5);
         assert_eq!(stats.std_dev, 0.0);
@@ -551,7 +556,7 @@ mod tests {
         // What `express_and_score` hands over for natural scores 2, 4, 6, 8
         // under Maximize: negated, so the largest score is now the smallest.
         let oriented = [-2.0, -4.0, -6.0, -8.0];
-        let stats = generation_stats(1, &oriented);
+        let stats = generation_stats(1, 0, &oriented);
 
         // Lower-is-better, not the objective's units: the natural best is
         // 8.0 and it stays -8.0 here. The boundary is what turns it back.
@@ -561,7 +566,7 @@ mod tests {
         // Deviation is unchanged by negation, so it matches the minimizing case
         // — and now that is just true rather than a carve-out to defend. Same
         // for ci_95: it's a spread, not a location.
-        let minimized = generation_stats(1, &[2.0, 4.0, 6.0, 8.0]);
+        let minimized = generation_stats(1, 0, &[2.0, 4.0, 6.0, 8.0]);
         assert_eq!(stats.std_dev, minimized.std_dev);
         assert_eq!(stats.ci_95, minimized.ci_95);
         assert!(stats.std_dev > 0.0, "a negated deviation would be negative");
@@ -570,7 +575,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "cannot summarize an empty population")]
     fn generation_stats_rejects_an_empty_population() {
-        generation_stats(0, &[]);
+        generation_stats(0, 0, &[]);
     }
 
     #[test]

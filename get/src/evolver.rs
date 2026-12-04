@@ -57,6 +57,9 @@ pub struct SharedEvolutionContext<G: Genome> {
 pub struct GenerationalContext {
     /// Number of generations to evolve.
     pub num_generations: usize,
+    /// Evaluation budget: the run stops before the generation that would pass
+    /// it, or at `num_generations`, whichever comes first.
+    pub max_evaluations: Option<usize>,
     /// Number of best individuals copied unchanged into each next generation.
     pub elite_count: usize,
 }
@@ -65,6 +68,9 @@ pub struct GenerationalContext {
 pub struct SteadyStateContext {
     /// Number of mate-and-replace events to perform.
     pub num_mating_events: usize,
+    /// Evaluation budget: the run stops before the mating event that would pass
+    /// it, or at `num_mating_events`, whichever comes first.
+    pub max_evaluations: Option<usize>,
     /// Which members of the scope a mating event's children overwrite.
     pub replacement: Replacement,
 }
@@ -86,6 +92,8 @@ pub struct GenerationStats {
     /// *sample* deviation (divides by `n - 1`) rather than `std_dev`'s
     /// population deviation (divides by `n`). Zero when `n == 1`, never `NaN`.
     pub ci_95: f64,
+    /// Individuals scored from the start of the run up to this row.
+    pub evaluations: usize,
 }
 
 /// The result of an evolution run.
@@ -102,6 +110,8 @@ pub struct EvolutionOutcome<G: Genome> {
     pub direction: Direction,
     /// One row per logged iteration, engine-oriented like `best_fitness_engine`.
     pub history: Vec<GenerationStats>,
+    /// Individuals scored over the whole run, the starting population included.
+    pub evaluations: usize,
 }
 
 /// A genetic-algorithm evolution strategy over genome type `G`.

@@ -683,6 +683,8 @@ pub struct RunSummary {
     pub best_genome_repr: String,
     /// The convergence log, one row per logged iteration.
     pub history: Vec<GenerationStats>,
+    /// Individuals scored over the whole run, the starting population included.
+    pub evaluations: usize,
     /// The master seed the run was made with. Private: `save_logs` stamps it
     /// onto every row, which is the only way it is meant to be read.
     seed: u64,
@@ -706,12 +708,12 @@ impl RunSummary {
         let mut file = std::fs::File::create(filename)?;
         writeln!(
             file,
-            "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index"
+            "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations"
         )?;
         for row in &self.history {
             writeln!(
                 file,
-                "{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{}",
                 row.iteration,
                 row.best_fitness,
                 row.mean_fitness,
@@ -719,6 +721,7 @@ impl RunSummary {
                 row.ci_95,
                 self.seed,
                 self.run_index,
+                row.evaluations,
             )?;
         }
         Ok(())
@@ -941,6 +944,7 @@ pub fn run_many_from_toml(
             patient_zero: recorded_patient_zero(&evolver.config.fitness),
             best_genome_repr: outcome.best_genome_repr,
             history: outcome.history,
+            evaluations: outcome.evaluations,
             seed,
             run_index,
             config_toml: text.clone(),
@@ -1074,6 +1078,7 @@ mod tests {
             num_nodes: 0,
             patient_zero: None,
             history: Vec::new(),
+            evaluations: 0,
             seed: 7,
             run_index: 0,
             config_toml: config_toml.to_string(),
@@ -1983,7 +1988,8 @@ mod tests {
     fn a_valid_config() -> PyConfig {
         PyConfig::new(
             PyEvolutionConfig::Generational {
-                num_generations: 500,
+                num_generations: Some(500),
+                max_evaluations: None,
                 elite_count: 1,
             },
             200,

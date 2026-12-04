@@ -71,14 +71,21 @@ pub struct PyGenerationStats {
     /// **sample** deviation, dividing by `n - 1` — not `std_dev` beside it.
     /// Zero for a population of one, never `NaN`.
     pub ci_95: f64,
+    /// Individuals scored from the start of the run up to this row.
+    pub evaluations: usize,
 }
 
 #[pymethods]
 impl PyGenerationStats {
     fn __repr__(&self) -> String {
         format!(
-            "GenerationStats(iteration={}, best_fitness={}, mean_fitness={}, std_dev={}, ci_95={})",
-            self.iteration, self.best_fitness, self.mean_fitness, self.std_dev, self.ci_95,
+            "GenerationStats(iteration={}, best_fitness={}, mean_fitness={}, std_dev={}, ci_95={}, evaluations={})",
+            self.iteration,
+            self.best_fitness,
+            self.mean_fitness,
+            self.std_dev,
+            self.ci_95,
+            self.evaluations,
         )
     }
 }
@@ -112,6 +119,9 @@ pub struct PyRunResult {
     /// The convergence log, one row per logged iteration.
     #[pyo3(get)]
     pub history: Vec<PyGenerationStats>,
+    /// Individuals scored over the whole run, the starting population included.
+    #[pyo3(get)]
+    pub evaluations: usize,
     /// The seed `run` was called with.
     #[pyo3(get)]
     pub seed: u64,
@@ -131,10 +141,11 @@ pub struct PyRunResult {
 impl PyRunResult {
     fn __repr__(&self) -> String {
         format!(
-            "RunResult(best_fitness={}, {} edges, {} log rows)",
+            "RunResult(best_fitness={}, {} edges, {} log rows, {} evaluations)",
             self.best_fitness,
             self.best_edges.len(),
             self.history.len(),
+            self.evaluations,
         )
     }
 
@@ -148,14 +159,14 @@ impl PyRunResult {
 
         writeln!(
             file,
-            "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index"
+            "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations"
         )
         .map_err(|err| PyIOError::new_err(format!("could not write to {filename}: {err}")))?;
 
         for row in &self.history {
             writeln!(
                 file,
-                "{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{}",
                 row.iteration,
                 row.best_fitness,
                 row.mean_fitness,
@@ -163,6 +174,7 @@ impl PyRunResult {
                 row.ci_95,
                 self.seed,
                 self.run_index,
+                row.evaluations,
             )
             .map_err(|err| PyIOError::new_err(format!("could not write to {filename}: {err}")))?;
         }
@@ -241,6 +253,7 @@ impl PyRunResult {
                 mean_fitness: row.mean_fitness,
                 std_dev: row.std_dev,
                 ci_95: row.ci_95,
+                evaluations: row.evaluations,
             });
         }
 
@@ -251,6 +264,7 @@ impl PyRunResult {
             patient_zero,
             best_genome_repr: outcome.best_genome_repr,
             history,
+            evaluations: outcome.evaluations,
             seed,
             run_index,
             config_toml,
@@ -305,6 +319,7 @@ mod tests {
             patient_zero: Some(3),
             best_genome_repr: "init_char: 0\n0 + 0 -> 1 [ 1 1 1 ]".to_string(),
             history: Vec::new(),
+            evaluations: 0,
             seed: 7,
             run_index: 0,
             config_toml: "population_size = 10\n".to_string(),
@@ -342,6 +357,7 @@ mod tests {
             num_nodes: result.num_nodes,
             best_genome_repr: result.best_genome_repr.clone(),
             history: Vec::new(),
+            evaluations: 0,
             seed: result.seed,
             run_index: result.run_index,
             config_toml: String::new(),
@@ -373,7 +389,7 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("cleanup");
     }
 
-    /// The CSV header names seven columns and each row writes seven values.
+    /// The CSV header names eight columns and each row writes eight values.
     /// Nothing checked they agree, and a mismatch is silent — every consumer
     /// reads the file by column position.
     #[test]
@@ -391,6 +407,7 @@ mod tests {
                     mean_fitness: 2.0,
                     std_dev: 0.5,
                     ci_95: 0.25,
+                    evaluations: 10,
                 },
                 super::PyGenerationStats {
                     iteration: 10,
@@ -398,8 +415,10 @@ mod tests {
                     mean_fitness: 1.5,
                     std_dev: 0.25,
                     ci_95: 0.125,
+                    evaluations: 30,
                 },
             ],
+            evaluations: 30,
             seed: 99,
             run_index: 0,
             config_toml: String::new(),
@@ -419,7 +438,7 @@ mod tests {
         let mut lines = text.lines();
         let header = lines.next().expect("a header row");
         let columns = header.split(',').count();
-        assert_eq!(columns, 7, "{header}");
+        assert_eq!(columns, 8, "{header}");
 
         let mut rows = 0;
         for line in lines {
@@ -430,7 +449,7 @@ mod tests {
 
         // The run-level values are stamped onto every row rather than carried
         // per row in memory.
-        assert!(text.lines().nth(1).expect("first row").ends_with("99,0"));
+        assert!(text.lines().nth(1).expect("first row").ends_with("99,0,10"));
 
         std::fs::remove_dir_all(&folder).expect("cleanup");
     }

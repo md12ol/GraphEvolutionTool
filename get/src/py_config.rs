@@ -137,18 +137,24 @@ impl Default for PyOperationWeights {
 pub enum PyEvolutionConfig {
     // `elite_count`'s default of 1 has to match `config`'s `default_elite_count`;
     // nothing checks that the two agree.
-    #[pyo3(constructor = (num_generations, elite_count = 1))]
+    #[pyo3(constructor = (num_generations = None, elite_count = 1, *, max_evaluations = None))]
     Generational {
-        num_generations: usize,
+        /// Generations to evolve; exactly one of this and `max_evaluations`.
+        num_generations: Option<usize>,
         /// Best individuals carried forward each generation.
         elite_count: usize,
+        /// Budget in fitness evaluations; the run never exceeds it.
+        max_evaluations: Option<usize>,
     },
-    #[pyo3(constructor = (num_mating_events, replacement = None))]
+    #[pyo3(constructor = (num_mating_events = None, replacement = None, *, max_evaluations = None))]
     SteadyState {
-        num_mating_events: usize,
+        /// Mating events to run; exactly one of this and `max_evaluations`.
+        num_mating_events: Option<usize>,
         /// Which members of the scope a mating event's children overwrite;
         /// `None` means the least fit.
         replacement: Option<PyReplacementConfig>,
+        /// Budget in fitness evaluations; the run never exceeds it.
+        max_evaluations: Option<usize>,
     },
     // ADD A STRATEGY STEP 6 — the Python-side variant, if the strategy should be
     // selectable from Python, plus its arm in `to_toml_value` below writing
@@ -472,6 +478,7 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "mutation_rate" => Some("config.mutation_rate"),
         "max_mutations" => Some("config.max_mutations"),
         "elite_count" => Some("config.evolution.elite_count"),
+        "max_evaluations" => Some("config.evolution.max_evaluations"),
         "tournament_size" => Some("config.selection.tournament_size"),
         "size" => Some("config.scope.size"),
         "operation_weights" => Some("config.genome.operation_weights"),
@@ -586,6 +593,28 @@ impl PyOperationWeights {
     }
 }
 
+/// Write whichever of a strategy's count and `max_evaluations` were given.
+///
+/// Neither is defaulted here, so naming both or neither reaches the config
+/// validation, which says which keys to fix.
+fn insert_budget(
+    table: &mut Map<String, Value>,
+    count_key: &str,
+    count: Option<usize>,
+    max_evaluations: Option<usize>,
+) -> PyResult<()> {
+    if let Some(count) = count {
+        table.insert(count_key.to_string(), integer(count_key, count)?);
+    }
+    if let Some(budget) = max_evaluations {
+        table.insert(
+            "max_evaluations".to_string(),
+            integer("max_evaluations", budget)?,
+        );
+    }
+    Ok(())
+}
+
 impl PyEvolutionConfig {
     fn to_toml_value(&self) -> PyResult<Value> {
         let mut table = Map::new();
@@ -593,15 +622,18 @@ impl PyEvolutionConfig {
             PyEvolutionConfig::Generational {
                 num_generations,
                 elite_count,
+                max_evaluations,
             } => {
                 table.insert(
                     "type".to_string(),
                     Value::String("generational".to_string()),
                 );
-                table.insert(
-                    "num_generations".to_string(),
-                    integer("num_generations", *num_generations)?,
-                );
+                insert_budget(
+                    &mut table,
+                    "num_generations",
+                    *num_generations,
+                    *max_evaluations,
+                )?;
                 table.insert(
                     "elite_count".to_string(),
                     integer("elite_count", *elite_count)?,
@@ -610,15 +642,18 @@ impl PyEvolutionConfig {
             PyEvolutionConfig::SteadyState {
                 num_mating_events,
                 replacement,
+                max_evaluations,
             } => {
                 table.insert(
                     "type".to_string(),
                     Value::String("steady_state".to_string()),
                 );
-                table.insert(
-                    "num_mating_events".to_string(),
-                    integer("num_mating_events", *num_mating_events)?,
-                );
+                insert_budget(
+                    &mut table,
+                    "num_mating_events",
+                    *num_mating_events,
+                    *max_evaluations,
+                )?;
                 // Omitted when unset, so the parser's own default applies rather
                 // than this recording a choice the caller never made.
                 if let Some(replacement) = replacement {
@@ -997,7 +1032,8 @@ mod tests {
     fn mirror() -> PyConfig {
         PyConfig::new(
             PyEvolutionConfig::Generational {
-                num_generations: 500,
+                num_generations: Some(500),
+                max_evaluations: None,
                 elite_count: 2,
             },
             200,
@@ -1068,9 +1104,11 @@ mod tests {
         match evolution {
             EvolutionConfig::Generational {
                 num_generations,
+                max_evaluations,
                 elite_count,
             } => {
-                assert_eq!(num_generations, 500);
+                assert_eq!(num_generations, Some(500));
+                assert_eq!(max_evaluations, None);
                 assert_eq!(elite_count, 2);
             }
             other => panic!("expected generational, got {other:?}"),
@@ -1154,8 +1192,11 @@ mod tests {
     #[test]
     fn the_steady_state_and_sda_variants_survive_the_round_trip() {
         let mut config = mirror();
+        // Sized by a budget, where the generational fixture is sized by a count,
+        // so the round trips between them carry both stopping keys.
         config.evolution = PyEvolutionConfig::SteadyState {
-            num_mating_events: 100_000,
+            num_mating_events: None,
+            max_evaluations: Some(100_000),
             replacement: Some(PyReplacementConfig::Worst {}),
         };
         config.genome = PyGenomeConfig::Sda {
@@ -1175,9 +1216,11 @@ mod tests {
         match parsed.evolution {
             EvolutionConfig::SteadyState {
                 num_mating_events,
+                max_evaluations,
                 replacement,
             } => {
-                assert_eq!(num_mating_events, 100_000);
+                assert_eq!(num_mating_events, None);
+                assert_eq!(max_evaluations, Some(100_000));
                 // Named explicitly by the fixture, so this checks the mirror
                 // renders it rather than that the default filled it in.
                 match replacement {

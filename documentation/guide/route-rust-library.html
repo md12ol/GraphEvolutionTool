@@ -134,7 +134,11 @@ let shared = SharedEvolutionContext {
 };
 
 // 4. The strategy's own configuration, and the run.
-let strategy = GenerationalContext { num_generations: 200, elite_count: 1 };
+let strategy = GenerationalContext {
+    num_generations: 200,
+    max_evaluations: None,
+    elite_count: 1,
+};
 let fitness = Regularity { target_degree: 4 };
 
 let mut evolver = GenerationalEvolver::new(shared, strategy, population);
@@ -148,7 +152,7 @@ let outcome = evolver.run(&amp;fitness, seed);</code></pre>
   <tbody>
     <tr><td><b>Evolver</b></td><td><code>GenerationalEvolver</code></td><td><code>SteadyStateEvolver</code></td></tr>
     <tr><td><b>Context</b></td><td><code>GenerationalContext</code></td><td><code>SteadyStateContext</code></td></tr>
-    <tr><td><b>Stops after</b></td><td><code>num_generations</code></td><td><code>num_mating_events</code></td></tr>
+    <tr><td><b>Stops after</b></td><td><code>num_generations</code>, or <code>max_evaluations</code> first</td><td><code>num_mating_events</code>, or <code>max_evaluations</code> first</td></tr>
     <tr><td><b>Its own knob</b></td><td><code>elite_count</code>, how many survive intact</td><td><code>replacement</code>, who the children overwrite</td></tr>
   </tbody>
 </table>
