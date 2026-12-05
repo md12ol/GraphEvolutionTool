@@ -71,7 +71,7 @@ its own `max_edge_multiplicity`; `1` makes it a simple unweighted graph.
 | `set_edge` **clamps** to the cap rather than rejecting | Feeding a cap-5 result into a cap-1 run silently collapses every weight to 1 (§8, base graph) |
 | Self-loops and out-of-range vertices are **silently ignored** by `set_edge` and `weight` | Genome expression relies on this: a decoded vertex pair is never validated before use |
 | `degree` counts **distinct neighbours**, not edge copies | On a multigraph the two differ, and the edit operations pick neighbours rather than copies |
-| `get_neighbor_at_index` wraps modulo the degree | Lets an arbitrary 32-bit payload always name a real neighbour. `None` only for an isolated or invalid node |
+| `get_neighbour_at_index` wraps modulo the degree | Lets an arbitrary 32-bit neighbour index always name a real neighbour. `None` only for an isolated or invalid node |
 | `get_edge_list` returns each edge once, `u < v`, row-major | The shape the Python `run` returns. SDA expression writes in a different order, along diagonals (§3.2) |
 
 `add_edge` adds one parallel edge, saturating at the cap, and reports whether the multiplicity
@@ -122,9 +122,19 @@ cap — `SdaContext` states them directly, `EdgeEditContext` through its base gr
 
 ### 3.1 `EdgeEditGenome` — an edit script over a base graph
 
-A `Vec<u64>` of encoded operations. Each gene packs an **opcode in the low 4 bits** and a
-**32-bit payload above it**; expression decodes the payload mixed-radix into four vertex
-parameters, `payload % n`, `/n % n`, `/n² % n`, `/n³ % n`.
+A `Vec` of genes, each a struct of typed fields, drawn when the gene is made:
+
+| Field | Drawn from | Read by |
+|---|---|---|
+| `op` | the operation weights | every gene |
+| `a`, `b` | two vertices, uniform over `0..n` | `a` by every operation but `Null`; `b` by `Toggle`, `Add`, `Delete` and `Swap` |
+| `i`, `j` | two neighbour indices, uniform over the full 32-bit range, reduced modulo the neighbour count when applied | `Hop`, `Swap` and the three `Local*` |
+| `forward` | a direction bit, uniform over 0 and 1 | `Toggle` and `LocalToggle` |
+| `fill_or_clear` | true with probability `fill_or_clear_probability` (default `0.0`) | `Add` and `Delete` only |
+
+Every field is drawn for every gene, whatever its operation, so changing a gene's operation never
+leaves a field out of range. Each vertex field is exactly uniform, and a neighbour index is uniform
+to within `degree / 2³²`, on any network size.
 
 Expression clones `context.base_graph` and applies every gene in order. Unknown opcodes and
 zero-node graphs are skipped. The genome is a *script*, not a graph — the same genome expressed
@@ -134,21 +144,29 @@ The nine operations, all no-ops when their preconditions fail:
 
 | | |
 |---|---|
-| `Add` / `Delete` | add or remove one edge copy between `v1, v2` |
-| `Toggle` | absent → add; at cap → remove; otherwise `v3`'s parity decides |
-| `LocalAdd` / `LocalDelete` / `LocalToggle` | the same three, but the far endpoint is reached by a **two-hop walk** from `v1` (neighbour `v2`, then its neighbour `v3`), rejecting a walk that returns to the start or passes a degree-1 node |
-| `Hop` | move an edge: connect `v1` to its two-hop endpoint, then drop the edge to the intermediate neighbour. Only if the new edge actually took |
-| `Swap` | 2-opt rewire. Given two non-adjacent vertices of degree > 2 and one neighbour each, cut both edges and cross-connect — but only if all four vertices are distinct and neither of the two would-be edges already exists. A third check, `has_edge(first_neighbor, second_neighbor)`, guards a pair the swap never creates: it is an anti-clustering guard, not a would-be edge. Requires ≥ 4 nodes |
+| `Add` / `Delete` | add or remove one edge copy between `a, b`. When the gene's `fill_or_clear` is true, `Add` fills the edge to the cap and `Delete` removes every copy |
+| `Toggle` | absent → add; at cap → remove; otherwise `forward` decides |
+| `LocalAdd` / `LocalDelete` / `LocalToggle` | add one copy up to the cap, remove one copy, or toggle by `forward`, but the far endpoint is reached by a **two-hop walk** from `a` (neighbour `i`, then its neighbour `j`), rejecting a walk that returns to the start or passes a node with fewer than 2 neighbours. The endpoint may already be joined to `a`. `fill_or_clear` never applies to them |
+| `Hop` | move an edge: add one copy of `a` to its two-hop endpoint, which may already be an edge below the cap, then drop one copy of the edge to the intermediate neighbour. Only if the new copy actually took |
+| `Swap` | 2-opt rewire. Given two non-adjacent vertices `a` and `b`, each with at least 3 neighbours, and one neighbour each (`i`, `j`), move one copy of each edge to cross-connect, but only if all four vertices are distinct and neither of the two would-be edges already exists. A third check, `has_edge(first_neighbour, second_neighbour)`, guards a pair the swap never creates: it is an anti-clustering guard, not a would-be edge. Requires ≥ 4 nodes |
+
+Two thresholds guard these operations, and they answer different questions. The **two-hop walk**
+needs its middle vertex to have at least 2 neighbours, because it must have somewhere to go besides
+back to the start. **Swap** needs each of its two vertices to have at least 3 neighbours; that bound
+is inherited from the original code, every published run used it, and no paper in the lineage
+defines or explains it. Each is named at its definition in the code, and neither is configurable.
 | `Null` | deliberate no-op; weight it to 0 to make every gene do something |
 
 Five of the nine (`Swap`, `Hop`, the three `Local*`) are **inert on an empty base graph** — they
 need existing structure to walk. A from-scratch edge-edit run therefore does nothing until
 `Add`/`Toggle` have built something. Self-correcting, and not a bug.
 
-**Operation weights** are relative, not percentages, and are validated once at startup into a
-shared `Arc<EdgeEditOperators>` holding a prebuilt sampler. The whole population shares one
-pointer rather than a copy of the weights, and a weight error surfaces from config rather than
-mid-run. At least one weight must be positive; `0.0` disables an operation outright.
+**Operation weights** are each operation's own probability: the nine sum to 1 within `1e-9`, an
+operation left out of the table is `0.0`, and with no table every operation is `1/9`. They are
+validated once at startup into a shared `Arc<EdgeEditOperators>` holding a prebuilt sampler. The
+whole population shares one pointer rather than a copy of the weights, and a block that sums to
+anything else is rejected at load with a message naming the earlier relative reading. `0.0`
+disables an operation outright.
 
 **Crossover:** two-point, over genes. Draw two distinct cut points uniformly over the shared prefix
 and swap the segment between them — see the crossover contract below, shared with SDA (§3.2). A
@@ -540,7 +558,13 @@ The target and the run will usually be different lengths, and the rule is fixed 
 So a run that burns out early is penalised by the whole remaining target, and a run that outlasts
 the target is not penalised for the overshoot at all. That asymmetry is deliberate, and it is worth
 knowing when reading a score: this objective rewards *matching or exceeding* the target's tail, not
-matching it exactly.
+matching it exactly. **Why:** an epidemic that dies out too soon is the failure profile matching
+exists to catch, while a tail past the target is not part of the profile being matched.
+
+**The target starts at patient zero.** A run's `profile[0]` is the patient zero step, so a target
+must carry that step too: a profile file holding only the steps after patient zero needs a leading
+`1` before it is used, and is scaled to the network being built. Nothing is prepended or rescaled
+for the user (§7).
 
 **`num_epidemics`** — how many independent epidemics one evaluation averages over, set by the
 user. It is not a tuning nicety: a single SIR draw is very noisy, and selection will happily chase
@@ -748,9 +772,10 @@ that declaration **replaces** the loader parameter, so a folder may hold graphs 
 and "one run has one numbering" no longer holds for file input. A file with no declaration is an error
 rather than a default. GitHub #215 carries the change.
 
-**Two questions are deliberately unwritten here:** whether the in-memory setter keeps its parameter,
-and which numbering the evolved output is shifted back into. Neither is agreed, and the sheet says only
-what is agreed.
+**The in-memory setter keeps its parameter**, `set_base_graph(num_nodes, edges, min_node_index=0)`,
+since an in-memory list has no file to carry the declaration. **The evolved output is written in the
+base graph's numbering**, from the file's declaration or the setter's argument; reference files may
+each be numbered differently and never affect it, and a run with no base graph writes 0-indexed.
 Excluding the setter would have left it as the single path still requiring a caller to renumber data
 by hand, which is the burden this parameter exists to remove — so the omission was a gap in the
 enumeration rather than a deliberate limit. GitHub #107; raised as an FYI in `collab.md` because it
@@ -802,6 +827,11 @@ graph the user supplied, and a run can return something worse than its own input
 it by chance. The guarantee this buys is a **soft floor under a stochastic objective** — §6.2 rescores
 elites every generation, so a bad draw can still evict the identity individual — and a genuine
 monotone guarantee only under a deterministic objective, such as §5.4's.
+
+**A saved SDA is the second exception.** When the SDA genome's `seeded_sda` names a saved SDA, it
+takes one slot of generation 0 and every other slot is a fresh random SDA. Left out, or set to `""`,
+every slot is random. There is no separate switch, because a saved SDA has no job besides seeding;
+a value that is not an existing file is rejected at load (§7).
 
 **Every value has one source of truth.** `SharedEvolutionContext` carries only the genome
 context, the rates, `max_mutations` and the selection strategy. Population size is
@@ -993,7 +1023,10 @@ sweeps alone would consume the whole budget draws a warning. The rescore under t
 the one place steady-state rescores individuals it did not just breed.
 
 **Logging cadence:** the starting population as iteration 0, then one row per `population_size`
-events — a "generation equivalent". So `history.len() == num_mating_events / population_size + 1`.
+events — a "generation equivalent". A run whose last event falls between two rows, whether
+`max_evaluations` or `num_mating_events` stopped it, logs one closing row stamped with that event,
+so the last row always carries the result's evaluation count. So
+`history.len() == num_mating_events.div_ceil(population_size) + 1`.
 Logging every event would give a 100,000-row history; the iteration-0 row is what makes a log
 self-contained, and without it a run shorter than one interval produced nothing at all.
 
@@ -1073,11 +1106,13 @@ tournament_size = 5
 [genome]                      # edge_edit | sda
 type        = "edge_edit"
 gene_length = 256
-# [genome.operation_weights]  relative, all default 1.0, 0.0 disables
+# [genome.operation_weights]  probabilities summing to 1; omitted 0.0; no table, all 1/9
+# fill_or_clear_probability = 0.0      edge_edit only; chance an Add or Delete gene fills or clears (§3.1)
 # init_char_mutation_rate = 0.04       sda only; picks init_char vs. the rest
 # transition_vs_response_rate = 0.5    sda only; splits the remainder
 # seed_base_graph = true               edge_edit only; false leaves out the unedited individual (§6)
 # zero_probability = 0.9               sda only; biases a new SDA's responses toward 0 (§3.2)
+# seeded_sda = "best_sda.txt"          sda only; a saved SDA seeds one slot of generation 0 (§6)
 # min_edges_per_node = 1               sda only; the four necrotic bounds (§5.5)
 # max_edges_per_node = 4
 # min_weight_per_node = 4
@@ -1101,9 +1136,10 @@ invocation*, while the config describes the experiment.
 The SDA genome takes `num_states`, `max_resp_len` and `init_state` (default 0) — **not**
 `num_chars`, which is derived from the edge cap (§3.2).
 
-**Seven of the key names above are proposals:** `patient_zero_updates`, `seed_base_graph`,
-`zero_probability` and the four necrotic bounds. Whoever implements each one chooses its final
-name and corrects this section in the same pull request. `max_evaluations` is settled.
+**Six of the key names above are proposals:** `patient_zero_updates`, `seed_base_graph` and the
+four necrotic bounds. Whoever implements each one chooses its final name and corrects this section
+in the same pull request. `max_evaluations`, `zero_probability`, `seeded_sda` and
+`fill_or_clear_probability` are settled.
 
 The three SIR objectives share their parameters; only `epi_prof_match` adds a target. Flatten the
 shared block rather than triplicating it, so the TOML stays flat and the Rust stays DRY.
@@ -1117,7 +1153,10 @@ a misplaced `target_profile` are caught by name; nothing else in that block is. 
 front ends call**, the Python path silently accepts configurations the TOML path rejects. That is
 the worse direction, because Python is the path users actually take.
 
-Everything belongs there, not scattered through dispatch:
+Everything belongs there, not scattered through dispatch. **Every constraint that can be checked
+without reading a file is checked there, at load**, so a bad value fails when the config is built
+rather than when a run starts; `reference_folder`, whose files are read when a run starts, is the
+named exception:
 
 - `init_state < num_states`
 - `1 <= max_edge_multiplicity <= 255`
@@ -1132,7 +1171,11 @@ Everything belongs there, not scattered through dispatch:
   `Scope::RandomSubset` and `population >= elite_count + 2` for `Scope::Global`, so a shielded top N
   still leaves two replaceable members in the worst-case draw
 - `max_mutations >= 1`
-- operation weights finite, non-negative, at least one positive
+- operation weights finite, non-negative, summing to 1 within `1e-9`
+- `0.0 <= fill_or_clear_probability <= 1.0`, edge-edit only (§3.1)
+- `max_evaluations >= population_size`, since the starting population is scored before any
+  breeding; and a config gives exactly one of `max_evaluations` and the strategy's own count (§6)
+- `seeded_sda`, when non-empty, names an existing file, SDA only (§6)
 - `patient_zero < network_size` when pinned — a node index that isn't in the network
 - `0.0 <= crossover_rate <= 1.0`, `0.0 <= mutation_rate <= 1.0`, `0.0 <= infection_rate <= 1.0` —
   they are probabilities. ~~a negative one or one above 1 currently parses and runs~~ **Corrected
@@ -1417,8 +1460,8 @@ GIL, with the Python adapter re-acquiring it per batch.
    also seeds the identity genome (§6).
 
 Checks 1–3 **reject**, raising an error that names the offending value. They do not clamp and do not
-drop. `Graph::set_edge` stays permissive by contrast, and deliberately: the nine opcodes decode
-vertex indices out of a random payload and must be no-ops when their preconditions fail, so making
+drop. `Graph::set_edge` stays permissive by contrast, and deliberately: the nine operations apply
+randomly drawn gene fields and must be no-ops when their preconditions fail, so making
 `set_edge` fallible would turn that into an error path in all nine. Permissiveness that is right for
 engine-generated indices is wrong for caller-supplied data at the boundary.
 

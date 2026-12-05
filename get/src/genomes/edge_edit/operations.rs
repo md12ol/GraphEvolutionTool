@@ -2,6 +2,15 @@
 
 use crate::graph::Graph;
 
+/// A two-hop walk's middle vertex needs a neighbour besides the start, or the
+/// walk can only lead back.
+const MIN_WALK_MIDDLE_NEIGHBOURS: usize = 2;
+
+/// Swap leaves vertices with fewer neighbours alone. Not required by the
+/// rewire, which keeps every degree: the value is kept because the runs this
+/// representation was published with used it.
+const MIN_SWAP_NEIGHBOURS: usize = 3;
+
 /// The operations encoded by an edge-edit gene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GraphOperation {
@@ -84,7 +93,7 @@ impl GraphOperation {
         second_neighbour_index: usize,
     ) -> Option<(usize, usize)> {
         let first_neighbour = graph.get_neighbour_at_index(start, first_neighbour_index)?;
-        if graph.neighbour_count(first_neighbour) < 2 {
+        if graph.neighbour_count(first_neighbour) < MIN_WALK_MIDDLE_NEIGHBOURS {
             return None;
         }
         let endpoint = graph.get_neighbour_at_index(first_neighbour, second_neighbour_index)?;
@@ -168,8 +177,8 @@ impl GraphOperation {
             || first_vertex >= graph.num_nodes
             || second_vertex >= graph.num_nodes
             || first_vertex == second_vertex
-            || graph.neighbour_count(first_vertex) <= 2
-            || graph.neighbour_count(second_vertex) <= 2
+            || graph.neighbour_count(first_vertex) < MIN_SWAP_NEIGHBOURS
+            || graph.neighbour_count(second_vertex) < MIN_SWAP_NEIGHBOURS
             || graph.has_edge(first_vertex, second_vertex)
         {
             return;
