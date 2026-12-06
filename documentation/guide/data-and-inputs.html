@@ -40,20 +40,26 @@ the integer node indices the engine uses.</p>
 <h2>Edge-file Format</h2>
 
 <p>Each file is comma-separated, contains one integer <code>start,end,weight</code> edge per line,
-and includes exactly one node-count header. Lines beginning with <code>#</code> are comments.</p>
+and includes exactly one node-count header and one numbering line. Lines beginning with
+<code>#</code> are comments.</p>
 
 <pre><code class="language-text"># nodes = 5
+# min_node_index = 1
 # source IDs are recorded in node_ids.csv
 1,2,1
 2,4,1
 4,5,1</code></pre>
 
 <ul>
-  <li>Pass <code>min_node_index=1</code> for this 1-based example; use 0 for 0-based data.</li>
+  <li><code># min_node_index = N</code> is the index the file's own numbering starts at: 1 for this
+    example, 0 for 0-based data. Results come back in the base graph's numbering, and files in one
+    reference folder may each use a different one.</li>
   <li>Self-loops, non-integers, out-of-range nodes, negative weights, and weights above the configured cap are errors.</li>
   <li>Undirected duplicates such as <code>2,4</code> and <code>4,2</code> collapse; the last weight wins with a warning.</li>
   <li>A zero-weight row adds no edge and produces a warning.</li>
-  <li>The header is required because isolated nodes cannot be inferred from edge rows.</li>
+  <li>Both lines are required because neither can be inferred from edge rows: an isolated node
+    appears in none, and a file whose node 0 has no edges reads exactly like a 1-based one. A file
+    missing either is an error naming the line to add.</li>
   <li>An optional <code># patient_zero = N</code> header names the node a run's epidemics started from,
     in the same numbering as the rows. A run with a pinned <code>patient_zero</code> writes one with its
     best individual, and <code>result.patient_zero</code> holds the same node; a run that draws a fresh
@@ -61,7 +67,7 @@ and includes exactly one node-count header. Lines beginning with <code>#</code> 
     an error.</li>
 </ul>
 
-<pre><code class="language-python">evolver.set_base_graph_from_file("base_graph.csv", min_node_index=1)</code></pre>
+<pre><code class="language-python">evolver.set_base_graph_from_file("base_graph.csv")</code></pre>
 
 <h2>Choose How the Base Graph Is Loaded</h2>
 
@@ -76,15 +82,16 @@ gene_length = 256
 base_graph = "base_graph.csv"</code></pre>
 
 <p>
-  This config key reads 0-indexed nodes and requires the file's <code># nodes = N</code> value to
-  equal <code>network_size</code>. Use <code>set_base_graph_from_file</code> instead for a 1-indexed
-  file, a dynamically chosen file, or a configuration assembled as Python objects. Use one loader
-  per evolver; do not apply both to the same run.
+  This config key reads the file's own <code># min_node_index</code> and requires its
+  <code># nodes = N</code> value to equal <code>network_size</code>. Use
+  <code>set_base_graph_from_file</code> instead for a dynamically chosen file or a configuration
+  assembled as Python objects. A later setter call replaces the base graph a config named, and its
+  numbering with it.
 </p>
 
 <h2>Preserve Biological Identifiers</h2>
 
-<p>GET returns the numbering supplied to the first graph loader, but it does not store gene or
+<p>GET returns results in the base graph's numbering, but it does not store gene or
 protein labels. Create and archive a one-to-one mapping before the run:</p>
 
 <pre><code class="language-text">node_id,biological_id
@@ -105,7 +112,7 @@ protein labels. Create and archive a one-to-one mapping before the run:</p>
 
 <p>The <code>struct_match</code> objective reads every usable reference graph from
 <code>reference_folder</code>. Each graph uses the same edge-file format and its own
-<code># nodes = N</code> header. The folder must exist and contain at least one usable graph. Archive
+<code># nodes = N</code> and <code># min_node_index = N</code> lines. The folder must exist and contain at least one usable graph. Archive
 the exact folder contents and identifier conventions; the TOML path alone does not preserve them.</p>
 
 <h2>Provenance Checklist</h2>

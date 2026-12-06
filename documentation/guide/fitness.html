@@ -503,9 +503,8 @@ best.save_config(".")                 # writes one shared config.toml</code></pr
   <code>#</code> comment lines above ordinary <code>u,v,weight</code> rows, the same format
   <code>set_base_graph_from_file</code> reads. So the winner of one run feeds straight into the next
   as a base graph, which is what makes
-  <a href="pipeline.html#genomes">stacking SDA into edge-edit</a> a two-line operation. The loader
-  does not read the <code># min_node_index = K</code> line: pass that same <code>K</code> as its
-  <code>min_node_index</code>.
+  <a href="pipeline.html#genomes">stacking SDA into edge-edit</a> a two-line operation, and the
+  loader reads the numbering from the file's own <code># min_node_index = K</code> line.
 </div>
 
 <h2>Interpreting Runs Scientifically</h2>

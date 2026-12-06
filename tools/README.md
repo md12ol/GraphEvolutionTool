@@ -23,7 +23,8 @@ node at degree 2, where most of edge-edit's operations have nothing to work on.
 
 Regenerating is byte-stable: the ring is deterministic by construction and the
 power-law graph is seeded, so a rerun that changes a file means this script
-changed. **Output is 0-indexed**, which is what `[genome] base_graph` reads.
+changed. **Output is 0-indexed**, and each file says so in its
+`# min_node_index = 0` line.
 
 ## `build_bundle.py`
 
@@ -57,7 +58,8 @@ published zip would ship whoever built it last.
 ## `graph_to_png.py`
 
 Draws a GET edge file as a PNG — a run's `best_individual.txt`, a base graph, a
-reference graph, anything carrying the `# nodes = N` header.
+reference graph, anything carrying the `# nodes = N` and `# min_node_index = N`
+lines GET itself requires.
 
 ```bash
 python3 tools/graph_to_png.py best_individual.txt              # -> best_individual.png
@@ -80,9 +82,11 @@ Deterministic, with no seed to pass: the layout starts from a circle rather
 than from random positions, so two runs over one file produce byte-identical
 images and a picture is safe to check in beside a result.
 
-**It reads 0-indexed files, because that is what GET writes.** A 1-indexed file
-— `examples/base_graph.csv` is one — is rejected by name rather than shifted
-silently, since nothing in the file says which numbering produced it.
+**It reads the numbering from the file's own `# min_node_index` line**, as GET
+does, so a 1-indexed file such as `examples/base_graph.csv` draws exactly as its
+0-indexed twin would. A file without the line is refused with the line to add,
+rather than drawn under a guess. Patient zero is reported in the file's own
+numbering.
 
 ## `tudataset_to_get.py`
 
@@ -101,7 +105,8 @@ It prints the largest graph's node count, which is the floor for `network_size`.
 Each is silent if wrong — the run completes and the numbers are wrong.
 
 1. **Renumber global to local, 0-based**, from `DS_graph_indicator.txt` rather
-   than from edge structure, so a node with no edges still gets a number.
+   than from edge structure, so a node with no edges still gets a number, and
+   say so in a `# min_node_index = 0` line, which GET requires of every file.
 2. **Write each undirected edge once**, as `u < v`. `DS_A.txt` carries both
    directions; GET warns per collapsed duplicate but still loads, so emitting
    both produces a wrong reference set that looks fine.

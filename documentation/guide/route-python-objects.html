@@ -192,14 +192,14 @@ results = evolver.run(seed=7, n_runs=1)</code></pre>
 
 <pre><code class="language-python">evolver = get.GraphEvolver.from_config(config)
 
-# Call ONE of these, not both. A second loader that disagrees about the
-# numbering raises, and one run has one numbering.
+# Call ONE of these: a second call replaces the first.
 
 # from memory: (u, v, multiplicity), in your own node numbering
 evolver.set_base_graph(40, [(0, 1, 1), (1, 2, 1)], min_node_index=0)
 
-# from a file: one edge per line, with a `# nodes = N` header
-evolver.set_base_graph_from_file("base_graph.csv", min_node_index=1)</code></pre>
+# from a file: one edge per line, with `# nodes = N` and
+# `# min_node_index = N` lines saying how big it is and where it counts from
+evolver.set_base_graph_from_file("base_graph.csv")</code></pre>
 
 <div class="warn">
   <b>These loaders warn rather than raise on three things</b>, so a run can start from data you did
@@ -227,9 +227,11 @@ evolver.set_base_graph_from_file("base_graph.csv", min_node_index=1)</code></pre
 
 <div class="callout">
   <p>
-    <b>The first loader you call fixes the run's node numbering, and results come back in it.</b>
-    Load 1-indexed data and <code>best_edges</code> is 1-indexed too. A second loader that disagrees
-    is rejected rather than quietly mixed in: one run has one numbering.
+    <b>Results come back in the base graph's numbering.</b> Load 1-indexed data and
+    <code>best_edges</code> is 1-indexed too. A file states its numbering in its own
+    <code># min_node_index</code> line; the in-memory setter takes it as an argument, since a list
+    has nowhere to state it. Reference graphs play no part: each states its own, and they are only
+    read.
   </p>
 </div>
 

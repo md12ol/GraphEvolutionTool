@@ -193,7 +193,8 @@ applies, so a file this page hands you loads.</p>
             <input type="text" id="base_graph" placeholder="left out: every individual edits the empty graph">
             <p class="cb-hint" data-hint="base_graph">A file the run starts from, resolved relative to the
             config file's own directory. Needs a <code># nodes = N</code> header, and that count must be
-            <code>network_size</code>. Read as 0-indexed.</p>
+            <code>network_size</code>, and a <code># min_node_index = N</code> line saying where its
+            numbering starts.</p>
           </div>
 
           <details class="cb-adv">
@@ -385,8 +386,7 @@ applies, so a file this page hands you loads.</p>
 applies, and the wording of each failure is the parser's own. What this page cannot check is
 what the parser also cannot: whether <code>reference_folder</code> exists, and whether a
 target profile is the right shape for your network, and whether <code>base_graph</code> names a file
-that exists. A base graph numbered from 1 rather than 0 has no key here: it goes through
-<code>set_base_graph_from_file(path, min_node_index)</code> on the evolver instead.</p>
+that exists and states its own numbering.</p>
 
 
 </main>

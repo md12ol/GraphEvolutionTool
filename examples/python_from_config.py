@@ -14,10 +14,9 @@ Its counterpart, `python_inline.py`, writes the same parameters into the
 program itself. Between them they are the two Python routes; `config_builder.py`
 beside them builds configurations without running anything.
 
-`[genome] base_graph` in the TOML file covers the ordinary case: a 0-indexed
-file, resolved beside the config. `BASE_GRAPH` below is the other case —
-setting one from Python, which is what a file numbered from anything but 0
-still needs, since `[genome] base_graph` has no key to say so.
+`[genome] base_graph` in the TOML file names a base graph resolved beside the
+config. `BASE_GRAPH` below sets one from Python instead, and replaces any the
+config named.
 """
 
 import os
@@ -44,11 +43,10 @@ N_RUNS = 2
 
 # Set to a path to start every individual from a graph you supply, rather than
 # from an empty one. Any file will do as long as it carries a `# nodes = N`
-# header. `examples/base_graph.csv` is a small ring, and it is **1-indexed** —
-# which is why the second constant is here at all: declare where your own
-# numbering starts, and results come back in it.
+# header and a `# min_node_index = N` line saying where its own numbering
+# starts; results come back in that numbering. `examples/base_graph.csv` is a
+# small ring, numbered from 1.
 BASE_GRAPH = None  # e.g. os.path.join(os.path.dirname(__file__), "base_graph.csv")
-BASE_GRAPH_MIN_NODE_INDEX = 1
 
 
 def main():
@@ -67,10 +65,7 @@ def main():
         # errors is a one-liner if you would rather not run past one.
         with warnings.catch_warnings():
             warnings.simplefilter("always")
-            evolver.set_base_graph_from_file(
-                BASE_GRAPH,
-                min_node_index=BASE_GRAPH_MIN_NODE_INDEX,
-            )
+            evolver.set_base_graph_from_file(BASE_GRAPH)
 
     # One stamp for the whole invocation, taken before anything runs.
     stamp = utc_stamp()
