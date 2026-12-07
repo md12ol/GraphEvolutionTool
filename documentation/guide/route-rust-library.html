@@ -94,7 +94,7 @@ impl Fitness for Regularity {
 <pre><code class="language-rust">use get::evolver::{Evolver, GenerationalContext, GenerationalEvolver, SharedEvolutionContext};
 use get::evolver::common::{Crossover, Selection};
 use get::evolver::scope::Scope;
-use get::genomes::{Genome, SdaContext, SdaGenome, SdaMutation};
+use get::genomes::{Genome, NecroticBounds, SdaContext, SdaGenome, SdaMutation};
 
 // 1. The population.
 let mut population = Vec::with_capacity(POPULATION_SIZE);
@@ -119,6 +119,7 @@ let genome_context = SdaContext {
     init_char_mutation_rate: 0.1,
     transition_vs_response_rate: 0.5,
     mutation: SdaMutation::RedrawOne,
+    necrotic_bounds: NecroticBounds::default(),  // every network may compete
 };
 
 // 3. What the engine owns: the variation rates and cap, the scope bred from,

@@ -69,6 +69,69 @@ impl Genome for Walk {
     }
 }
 
+/// Like `Val`, but dead past [`Mortal::LIMIT`] nodes. One mutation adds 100, so
+/// every mutated child is dead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Mortal(pub(crate) usize);
+
+impl Mortal {
+    pub(crate) const LIMIT: usize = 50;
+}
+
+impl Genome for Mortal {
+    type Context = ();
+
+    fn express(&self, _context: &Self::Context) -> Graph {
+        Graph::new(self.0 + 1, 1)
+    }
+
+    fn crossover<R: Rng + ?Sized>(&mut self, _other: &mut Self, _rng: &mut R) {}
+
+    fn mutate<R: Rng + ?Sized>(&mut self, _context: &Self::Context, _rng: &mut R) {
+        self.0 += 100;
+    }
+
+    fn print(&self) -> String {
+        format!("Mortal({})", self.0)
+    }
+
+    fn is_alive(graph: &Graph, _context: &Self::Context) -> bool {
+        graph.num_nodes <= Self::LIMIT
+    }
+}
+
+/// Node count, refusing to be handed a dead `Mortal` or a batch of nobody.
+pub(crate) struct LivingOnly(pub(crate) Direction);
+
+impl Fitness for LivingOnly {
+    fn evaluate(&self, graph: &Graph) -> f64 {
+        assert!(graph.num_nodes <= Mortal::LIMIT, "scored a dead individual");
+        graph.num_nodes as f64
+    }
+
+    fn direction(&self) -> Direction {
+        self.0
+    }
+
+    fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
+        assert!(!graphs.is_empty(), "scored an empty batch");
+        let mut scores = Vec::with_capacity(graphs.len());
+        for graph in graphs {
+            scores.push(self.evaluate(graph));
+        }
+        scores
+    }
+}
+
+/// Every score of a population in which nobody is dead.
+pub(crate) fn all_living(scores: Vec<Option<f64>>) -> Vec<f64> {
+    let mut living = Vec::with_capacity(scores.len());
+    for score in scores {
+        living.push(score.expect("nobody is dead"));
+    }
+    living
+}
+
 /// Fitness is the node count, which both genomes' `express` sets from their
 /// value, so a lower value is a fitter individual.
 pub(crate) struct NodeCount;

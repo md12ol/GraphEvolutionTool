@@ -54,7 +54,7 @@ use get::evolver::replacement::Replacement;
 use get::evolver::scope::Scope;
 use get::evolver::{Evolver, SharedEvolutionContext, SteadyStateContext, SteadyStateEvolver};
 use get::fitness::{EpiProfMatch, EpiSpread, Fitness};
-use get::genomes::{Genome, SdaContext, SdaGenome, SdaMutation};
+use get::genomes::{Genome, NecroticBounds, SdaContext, SdaGenome, SdaMutation};
 use get::sir::{SirParams, SirSampleParams};
 
 const NUM_NODES: usize = 24;
@@ -110,6 +110,8 @@ fn main() {
         init_char_mutation_rate: 0.1,
         transition_vs_response_rate: 0.5,
         mutation: SdaMutation::RedrawOne,
+        // No network is too sparse or too dense to compete.
+        necrotic_bounds: NecroticBounds::default(),
     };
 
     let shared = SharedEvolutionContext {

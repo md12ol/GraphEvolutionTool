@@ -5,7 +5,9 @@
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
-use super::common::{best_index, breed_pair, express_and_score, generation_stats};
+use super::common::{
+    PopulationFitness, best_index, breed_pair, express_and_score, generation_stats,
+};
 use super::scope::Scope;
 use super::{
     EvolutionOutcome, Evolver, GenerationStats, SharedEvolutionContext, SteadyStateContext,
@@ -48,10 +50,10 @@ impl<G: Genome> SteadyStateEvolver<G> {
     /// and steady-state adds no elitism of its own: whether the best survives is
     /// [`Replacement`](super::replacement::Replacement)'s to decide.
     ///
-    /// Only the children are scored, so every other individual keeps the score
-    /// it was born with — a lucky one is both likelier to breed and harder to
-    /// replace.
-    fn mating_event<F, R>(&mut self, fitness: &F, fitnesses: &mut [f64], rng: &mut R)
+    /// Only the children are scored, so every other living individual keeps the
+    /// score it was born with: a lucky one is both likelier to breed and harder
+    /// to replace.
+    fn mating_event<F, R>(&mut self, fitness: &F, fitnesses: &mut PopulationFitness, rng: &mut R)
     where
         F: Fitness,
         R: Rng + ?Sized,
@@ -63,7 +65,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
         let parents =
             self.shared
                 .selection
-                .pick(&self.scope_buffer, fitnesses, PARENTS_PER_EVENT, rng);
+                .pick(&self.scope_buffer, fitnesses.all(), PARENTS_PER_EVENT, rng);
 
         let mut first = self.population[parents[0]].clone();
         let mut second = self.population[parents[1]].clone();
@@ -74,17 +76,18 @@ impl<G: Genome> SteadyStateEvolver<G> {
         let (_, scores) = express_and_score(&children, &self.shared.genome_context, fitness);
         self.evaluations += children.len();
 
-        let worst =
-            self.context
-                .replacement
-                .pick(&self.scope_buffer, fitnesses, REPLACED_PER_EVENT, rng);
+        let worst = self.context.replacement.pick(
+            &self.scope_buffer,
+            fitnesses.all(),
+            REPLACED_PER_EVENT,
+            rng,
+        );
 
         let mut children = children.into_iter();
-        let mut scores = scores.into_iter();
         for &slot in &worst {
             self.population[slot] = children.next().expect("exactly two children");
-            fitnesses[slot] = scores.next().expect("exactly two scores");
         }
+        fitnesses.replace(&worst, &scores);
     }
 
     /// Run every mating event, logging one row every `population_size` events
@@ -94,7 +97,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
     /// population, so a run of `n` events ends with
     /// `n.div_ceil(population_size) + 1` rows, the last carrying the final
     /// evaluation count.
-    fn evolve<F, R>(&mut self, fitness: &F, fitnesses: &mut [f64], rng: &mut R)
+    fn evolve<F, R>(&mut self, fitness: &F, fitnesses: &mut PopulationFitness, rng: &mut R)
     where
         F: Fitness,
         R: Rng + ?Sized,
@@ -114,14 +117,20 @@ impl<G: Genome> SteadyStateEvolver<G> {
             events_run = event;
 
             if event % log_interval == 0 {
-                self.history
-                    .push(generation_stats(event, self.evaluations, fitnesses));
+                self.history.push(generation_stats(
+                    event,
+                    self.evaluations,
+                    &fitnesses.logged(),
+                ));
             }
         }
 
         if events_run % log_interval != 0 {
-            self.history
-                .push(generation_stats(events_run, self.evaluations, fitnesses));
+            self.history.push(generation_stats(
+                events_run,
+                self.evaluations,
+                &fitnesses.logged(),
+            ));
         }
     }
 
@@ -194,16 +203,16 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
     fn run<F: Fitness>(&mut self, fitness: &F, seed: u64) -> EvolutionOutcome<G> {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
 
-        let (_, mut fitnesses) =
-            express_and_score(&self.population, &self.shared.genome_context, fitness);
-        self.evaluations = fitnesses.len();
+        let (_, scores) = express_and_score(&self.population, &self.shared.genome_context, fitness);
+        let mut fitnesses = PopulationFitness::new(scores);
+        self.evaluations = self.population.len();
 
         self.history.clear();
         self.history
-            .push(generation_stats(0, self.evaluations, &fitnesses));
+            .push(generation_stats(0, self.evaluations, &fitnesses.logged()));
 
         self.evolve(fitness, &mut fitnesses, &mut rng);
-        self.outcome(&fitnesses, fitness.direction())
+        self.outcome(fitnesses.all(), fitness.direction())
     }
 }
 
@@ -216,7 +225,9 @@ mod tests {
 
     use crate::evolver::common::{Crossover, Selection, express_and_score, rank};
     use crate::evolver::replacement::Replacement;
-    use crate::evolver::test_support::{MostNodes, NodeCount, Val, Walk, best_of, mean_of};
+    use crate::evolver::test_support::{
+        LivingOnly, Mortal, MostNodes, NodeCount, Val, Walk, all_living, best_of, mean_of,
+    };
 
     /// Steady-state's scope size. Larger than generational's tournament,
     /// because the two parents and the two individuals they replace must be
@@ -232,9 +243,9 @@ mod tests {
         size: usize,
         crossover_rate: f64,
         mutation_rate: f64,
-    ) -> (SteadyStateEvolver<Val>, Vec<f64>) {
+    ) -> (SteadyStateEvolver<Val>, PopulationFitness) {
         let population: Vec<Val> = (0..size).map(Val).collect();
-        let (_, fitnesses) = express_and_score(&population, &(), &NodeCount);
+        let (_, scores) = express_and_score(&population, &(), &NodeCount);
 
         let shared = SharedEvolutionContext {
             genome_context: (),
@@ -253,7 +264,7 @@ mod tests {
 
         (
             SteadyStateEvolver::new(shared, context, population),
-            fitnesses,
+            PopulationFitness::new(scores),
         )
     }
 
@@ -277,6 +288,25 @@ mod tests {
         SteadyStateEvolver::new(shared, context, population)
     }
 
+    /// A `Mortal` evolver in which every child is dead.
+    fn mortal_evolver(size: usize, events: usize) -> SteadyStateEvolver<Mortal> {
+        let shared = SharedEvolutionContext {
+            genome_context: (),
+            crossover_rate: 0.0,
+            mutation_rate: 1.0,
+            max_mutations: 1,
+            selection: Selection::Best,
+            scope: scope(),
+            crossover: Crossover::TwoPoint,
+        };
+        let context = SteadyStateContext {
+            num_mating_events: events,
+            max_evaluations: None,
+            replacement: Replacement::Worst,
+        };
+        SteadyStateEvolver::new(shared, context, (0..size).map(Mortal).collect())
+    }
+
     /// The tournament `mating_event` will draw: it is the first thing to consume
     /// the RNG, so an identically seeded mirror reproduces it exactly.
     ///
@@ -295,7 +325,7 @@ mod tests {
         let seed = 12;
         let (mut evolver, mut fitnesses) = val_evolver(10, 0.0, 0.0);
         let before = evolver.population.clone();
-        let tournament = tournament_for(&fitnesses, seed);
+        let tournament = tournament_for(fitnesses.all(), seed);
 
         let mut rng = StdRng::seed_from_u64(seed);
         evolver.mating_event(&NodeCount, &mut fitnesses, &mut rng);
@@ -323,7 +353,7 @@ mod tests {
         let seed = 7;
         let (mut evolver, mut fitnesses) = val_evolver(12, 1.0, 1.0);
         let before = evolver.population.clone();
-        let tournament = tournament_for(&fitnesses, seed);
+        let tournament = tournament_for(fitnesses.all(), seed);
 
         let mut rng = StdRng::seed_from_u64(seed);
         evolver.mating_event(&NodeCount, &mut fitnesses, &mut rng);
@@ -344,7 +374,8 @@ mod tests {
 
             let (_, recomputed) = express_and_score(&evolver.population, &(), &NodeCount);
             assert_eq!(
-                fitnesses, recomputed,
+                fitnesses.all(),
+                all_living(recomputed),
                 "the fitness array drifted out of step with the population",
             );
         }
@@ -354,11 +385,11 @@ mod tests {
     fn the_best_individual_never_gets_worse() {
         let (mut evolver, mut fitnesses) = val_evolver(10, 0.9, 0.9);
         let mut rng = StdRng::seed_from_u64(4);
-        let mut best = best_of(&fitnesses);
+        let mut best = best_of(fitnesses.all());
 
         for event in 0..50 {
             evolver.mating_event(&NodeCount, &mut fitnesses, &mut rng);
-            let now = best_of(&fitnesses);
+            let now = best_of(fitnesses.all());
             assert!(
                 now <= best,
                 "best worsened from {best} to {now} at event {event}"
@@ -372,7 +403,7 @@ mod tests {
         let seed = 3;
         let (mut evolver, mut fitnesses) = val_evolver(10, 0.0, 1.0);
         let before = evolver.population.clone();
-        let tournament = tournament_for(&fitnesses, seed);
+        let tournament = tournament_for(fitnesses.all(), seed);
 
         let mut rng = StdRng::seed_from_u64(seed);
         evolver.mating_event(&NodeCount, &mut fitnesses, &mut rng);
@@ -387,6 +418,63 @@ mod tests {
             evolver.population[replaced[1]].0,
             before[tournament[1]].0 + 100
         );
+    }
+
+    /// A child has over a hundred nodes, so under `Maximize` it would win
+    /// outright if its size were measured.
+    #[test]
+    fn dead_children_stay_behind_the_worst_living_individual_as_it_changes() {
+        for direction in [Direction::Minimize, Direction::Maximize] {
+            let mut evolver = mortal_evolver(20, 0);
+            let (_, scores) = express_and_score(&evolver.population, &(), &LivingOnly(direction));
+            let mut fitnesses = PopulationFitness::new(scores);
+
+            let mut rng = StdRng::seed_from_u64(6);
+            let mut dead_scores = Vec::new();
+            for _ in 0..30 {
+                evolver.mating_event(&LivingOnly(direction), &mut fitnesses, &mut rng);
+
+                let mut worst_living = f64::NEG_INFINITY;
+                for individual in &evolver.population {
+                    if individual.0 < Mortal::LIMIT {
+                        let oriented = direction.orient((individual.0 + 1) as f64);
+                        worst_living = worst_living.max(oriented);
+                    }
+                }
+                let expected = worst_living + 0.1 * worst_living.abs();
+
+                for (slot, individual) in evolver.population.iter().enumerate() {
+                    if individual.0 >= Mortal::LIMIT {
+                        assert_eq!(fitnesses.all()[slot], expected, "{direction:?}");
+                    }
+                }
+                dead_scores.push(expected);
+            }
+
+            // Or a score fixed at birth would pass.
+            assert_ne!(dead_scores.first(), dead_scores.last(), "{direction:?}");
+            assert_eq!(evolver.evaluations, 60, "a dead child is an evaluation");
+        }
+    }
+
+    #[test]
+    fn the_logged_statistics_leave_the_dead_out() {
+        // Ten events end on a logging interval; thirteen add a closing row.
+        for events in [10, 13] {
+            let mut evolver = mortal_evolver(10, events);
+            let outcome = evolver.run(&LivingOnly(Direction::Minimize), 8);
+
+            let mut living = Vec::new();
+            for individual in &evolver.population {
+                if individual.0 < Mortal::LIMIT {
+                    living.push((individual.0 + 1) as f64);
+                }
+            }
+            assert!(living.len() < 10, "nobody died");
+
+            let last = outcome.history.last().expect("row 0 is always logged");
+            assert_eq!(last.mean_fitness, mean_of(&living), "{events} events");
+        }
     }
 
     #[test]
@@ -542,7 +630,7 @@ mod tests {
 
         // Nothing in the final population may beat the reported best.
         let (_, finals) = express_and_score(&evolver.population, &(), &NodeCount);
-        let best = best_of(&finals);
+        let best = best_of(&all_living(finals));
         assert_eq!(outcome.best_fitness_engine, best);
 
         // The graph must be the winner's expression, not a stale or default one.
@@ -556,13 +644,14 @@ mod tests {
         // breeds still satisfies almost every other test here.
         let mut evolver = walk_evolver(10, 500);
         let (_, before) = express_and_score(&evolver.population, &(), &NodeCount);
+        let before = all_living(before);
         let best_before = best_of(&before);
         let mean_before = mean_of(&before);
 
         let outcome = evolver.run(&NodeCount, 2024);
 
         let (_, after) = express_and_score(&evolver.population, &(), &NodeCount);
-        let mean_after = mean_of(&after);
+        let mean_after = mean_of(&all_living(after));
 
         assert!(
             outcome.best_fitness_engine < best_before,

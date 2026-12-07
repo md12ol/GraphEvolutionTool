@@ -113,8 +113,8 @@ some_dimension = 256</code></pre>
             <code>crossover</code>, <code>mutate</code>, <code>print</code>, and the
             <code>Context</code> associated type. All of them are required, and <code>mutate</code>
             is where each of your mutation kind's variants is performed.</td></tr>
-    <tr><td>2</td><td><code>get/src/genomes/genome.rs:54</code> and
-        <code>:90</code></td>
+    <tr><td>2</td><td><code>get/src/genomes/genome.rs:60</code> and
+        <code>:155</code></td>
         <td>Declare the <code>Context</code> type your genome named, struct and fields <code>pub</code>,
             and the mutation kind it carries. The enum is what makes the operator selectable from a
             config; a genome that always varies itself the same way needs none.</td></tr>
@@ -126,7 +126,7 @@ some_dimension = 256</code></pre>
     <tr><td>5</td><td><code>get/src/dispatch.rs:275</code></td>
         <td>A start builder beside <code>sda_start</code>: validate the dimensions once, mint
             <code>population_size</code> individuals, build the context.</td></tr>
-    <tr><td>6</td><td><code>get/src/dispatch.rs:465</code></td>
+    <tr><td>6</td><td><code>get/src/dispatch.rs:466</code></td>
         <td>One arm in the genome match, calling your step-5 builder. The <b>strategy</b> match is
             not touched; it is generic over the genome.</td></tr>
     <tr><td>7</td><td><code>get/src/py_config.rs:279</code>, <code>:489</code> and
@@ -154,7 +154,7 @@ impl Genome for MyGenome {
     fn print(&amp;self) -&gt; String { ... }
 }
 
-// step 2a: genomes/genome.rs:54
+// step 2a: genomes/genome.rs:60
 #[derive(Clone, Debug)]
 pub struct MyContext {
     pub num_nodes: usize,
@@ -162,7 +162,7 @@ pub struct MyContext {
     pub mutation: MyMutation,
 }
 
-// step 2b: genomes/genome.rs:90
+// step 2b: genomes/genome.rs:155
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MyMutation {
     #[default]
@@ -205,7 +205,7 @@ pub(crate) fn my_genome_start&lt;R: Rng + ?Sized&gt;(
     rng: &amp;mut R,
 ) -&gt; PyResult&lt;(MyContext, Vec&lt;MyGenome&gt;)&gt; { ... }
 
-// step 6: dispatch.rs:465
+// step 6: dispatch.rs:466
 GenomeConfig::MyGenome(mine) =&gt; {
     let (genome_context, population) = my_genome_start(config, mine, &amp;mut rng)?;
     ...

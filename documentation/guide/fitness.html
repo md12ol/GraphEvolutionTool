@@ -97,12 +97,13 @@
 impossible rather than merely unlikely.</figcaption>
 </figure>
 
-<pre><code class="language-rust">common::express_and_score(batch, context, fitness) -&gt; (Vec&lt;Graph&gt;, Vec&lt;f64&gt;)</code></pre>
+<pre><code class="language-rust">common::express_and_score(batch, context, fitness) -&gt; (Vec&lt;Graph&gt;, Vec&lt;Option&lt;f64&gt;&gt;)</code></pre>
 
 <p>
   This one function expresses every genome in parallel, scores the batch, applies the direction
   conversion and rejects <code>NaN</code>. It is the only place the whole population is scored, so
-  it is the only place "exactly once" can be guaranteed rather than remembered.
+  it is the only place "exactly once" can be guaranteed rather than remembered. A score of
+  <code>None</code> is a dead individual, one whose graph was never handed to the objective.
 </p>
 
 <div class="warn">

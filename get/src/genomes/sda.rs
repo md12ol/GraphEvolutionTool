@@ -474,6 +474,10 @@ impl Genome for SdaGenome {
         }
         out
     }
+
+    fn is_alive(graph: &Graph, context: &Self::Context) -> bool {
+        context.necrotic_bounds.admits(graph)
+    }
 }
 
 #[cfg(test)]
@@ -494,6 +498,7 @@ mod tests {
             init_char_mutation_rate: DEFAULT_INIT_CHAR_MUTATION_RATE,
             transition_vs_response_rate: DEFAULT_TRANSITION_VS_RESPONSE_RATE,
             mutation: Default::default(),
+            necrotic_bounds: Default::default(),
         }
     }
 
@@ -870,6 +875,20 @@ mod tests {
         (init_char_changed, changed_transitions, changed_responses)
     }
 
+    #[test]
+    fn an_sda_is_dead_when_its_network_is_outside_the_contexts_bounds() {
+        let mut context = express_context(3, 1);
+        let graph = small_genome().express(&context);
+        let edges_per_node = graph.get_edge_list().len() as f64 / 3.0;
+        assert!(SdaGenome::is_alive(&graph, &context), "no bounds are set");
+
+        context.necrotic_bounds.max_edges_per_node = Some(edges_per_node);
+        assert!(SdaGenome::is_alive(&graph, &context));
+
+        context.necrotic_bounds.max_edges_per_node = Some(edges_per_node / 2.0);
+        assert!(!SdaGenome::is_alive(&graph, &context));
+    }
+
     /// A context carrying the two mutation rates a test wants to pin. The
     /// expression fields are irrelevant to `mutate` and take fixed values.
     fn mutation_context(
@@ -883,6 +902,7 @@ mod tests {
             init_char_mutation_rate,
             transition_vs_response_rate,
             mutation: Default::default(),
+            necrotic_bounds: Default::default(),
         }
     }
 

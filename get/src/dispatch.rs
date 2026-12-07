@@ -30,8 +30,8 @@ use crate::evolver::{
 use crate::fitness::{EpiLength, EpiProfMatch, EpiSpread, Fitness, StructMatch};
 use crate::genomes::edge_edit::IDENTITY_GENE;
 use crate::genomes::{
-    EdgeEditContext, EdgeEditGenome, EdgeEditMutation, EdgeEditOperators, Genome, SdaContext,
-    SdaDimensions, SdaGenome, SdaMutation,
+    EdgeEditContext, EdgeEditGenome, EdgeEditMutation, EdgeEditOperators, Genome, NecroticBounds,
+    SdaContext, SdaDimensions, SdaGenome, SdaMutation,
 };
 use crate::graph::Graph;
 use crate::graph_io;
@@ -396,6 +396,7 @@ pub(crate) fn sda_start<R: Rng + ?Sized>(
         init_char_mutation_rate: sda.init_char_mutation_rate,
         transition_vs_response_rate: sda.transition_vs_response_rate,
         mutation: sda_mutation(&sda.mutation),
+        necrotic_bounds: NecroticBounds::default(),
     };
     Ok((context, population))
 }

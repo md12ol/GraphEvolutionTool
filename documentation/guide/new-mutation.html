@@ -88,12 +88,12 @@ mutation    = { type = "my_mutation", some_param = 0.5 }</code></pre>
 <table>
   <thead><tr><th>Step</th><th>Where</th><th>What</th></tr></thead>
   <tbody>
-    <tr><td>1</td><td><code>get/src/genomes/genome.rs:108</code></td>
+    <tr><td>1</td><td><code>get/src/genomes/genome.rs:173</code></td>
         <td>A variant on <code>enum EdgeEditMutation</code>, plus any parameters it reads.</td></tr>
     <tr><td>2</td><td><code>get/src/genomes/edge_edit.rs:238</code></td>
         <td>The arm in <code>EdgeEditGenome::mutate</code> that performs it.</td></tr>
     <tr><td>3</td><td><code>get/src/config.rs:211</code> and
-        <code>get/src/dispatch.rs:673</code></td>
+        <code>get/src/dispatch.rs:674</code></td>
         <td>The mirrored variant on <code>enum EdgeEditMutationConfig</code>, and the arm mapping it
             onto the engine enum.</td></tr>
     <tr><td>4</td><td><code>get/src/py_config.rs:764</code>, <code>:764</code> and
@@ -104,7 +104,7 @@ mutation    = { type = "my_mutation", some_param = 0.5 }</code></pre>
 </table>
 </div>
 
-<pre><code class="language-rust">// step 1: genomes/genome.rs:108
+<pre><code class="language-rust">// step 1: genomes/genome.rs:173
 MyMutation { some_param: f64 },
 
 // step 2: genomes/edge_edit.rs:238
@@ -115,7 +115,7 @@ EdgeEditMutation::MyMutation { some_param } =&gt; {
 // step 3a: config.rs:211
 MyMutation { some_param: f64 },
 
-// step 3b: dispatch.rs:673
+// step 3b: dispatch.rs:674
 EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
     EdgeEditMutation::MyMutation { some_param: *some_param }
 }</code></pre>
@@ -132,12 +132,12 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
 <table>
   <thead><tr><th>Step</th><th>Where</th><th>What</th></tr></thead>
   <tbody>
-    <tr><td>1</td><td><code>get/src/genomes/genome.rs:121</code></td>
+    <tr><td>1</td><td><code>get/src/genomes/genome.rs:186</code></td>
         <td>A variant on <code>enum SdaMutation</code>, plus any parameters it reads.</td></tr>
     <tr><td>2</td><td><code>get/src/genomes/sda.rs:446</code></td>
         <td>The arm in <code>SdaGenome::mutate</code> that performs it.</td></tr>
     <tr><td>3</td><td><code>get/src/config.rs:258</code> and
-        <code>get/src/dispatch.rs:687</code></td>
+        <code>get/src/dispatch.rs:688</code></td>
         <td>The mirrored variant on <code>enum SdaMutationConfig</code>, and the arm mapping it onto
             the engine enum.</td></tr>
     <tr><td>4</td><td><code>get/src/py_config.rs:801</code>, <code>:801</code> and
@@ -148,7 +148,7 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
 </table>
 </div>
 
-<pre><code class="language-rust">// step 1: genomes/genome.rs:121
+<pre><code class="language-rust">// step 1: genomes/genome.rs:186
 MyMutation { some_param: f64 },
 
 // step 2: genomes/sda.rs:446
@@ -157,7 +157,7 @@ SdaMutation::MyMutation { some_param } =&gt; self.my_mutation(context, rng),
 // step 3a: config.rs:258
 MyMutation { some_param: f64 },
 
-// step 3b: dispatch.rs:687
+// step 3b: dispatch.rs:688
 SdaMutationConfig::MyMutation { some_param } =&gt; {
     SdaMutation::MyMutation { some_param: *some_param }
 }</code></pre>
