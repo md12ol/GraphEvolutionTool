@@ -67,6 +67,10 @@ gene_length = 256
 # `set_base_graph_from_file("base_graph.csv", min_node_index=1)`, where
 # `min_node_index` is where your own numbering starts and results come back in.
 
+# A run given a base graph starts with one individual that leaves it unedited.
+# Set this to false to make every individual a random edit script instead.
+# seed_base_graph = true
+
 # Relative probability of drawing each edit operation. Omit the table to leave
 # every operation at 1.0; at least one must be positive.
 # [genome.operation_weights]

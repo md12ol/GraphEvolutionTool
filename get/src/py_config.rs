@@ -1136,6 +1136,7 @@ mod tests {
                 operation_weights,
                 mutation,
                 base_graph,
+                seed_base_graph,
             }) => {
                 assert_eq!(gene_length, 256);
                 // Omitted from the document, so serde's default supplies it.
@@ -1154,6 +1155,7 @@ mod tests {
                 // through `GraphEvolver::set_base_graph_from_file`, which also
                 // takes the `min_node_index` this key cannot express.
                 assert_eq!(base_graph, None);
+                assert!(seed_base_graph);
             }
             other => panic!("expected edge_edit, got {other:?}"),
         }
