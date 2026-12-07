@@ -486,6 +486,10 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "init_char_mutation_rate" => Some("config.genome.init_char_mutation_rate"),
         "transition_vs_response_rate" => Some("config.genome.transition_vs_response_rate"),
         "zero_probability" => Some("config.genome.zero_probability"),
+        "min_edges_per_node" => Some("config.genome.min_edges_per_node"),
+        "max_edges_per_node" => Some("config.genome.max_edges_per_node"),
+        "min_weight_per_node" => Some("config.genome.min_weight_per_node"),
+        "max_weight_per_node" => Some("config.genome.max_weight_per_node"),
         // ADD A GENOME STEP 7 — one line per field step 4's validation names, or a
         // Python caller gets an error naming a TOML field they never wrote.
         //
@@ -1241,6 +1245,10 @@ mod tests {
                 init_char_mutation_rate,
                 transition_vs_response_rate,
                 zero_probability,
+                min_edges_per_node,
+                max_edges_per_node,
+                min_weight_per_node,
+                max_weight_per_node,
                 mutation,
             }) => {
                 assert_eq!(mutation, SdaMutationConfig::RedrawOne);
@@ -1250,6 +1258,10 @@ mod tests {
                 assert_eq!(init_char_mutation_rate, 0.1);
                 assert_eq!(transition_vs_response_rate, 0.25);
                 assert_eq!(zero_probability, Some(0.9));
+                assert_eq!(min_edges_per_node, None);
+                assert_eq!(max_edges_per_node, None);
+                assert_eq!(min_weight_per_node, None);
+                assert_eq!(max_weight_per_node, None);
             }
             other => panic!("expected sda, got {other:?}"),
         }

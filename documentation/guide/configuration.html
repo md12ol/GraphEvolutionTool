@@ -230,10 +230,45 @@
             it is uniform over <code>1..=max_edge_multiplicity</code>. Unset, every character is
             uniform over the whole alphabet. Creation only: mutation and <code>init_char</code>
             stay uniform. In <code>[0, 1]</code>.</td></tr>
+    <tr><td><code>min_edges_per_node</code></td><td>unset</td>
+        <td>Fewest edges, per node, a network may have and still compete. See below for all
+            four bounds.</td></tr>
+    <tr><td><code>max_edges_per_node</code></td><td>unset</td>
+        <td>Most edges, per node.</td></tr>
+    <tr><td><code>min_weight_per_node</code></td><td>unset</td>
+        <td>Least total edge weight, per node.</td></tr>
+    <tr><td><code>max_weight_per_node</code></td><td>unset</td>
+        <td>Most total edge weight, per node.</td></tr>
     <tr><td><code>mutation</code></td><td><code>{ type = "redraw_one" }</code></td>
         <td>Which mutation operator applies.</td></tr>
   </tbody>
 </table>
+</div>
+
+<h4>Ruling out networks too sparse or too dense</h4>
+
+<p>
+  The four bounds mark an SDA as <b>dead</b> when its network falls outside them. Set any of them
+  alone, or none to let every network compete. Each is a total divided by
+  <code>network_size</code>, with every edge counted once, so a network's average degree is
+  <b>twice</b> its edges per node. A network exactly on a bound is alive.
+</p>
+
+<ul>
+  <li>A dead individual is never scored. It ranks 10% worse than the worst living one, counts as one
+      evaluation, and is left out of the logged statistics. If every individual is dead, the run goes
+      on and that row covers them all.</li>
+  <li>The starting population is redrawn until all of it is alive. After 10,000 dead draws in a row
+      the run stops with an error naming the bounds.</li>
+  <li>Each must be finite and not negative, no minimum may exceed its maximum, and bounds no network
+      of this <code>network_size</code> and <code>max_edge_multiplicity</code> could meet are
+      rejected.</li>
+</ul>
+
+<div class="note">
+  <b>Sparse bounds usually need <code>zero_probability</code>.</b> A new SDA's network is dense unless
+  its responses start biased toward <code>0</code>, so without it nearly every draw can land above a
+  maximum of a few edges per node.
 </div>
 
 <div class="note">
@@ -388,7 +423,8 @@
 <p>
   Most validation runs <b>once, up front</b>, so common bad configurations fail before evolution.
   Some SDA dimension constraints and filesystem-dependent checks are reached only when a run
-  starts rather than when the file loads: <code>max_resp_len = 0</code> is one. The error names the field and the
+  starts rather than when the file loads: <code>max_resp_len = 0</code> is one, and bounds that leave no living SDA to start from
+  are another. The error names the field and the
   constraint. From Python it arrives as a <code>ValueError</code> naming the <i>attribute path</i>
   you would have written (<code>config.scope.size</code>), not the TOML key, so the message matches
   the code in front of you.

@@ -240,6 +240,16 @@ pub struct SdaGenomeConfig {
     /// character is uniform over the whole alphabet. Mutation is never biased.
     #[serde(default)]
     pub zero_probability: Option<f64>,
+    /// With any of these four set, an SDA whose network falls outside them is
+    /// dead. Each undirected edge counts once.
+    #[serde(default)]
+    pub min_edges_per_node: Option<f64>,
+    #[serde(default)]
+    pub max_edges_per_node: Option<f64>,
+    #[serde(default)]
+    pub min_weight_per_node: Option<f64>,
+    #[serde(default)]
+    pub max_weight_per_node: Option<f64>,
     /// Which mutation this representation applies. The rates above shape it;
     /// this selects it.
     #[serde(default)]
@@ -785,6 +795,7 @@ impl Config {
                 {
                     return Err(invalid("zero_probability", "must be between 0.0 and 1.0"));
                 }
+                self.validate_necrotic_bounds(sda)?;
             } // ADD A GENOME STEP 4 — the validation arm for your variant.
               // Check anything that would otherwise panic during expression,
               // and report it with `invalid` rather than asserting: a panic
@@ -797,6 +808,87 @@ impl Config {
               //             return Err(invalid("some_dimension", "must be at least 1"));
               //         }
               //     }
+        }
+        Ok(())
+    }
+
+    /// Refuse necrotic bounds that no graph of this size and edge cap can meet.
+    ///
+    /// Bounds that pass can still admit nothing, such as a range narrower than
+    /// one edge; drawing the starting population reports those.
+    fn validate_necrotic_bounds(&self, sda: &SdaGenomeConfig) -> Result<(), ConfigError> {
+        for (field, bound) in [
+            ("min_edges_per_node", sda.min_edges_per_node),
+            ("max_edges_per_node", sda.max_edges_per_node),
+            ("min_weight_per_node", sda.min_weight_per_node),
+            ("max_weight_per_node", sda.max_weight_per_node),
+        ] {
+            if let Some(bound) = bound
+                && !(bound.is_finite() && bound >= 0.0)
+            {
+                return Err(invalid(field, "must be finite and not negative"));
+            }
+        }
+
+        // An unset bound is as loose as the graph itself.
+        let cap = f64::from(self.max_edge_multiplicity);
+        let most_edges = self.network_size.saturating_sub(1) as f64 / 2.0;
+        let min_edges = sda.min_edges_per_node.unwrap_or(0.0);
+        let max_edges = sda.max_edges_per_node.unwrap_or(most_edges);
+        let min_weight = sda.min_weight_per_node.unwrap_or(0.0);
+        let max_weight = sda.max_weight_per_node.unwrap_or(cap * most_edges);
+
+        if min_edges > most_edges {
+            return Err(invalid(
+                "min_edges_per_node",
+                format!(
+                    "must be at most {most_edges}, the edges per node of a complete \
+                     graph on {} nodes",
+                    self.network_size
+                ),
+            ));
+        }
+        if min_edges > max_edges {
+            return Err(invalid(
+                "min_edges_per_node",
+                format!("must be at most max_edges_per_node ({max_edges})"),
+            ));
+        }
+        if min_weight > cap * most_edges {
+            return Err(invalid(
+                "min_weight_per_node",
+                format!(
+                    "must be at most {}, the weight per node of a complete graph on {} \
+                     nodes with every edge at max_edge_multiplicity ({cap})",
+                    cap * most_edges,
+                    self.network_size
+                ),
+            ));
+        }
+        if min_weight > max_weight {
+            return Err(invalid(
+                "min_weight_per_node",
+                format!("must be at most max_weight_per_node ({max_weight})"),
+            ));
+        }
+        if min_weight > cap * max_edges {
+            return Err(invalid(
+                "min_weight_per_node",
+                format!(
+                    "must be at most {}, the weight max_edges_per_node ({max_edges}) allows \
+                     with every edge at max_edge_multiplicity ({cap})",
+                    cap * max_edges
+                ),
+            ));
+        }
+        if max_weight < min_edges {
+            return Err(invalid(
+                "max_weight_per_node",
+                format!(
+                    "must be at least min_edges_per_node ({min_edges}), since every edge \
+                     weighs at least 1"
+                ),
+            ));
         }
         Ok(())
     }
@@ -1147,11 +1239,22 @@ num_epidemics  = 30
 
     #[test]
     fn explicit_optional_sda_keys_round_trip() {
-        match Config::from_toml_str(&sda_config_text("\ninit_state = 7\nzero_probability = 0.9"))
+        // The bounds are floats written as whole numbers, which is how the
+        // published runs state them.
+        let text = sda_config_text(
+            "\ninit_state = 7\nzero_probability = 0.9\n\
+             min_edges_per_node = 1\nmax_edges_per_node = 4\n\
+             min_weight_per_node = 4\nmax_weight_per_node = 16",
+        );
+        match Config::from_toml_str(&text)
             .expect("sda config should parse")
             .genome
         {
             GenomeConfig::Sda(sda) => {
+                assert_eq!(sda.min_edges_per_node, Some(1.0));
+                assert_eq!(sda.max_edges_per_node, Some(4.0));
+                assert_eq!(sda.min_weight_per_node, Some(4.0));
+                assert_eq!(sda.max_weight_per_node, Some(16.0));
                 assert_eq!(sda.init_state, 7);
                 assert_eq!(sda.zero_probability, Some(0.9));
                 assert_eq!(sda.num_states, 12);
@@ -1757,6 +1860,10 @@ num_epidemics  = 30
             init_char_mutation_rate: default_init_char_mutation_rate(),
             transition_vs_response_rate: default_transition_vs_response_rate(),
             zero_probability: None,
+            min_edges_per_node: None,
+            max_edges_per_node: None,
+            min_weight_per_node: None,
+            max_weight_per_node: None,
             mutation: SdaMutationConfig::default(),
         })
     }
@@ -1787,6 +1894,103 @@ num_epidemics  = 30
                 );
             }
         }
+    }
+
+    /// Validate the fixture's 100 nodes as an SDA with these necrotic bounds.
+    fn with_bounds(cap: u32, bounds: [Option<f64>; 4]) -> Config {
+        let mut config = valid_config();
+        config.max_edge_multiplicity = cap;
+        config.genome = sda_genome(12, 0);
+        if let GenomeConfig::Sda(sda) = &mut config.genome {
+            [
+                sda.min_edges_per_node,
+                sda.max_edges_per_node,
+                sda.min_weight_per_node,
+                sda.max_weight_per_node,
+            ] = bounds;
+        }
+        config
+    }
+
+    #[test]
+    fn a_necrotic_bound_must_be_finite_and_not_negative() {
+        let fields = [
+            "min_edges_per_node",
+            "max_edges_per_node",
+            "min_weight_per_node",
+            "max_weight_per_node",
+        ];
+        for (index, field) in fields.iter().enumerate() {
+            for value in [-0.1, f64::NAN, f64::INFINITY] {
+                let mut bounds = [None; 4];
+                bounds[index] = Some(value);
+                assert_eq!(
+                    validation_field(&with_bounds(5, bounds)),
+                    *field,
+                    "{field} = {value}"
+                );
+            }
+
+            // Each stands alone.
+            let mut bounds = [None; 4];
+            bounds[index] = Some(1.0);
+            with_bounds(5, bounds)
+                .validate()
+                .expect("one bound is enough");
+        }
+    }
+
+    #[test]
+    fn necrotic_bounds_that_no_graph_can_meet_are_rejected() {
+        // A complete graph on 100 nodes has 49.5 edges per node, which a maximum
+        // above that does not change.
+        for (cap, bounds, field) in [
+            (5, [Some(49.6), None, None, None], "min_edges_per_node"),
+            (
+                5,
+                [Some(60.0), Some(70.0), None, None],
+                "min_edges_per_node",
+            ),
+            (5, [Some(2.0), Some(1.0), None, None], "min_edges_per_node"),
+            (2, [None, None, Some(99.1), None], "min_weight_per_node"),
+            (
+                2,
+                [None, Some(70.0), Some(110.0), Some(120.0)],
+                "min_weight_per_node",
+            ),
+            (5, [None, None, Some(2.0), Some(1.0)], "min_weight_per_node"),
+            // Two edges of weight 2 cannot weigh 5, nor three weigh under 3.
+            (2, [None, Some(2.0), Some(5.0), None], "min_weight_per_node"),
+            (2, [Some(3.0), None, None, Some(2.0)], "max_weight_per_node"),
+        ] {
+            assert_eq!(
+                validation_field(&with_bounds(cap, bounds)),
+                field,
+                "{bounds:?}"
+            );
+        }
+
+        // Every limit exactly met, and the published bounds.
+        for (cap, bounds) in [
+            (2, [Some(49.5), Some(49.5), Some(99.0), Some(99.0)]),
+            (2, [Some(2.0), Some(2.0), Some(4.0), Some(4.0)]),
+            (2, [Some(3.0), None, None, Some(3.0)]),
+            (5, [Some(1.0), Some(4.0), Some(4.0), Some(16.0)]),
+        ] {
+            if let Err(error) = with_bounds(cap, bounds).validate() {
+                panic!("{bounds:?} should validate, got {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_edge_edit_genome_refuses_a_necrotic_bound() {
+        let error = Config::from_toml_str(&config_text("min_edges_per_node = 1.0"))
+            .expect_err("only an sda genome is filtered");
+        assert!(
+            error.to_string().contains("min_edges_per_node"),
+            "the error should name the key, got: {error}"
+        );
     }
 
     #[test]
