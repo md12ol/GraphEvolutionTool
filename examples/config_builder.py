@@ -75,7 +75,9 @@ def a_weighted_multigraph_from_an_automaton():
         crossover_rate=0.9,
         mutation_rate=0.2,
         max_mutations=3,
-        evolution=get.EvolutionConfig.SteadyState(num_mating_events=100_000),
+        # Sized in fitness evaluations rather than mating events: the starting
+        # 200 plus two children for each of 100,000 events.
+        evolution=get.EvolutionConfig.SteadyState(max_evaluations=200_200),
         # Steady-state's pressure comes from the scope being small, so the two
         # parents are simply its best. `size` is the scope's own parameter and
         # must be at least 4: two parents and the two they replace, all
@@ -233,7 +235,7 @@ def main():
     print(a_config_that_gets_rejected(), "\n")
 
     # `to_toml()` is the run's provenance record: write it beside the results
-    # and it re-runs verbatim, whether or not the original was built in Python.
+    # and it re-runs verbatim, whether or not the config was first built in Python.
     print("=== provenance ===")
     print("write config.to_toml() next to your results to reproduce the run")
 

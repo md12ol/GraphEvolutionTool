@@ -57,8 +57,8 @@ use get::evolver::common::{Crossover, Selection};
 use get::evolver::scope::Scope;
 use get::evolver::{Evolver, GenerationalContext, GenerationalEvolver, SharedEvolutionContext};
 use get::fitness::{Direction, Fitness};
-// `Genome` is imported for its `print` method at the end — a trait's methods
-// are only callable where the trait is in scope.
+// `Genome` is imported for its `print` method: a trait's methods are only
+// callable where the trait is in scope.
 use get::genomes::{Genome, SdaContext, SdaGenome, SdaMutation};
 use get::graph::Graph;
 
@@ -68,12 +68,12 @@ struct Regularity {
 }
 
 impl Fitness for Regularity {
-    /// Score the **original**, in your own units. The engine converts it; do
-    /// not pre-negate for a maximizing objective.
+    /// Return the **as-measured** score. The engine converts it to
+    /// lower-is-better; do not pre-negate for a maximizing objective.
     fn evaluate(&self, graph: &Graph) -> f64 {
         let mut at_target = 0;
         for node in 0..NUM_NODES {
-            if graph.neighbor_count(node) == self.target_degree {
+            if graph.neighbour_count(node) == self.target_degree {
                 at_target += 1;
             }
         }
@@ -119,13 +119,15 @@ const N_RUNS: usize = 2;
 ///
 /// GET writes these files for you on the config-driven routes; a library caller
 /// has an `EvolutionOutcome` and decides for itself what to keep, which is what
-/// this function is. The formats are the ones GET reads back: the log is the
-/// same seven columns `save_logs` emits, and the edge list carries
+/// this function is. The formats are the ones GET reads back: the log has the
+/// same columns `save_logs` emits, and the edge list carries
 /// `# nodes = N`, so the winner here is a loadable base graph for the next run.
+/// The winning automaton goes into the same file as `#` lines, since it is what
+/// generated the graph and the part worth reusing.
 ///
-/// Every fitness written out is oriented first. Inside the engine lower is
-/// always better, whatever the objective computed, so writing the raw numbers
-/// would record a maximizing run's scores negated.
+/// Every fitness written out is converted back to as-measured first. Inside
+/// the engine every score is lower-is-better, so writing the raw numbers would
+/// record a maximizing run's scores negated.
 fn write_results(
     directory: &std::path::Path,
     outcome: &get::evolver::EvolutionOutcome<SdaGenome>,
@@ -137,17 +139,18 @@ fn write_results(
     let mut log = File::create(directory.join("run_log.csv"))?;
     writeln!(
         log,
-        "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index"
+        "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations"
     )?;
     for row in &outcome.history {
         writeln!(
             log,
-            "{},{},{},{},{},{seed},{run_index}",
+            "{},{},{},{},{},{seed},{run_index},{}",
             row.iteration,
             outcome.direction.orient(row.best_fitness),
             outcome.direction.orient(row.mean_fitness),
             row.std_dev,
             row.ci_95,
+            row.evaluations,
         )?;
     }
 
@@ -157,6 +160,18 @@ fn write_results(
         "# best_fitness = {}",
         outcome.direction.orient(outcome.best_fitness_engine)
     )?;
+    // Every line of the transition table is commented: one that is not reaches
+    // the loader as a malformed edge row.
+    let genome = outcome.best_genome.print();
+    let mut first = true;
+    for line in genome.lines() {
+        if first {
+            writeln!(best, "# genome = {line}")?;
+            first = false;
+        } else {
+            writeln!(best, "# {line}")?;
+        }
+    }
     writeln!(best, "# nodes = {NUM_NODES}")?;
     for (u, v, weight) in outcome.best_graph.get_edge_list() {
         writeln!(best, "{u},{v},{weight}")?;
@@ -224,6 +239,7 @@ fn run_once(seed: u64) -> get::evolver::EvolutionOutcome<SdaGenome> {
     // 4. The strategy's own configuration, and the run.
     let strategy = GenerationalContext {
         num_generations: 200,
+        max_evaluations: None,
         elite_count: 1,
     };
     let fitness = Regularity { target_degree: 4 };

@@ -100,7 +100,7 @@ applies, so a file this page hands you loads.</p>
 
         <div data-when-evolution="generational" class="cb-grid2">
           <div class="cb-field">
-            <label class="cb-label" for="num_generations">Generations <span class="key">num_generations</span><span class="cb-req">required</span></label>
+            <label class="cb-label" for="num_generations">Generations <span class="key">num_generations</span><span class="cb-req">or a budget</span></label>
             <input type="number" id="num_generations" min="1" step="1" placeholder="500">
             <p class="cb-hint" data-hint="num_generations">Whole population replaced each one.</p>
           </div>
@@ -113,7 +113,7 @@ applies, so a file this page hands you loads.</p>
 
         <div data-when-evolution="steady_state" class="cb-fields">
           <div class="cb-field">
-            <label class="cb-label" for="num_mating_events">Mating events <span class="key">num_mating_events</span><span class="cb-req">required</span></label>
+            <label class="cb-label" for="num_mating_events">Mating events <span class="key">num_mating_events</span><span class="cb-req">or a budget</span></label>
             <input type="number" id="num_mating_events" min="1" step="1" placeholder="100000">
             <p class="cb-hint" data-hint="num_mating_events">One pair bred and reinserted per event.</p>
           </div>
@@ -121,6 +121,12 @@ applies, so a file this page hands you loads.</p>
             <span class="cb-label" id="lbl-replacement">Who the children overwrite <span class="key">replacement</span></span>
             <div class="cb-choices" role="group" aria-labelledby="lbl-replacement" data-group="replacement"></div>
           </div>
+        </div>
+
+        <div data-when-evolution="generational steady_state" class="cb-field">
+          <label class="cb-label" for="max_evaluations">Evaluation budget <span class="key">max_evaluations</span><span class="cb-req">or a count</span></label>
+          <input type="number" id="max_evaluations" min="1" step="1" placeholder="200000">
+          <p class="cb-hint" data-hint="max_evaluations">Fitness evaluations the run never exceeds, in place of the count above. Set exactly one.</p>
         </div>
       </div>
     </section>
@@ -617,9 +623,24 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
     } else {
       L.push("", "[evolution]");
       kvs(L, "type", state.evolution);
+      var countKey = state.evolution === "generational" ? "num_generations" : "num_mating_events";
+      var count = num(countKey, "a count", { int: true, min: 1, optional: true });
+      var budget = num("max_evaluations", "a budget", { int: true, min: 1, optional: true });
+      if (raw(countKey) === "" && raw("max_evaluations") === "") {
+        problems.push({ msg: "Set " + countKey + " or max_evaluations", where: "[evolution]", err: false });
+      } else if (raw(countKey) !== "" && raw("max_evaluations") !== "") {
+        note("max_evaluations", "cannot be set together with " + countKey + ": set exactly one",
+             "max_evaluations");
+      } else if (count !== null) {
+        kv(L, countKey, count);
+      } else if (budget !== null && pop !== null && budget < pop) {
+        note("max_evaluations",
+             "must be at least population_size (" + pop + "), since the starting " +
+             "population alone is scored that many times", "max_evaluations");
+      } else if (budget !== null) {
+        kv(L, "max_evaluations", budget);
+      }
       if (state.evolution === "generational") {
-        var gens = num("num_generations", "a generation count", { int: true, min: 1 });
-        if (gens !== null) { kv(L, "num_generations", gens); }
         var elite = num("elite_count", "the elite count", { int: true, min: 0, optional: true });
         if (elite !== null && pop !== null && elite >= pop) {
           note("elite_count",
@@ -629,8 +650,6 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
           opt(L, "elite_count", elite);
         }
       } else {
-        var events = num("num_mating_events", "a mating-event count", { int: true, min: 1 });
-        if (events !== null) { kv(L, "num_mating_events", events); }
         if (state.replacement !== DEFAULTS.replacement) {
           L.push('replacement = { type = "' + state.replacement + '" }');
         }

@@ -128,6 +128,7 @@ fn main() {
     // the history below has one row per that many events plus a row 0.
     let strategy = SteadyStateContext {
         num_mating_events: POPULATION_SIZE * 30,
+        max_evaluations: None,
         // The two least fit of the same scope are overwritten. Because the
         // scope's best is never among them, the population's best individual
         // is never discarded and no explicit elitism is needed.

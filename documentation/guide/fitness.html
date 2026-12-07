@@ -428,12 +428,14 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
   iteration 0, so the two share an axis.
 </p>
 
-<pre><code class="language-text" data-no-tint>iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index</code></pre>
+<pre><code class="language-text" data-no-tint>iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations</code></pre>
 
 <p>
   <code>seed</code> and <code>run_index</code> repeat on every row so that replicate logs can be
   concatenated into one file and still be separated, with no naming convention and no
-  parse-the-filename step in whatever plots them.
+  parse-the-filename step in whatever plots them. <code>evaluations</code> is the number of
+  individuals scored since the run began, the starting population included, so runs of different
+  population sizes can be plotted against the same budget.
 </p>
 
 <div class="note">
@@ -485,7 +487,7 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
 best = max(results, key=lambda r: r.best_fitness)   # epi_spread maximizes
 print(best.best_fitness, best.best_edges, best.best_genome_repr)
 
-best.save_logs("convergence.csv")     # the seven columns above
+best.save_logs("convergence.csv")     # the columns above
 best.save_results("results.txt")      # the best individual, as a loadable edge file
 best.save_config(".")                 # writes one shared config.toml</code></pre>
 
@@ -497,10 +499,13 @@ best.save_config(".")                 # writes one shared config.toml</code></pr
 
 <div class="tip">
   <b><code>save_results</code> writes a loadable edge file, not a report.</b> The fitness, the
-  genome and the node count go in <code>#</code> comment lines above ordinary
-  <code>u,v,weight</code> rows, the same format <code>set_base_graph_from_file</code> reads. So the
-  winner of one run feeds straight into the next as a base graph, which is what makes
-  <a href="pipeline.html#genomes">stacking SDA into edge-edit</a> a two-line operation.
+  genome, the node count and the lowest node index the rows are numbered from go in
+  <code>#</code> comment lines above ordinary <code>u,v,weight</code> rows, the same format
+  <code>set_base_graph_from_file</code> reads. So the winner of one run feeds straight into the next
+  as a base graph, which is what makes
+  <a href="pipeline.html#genomes">stacking SDA into edge-edit</a> a two-line operation. The loader
+  does not read the <code># min_node_index = K</code> line: pass that same <code>K</code> as its
+  <code>min_node_index</code>.
 </div>
 
 <h2>Interpreting Runs Scientifically</h2>

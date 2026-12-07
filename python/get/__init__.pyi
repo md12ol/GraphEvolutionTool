@@ -210,8 +210,10 @@ class EvolutionConfig:
     """Which evolution strategy to run, and its strategy-specific settings."""
 
     class Generational(EvolutionConfig):
-        """Whole-population replacement, run `num_generations` times."""
-        def __init__(self, num_generations: int, elite_count: int=1) -> None:
+        """Whole-population replacement, run `num_generations` times or until
+        `max_evaluations` would be passed. Exactly one of the two is given.
+        """
+        def __init__(self, num_generations: int | None=None, elite_count: int=1, *, max_evaluations: int | None=None) -> None:
             ...
         @property
         def elite_count(self) -> int:
@@ -222,19 +224,28 @@ class EvolutionConfig:
             """
             ...
         @property
-        def num_generations(self) -> int:
+        def max_evaluations(self) -> int | None:
+            """A budget in fitness evaluations, which the run never exceeds."""
+            ...
+        @property
+        def num_generations(self) -> int | None:
             """Whole-population replacements to run."""
             ...
 
     class SteadyState(EvolutionConfig):
-        """Single breeding events, `num_mating_events` of them.
+        """Single breeding events, `num_mating_events` of them or until
+        `max_evaluations` would be passed. Exactly one of the two is given.
 
         One event touches one scope, not the whole population.
         """
-        def __init__(self, num_mating_events: int, replacement: ReplacementConfig | None=None) -> None:
+        def __init__(self, num_mating_events: int | None=None, replacement: ReplacementConfig | None=None, *, max_evaluations: int | None=None) -> None:
             ...
         @property
-        def num_mating_events(self) -> int:
+        def max_evaluations(self) -> int | None:
+            """A budget in fitness evaluations, which the run never exceeds."""
+            ...
+        @property
+        def num_mating_events(self) -> int | None:
             """Single breeding events to run. One event touches one scope, not the whole
             population.
             """
@@ -611,6 +622,10 @@ class RunResult:
         """
         ...
     @property
+    def evaluations(self) -> int:
+        """Individuals scored over the whole run, the starting population included."""
+        ...
+    @property
     def history(self) -> list[GenerationStats]:
         """The convergence log, one row per logged iteration."""
         ...
@@ -677,6 +692,10 @@ class GenerationStats:
         **sample** deviation, dividing by `n - 1` — not `std_dev` beside it.
         Zero for a population of one, never `NaN`.
         """
+        ...
+    @property
+    def evaluations(self) -> int:
+        """Individuals scored from the start of the run up to this row."""
         ...
     @property
     def iteration(self) -> int:
