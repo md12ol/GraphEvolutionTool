@@ -201,6 +201,12 @@ evolver.set_base_graph(40, [(0, 1, 1), (1, 2, 1)], min_node_index=0)
 # from a file: one edge per line, with a `# nodes = N` header
 evolver.set_base_graph_from_file("base_graph.csv", min_node_index=1)</code></pre>
 
+<p>
+  Either way, the first generation includes one individual that leaves your graph unedited. Pass
+  <code>seed_base_graph=False</code> to <code>get.GenomeConfig.EdgeEdit</code> to make every
+  individual a random edit script instead.
+</p>
+
 <div class="warn">
   <b>These loaders warn rather than raise on three things</b>, so a run can start from data you did
   not mean to supply and nothing will stop it.
