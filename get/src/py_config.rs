@@ -257,6 +257,10 @@ pub enum PyGenomeConfig {
         transition_vs_response_rate = None,
         mutation = None,
         zero_probability = None,
+        min_edges_per_node = None,
+        max_edges_per_node = None,
+        min_weight_per_node = None,
+        max_weight_per_node = None,
     ))]
     Sda {
         num_states: usize,
@@ -275,6 +279,12 @@ pub enum PyGenomeConfig {
         /// otherwise uniform over the non-zero characters; omitted, uniform
         /// over the whole alphabet. Mutation is never biased.
         zero_probability: Option<f64>,
+        /// With any of these four set, an SDA whose network falls outside them
+        /// is dead. Each undirected edge counts once.
+        min_edges_per_node: Option<f64>,
+        max_edges_per_node: Option<f64>,
+        min_weight_per_node: Option<f64>,
+        max_weight_per_node: Option<f64>,
     },
     // ADD A GENOME STEP 7 — the Python-side variant, if the representation should
     // be selectable from Python, plus its arm in `to_toml_value` below writing
@@ -867,6 +877,10 @@ impl PyGenomeConfig {
                 transition_vs_response_rate,
                 mutation,
                 zero_probability,
+                min_edges_per_node,
+                max_edges_per_node,
+                min_weight_per_node,
+                max_weight_per_node,
             } => {
                 table.insert("type".to_string(), Value::String("sda".to_string()));
                 table.insert(
@@ -894,6 +908,16 @@ impl PyGenomeConfig {
                 }
                 if let Some(probability) = zero_probability {
                     table.insert("zero_probability".to_string(), Value::Float(*probability));
+                }
+                for (key, bound) in [
+                    ("min_edges_per_node", min_edges_per_node),
+                    ("max_edges_per_node", max_edges_per_node),
+                    ("min_weight_per_node", min_weight_per_node),
+                    ("max_weight_per_node", max_weight_per_node),
+                ] {
+                    if let Some(bound) = bound {
+                        table.insert(key.to_string(), Value::Float(*bound));
+                    }
                 }
                 if let Some(mutation) = mutation {
                     table.insert("mutation".to_string(), mutation.to_toml_value());
@@ -1211,6 +1235,10 @@ mod tests {
             transition_vs_response_rate: Some(0.25),
             mutation: None,
             zero_probability: Some(0.9),
+            min_edges_per_node: Some(1.0),
+            max_edges_per_node: Some(4.0),
+            min_weight_per_node: Some(5.0),
+            max_weight_per_node: Some(16.0),
         };
         config.max_edge_multiplicity = 5;
 
@@ -1258,10 +1286,10 @@ mod tests {
                 assert_eq!(init_char_mutation_rate, 0.1);
                 assert_eq!(transition_vs_response_rate, 0.25);
                 assert_eq!(zero_probability, Some(0.9));
-                assert_eq!(min_edges_per_node, None);
-                assert_eq!(max_edges_per_node, None);
-                assert_eq!(min_weight_per_node, None);
-                assert_eq!(max_weight_per_node, None);
+                assert_eq!(min_edges_per_node, Some(1.0));
+                assert_eq!(max_edges_per_node, Some(4.0));
+                assert_eq!(min_weight_per_node, Some(5.0));
+                assert_eq!(max_weight_per_node, Some(16.0));
             }
             other => panic!("expected sda, got {other:?}"),
         }

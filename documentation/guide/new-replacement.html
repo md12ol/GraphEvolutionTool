@@ -85,7 +85,7 @@ replacement       = { type = "random" }   # or "worst", the default</code></pre>
     <tr><td>2</td><td><code>get/src/evolver/replacement.rs:61</code></td>
         <td>the arm naming who the children overwrite; the match is exhaustive</td></tr>
     <tr><td>3</td><td><code>get/src/config.rs:99</code>, <code>get/src/dispatch.rs:772</code>,
-        <code>get/src/py_config.rs:176</code> and <code>:686</code></td>
+        <code>get/src/py_config.rs:176</code> and <code>:696</code></td>
         <td>what a user names under <code>replacement</code>, the arm building it, and the Python
         mirror</td></tr>
   </tbody>
@@ -153,7 +153,7 @@ ReplacementConfig::Tournament { size } =&gt; Replacement::Tournament { size: *si
 #[pyo3(constructor = (size))]
 Tournament { size: usize },
 
-// step 3: py_config.rs:686   (optional, the matching arm)
+// step 3: py_config.rs:696   (optional, the matching arm)
 PyReplacementConfig::Tournament { size } =&gt; {
     table.insert("type".to_string(), Value::String("tournament".to_string()));
     table.insert("size".to_string(), integer("size", *size)?);
