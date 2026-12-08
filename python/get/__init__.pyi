@@ -365,8 +365,8 @@ class GenomeConfig:
             ...
         @property
         def operation_weights(self) -> OperationWeights | None:
-            """Relative weight per edit operation; omitted, every operation weighs
-            1.0.
+            """Probability per edit operation, summing to 1; omitted, every
+            operation is equally likely.
             """
             ...
         @property
@@ -593,12 +593,12 @@ class SirParams:
         ...
 
 class OperationWeights:
-    """Relative probability of each edge-edit operation.
+    """The probability of each edge-edit operation; the nine must sum to 1.
 
-    Every weight defaults to 1.0, so the operations are equally likely; 0.0
-    disables an operation outright.
+    Every weight defaults to 0.0, so name only the operations you want. To make
+    all nine equally likely, leave `operation_weights` unset instead.
     """
-    def __init__(self, toggle: float=1.0, hop: float=1.0, add: float=1.0, delete: float=1.0, swap: float=1.0, local_toggle: float=1.0, local_add: float=1.0, local_delete: float=1.0, null: float=1.0) -> None:
+    def __init__(self, toggle: float=0.0, hop: float=0.0, add: float=0.0, delete: float=0.0, swap: float=0.0, local_toggle: float=0.0, local_add: float=0.0, local_delete: float=0.0, null: float=0.0) -> None:
         ...
 
 class RunResult:

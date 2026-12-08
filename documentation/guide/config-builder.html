@@ -203,10 +203,11 @@ applies, so a file this page hands you loads.</p>
           </div>
 
           <details class="cb-adv">
-            <summary>Operation weights <span class="sum-note">all 1.0 by default; at least one must be positive</span></summary>
+            <summary>Operation weights <span class="sum-note">all equal unless set; the ones you set must sum to 1</span></summary>
             <div class="cb-adv-body">
-              <p class="cb-hint" style="margin:0">Relative probability of drawing each edit. Leave every
-              one at 1.0 and the table is omitted entirely. On an empty base graph, five of
+              <p class="cb-hint" style="margin:0">The probability of drawing each edit. Leave every one
+              blank and the table is omitted, so all nine are equally likely. Fill in any and the blank
+              ones are 0.0, and the nine must sum to 1. On an empty base graph, five of
               the nine do nothing until <code>add</code> or <code>toggle</code> have built structure.</p>
               <div class="cb-weights" id="weights"></div>
             </div>
@@ -465,7 +466,6 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
     crossover: "two_point", genome: null, seed_base_graph: "true", fitness: null
   };
   var weightValues = {};
-  WEIGHTS.forEach(function (w) { weightValues[w] = 1; });
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -503,7 +503,7 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
     d.className = "cb-field";
     d.innerHTML =
       '<label class="cb-label" for="w_' + w + '"><span class="key">' + w + '</span></label>' +
-      '<input type="number" id="w_' + w + '" min="0" step="0.1" value="1">';
+      '<input type="number" id="w_' + w + '" min="0" max="1" step="0.05">';
     wHost.appendChild(d);
   });
 
@@ -729,20 +729,31 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
         if (base !== "") { kvs(L, "base_graph", path(base)); }
         opt(L, "seed_base_graph", state.seed_base_graph);
 
-        var anyChanged = false, allValid = true, positive = false;
+        // A blank weight is left out, which the parser reads as 0.0; all blank
+        // leaves the table out, which it reads as all nine equally likely.
+        var anySet = false, allValid = true, total = 0;
         WEIGHTS.forEach(function (w) {
           var v = num("w_" + w, "", { min: 0, optional: true,
                                       minMsg: "operation weights must be finite and non-negative" });
-          if (v === null) { v = 1; allValid = false; }
+          if (raw("w_" + w) !== "") {
+            anySet = true;
+            if (v === null) { allValid = false; }
+          }
           weightValues[w] = v;
-          if (v !== 1) { anyChanged = true; }
-          if (v > 0) { positive = true; }
+          if (v !== null) { total += v; }
         });
-        if (allValid && !positive) {
-          note("w_toggle", "at least one operation weight must be positive", "operation_weights");
-        } else if (anyChanged && allValid) {
-          L.push("", "[genome.operation_weights]");
-          WEIGHTS.forEach(function (w) { kv(L, w, weightValues[w]); });
+        if (anySet && allValid) {
+          // The loader's tolerance, so decimal rounding in a sum such as
+          // 0.7 + 0.2 + 0.1 is not reported as a mistake.
+          if (Math.abs(total - 1) > 1e-9) {
+            note("w_toggle", "operation weights are probabilities and must sum to 1, these sum to " +
+                 Number(total.toPrecision(12)), "operation_weights");
+          } else {
+            L.push("", "[genome.operation_weights]");
+            WEIGHTS.forEach(function (w) {
+              if (weightValues[w] !== null) { kv(L, w, weightValues[w]); }
+            });
+          }
         }
       } else {
         var states = num("num_states", "a state count", { int: true, min: 1 });
