@@ -196,6 +196,12 @@ applies, so a file this page hands you loads.</p>
             <code>network_size</code>. Read as 0-indexed.</p>
           </div>
 
+          <div class="cb-field">
+            <span class="cb-label" id="lbl-seed-base-graph">Unedited individual <span class="key">seed_base_graph</span></span>
+            <div class="cb-choices" role="group" aria-labelledby="lbl-seed-base-graph" data-group="seed_base_graph"></div>
+            <p class="cb-hint">Only matters to a run given a base graph, here or from Python.</p>
+          </div>
+
           <details class="cb-adv">
             <summary>Operation weights <span class="sum-note">all equal unless set; the ones you set must sum to 1</span></summary>
             <div class="cb-adv-body">
@@ -422,6 +428,10 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
       { v: "edge_edit", d: "a script of edits to a base graph" },
       { v: "sda",       d: "an automaton that emits the graph" }
     ],
+    seed_base_graph: [
+      { v: "true",  d: "one individual starts as the base graph" },
+      { v: "false", d: "every individual starts as random edits" }
+    ],
     fitness: [
       { v: "epi_spread",     d: "total ever-infected, maximized" },
       { v: "epi_length",     d: "timesteps to burn out, maximized" },
@@ -440,7 +450,7 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
      its default is omitted from the output; the file says only what you chose. */
   var DEFAULTS = {
     max_edge_multiplicity: 1, max_mutations: 1, elite_count: 1,
-    replacement: "worst", crossover: "two_point",
+    replacement: "worst", crossover: "two_point", seed_base_graph: "true",
     init_state: 0, init_char_mutation_rate: 0.04, transition_vs_response_rate: 0.5,
     min_epidemic_length: 3, max_epidemic_retries: 5,
     density_weight: 1
@@ -453,7 +463,7 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
 
   var state = {
     evolution: null, replacement: "worst", scope: null, selection: null,
-    crossover: "two_point", genome: null, fitness: null
+    crossover: "two_point", genome: null, seed_base_graph: "true", fitness: null
   };
   var weightValues = {};
 
@@ -717,6 +727,7 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
         // `deny_unknown_fields` refuses this key under an SDA [genome].
         var base = raw("base_graph");
         if (base !== "") { kvs(L, "base_graph", path(base)); }
+        opt(L, "seed_base_graph", state.seed_base_graph);
 
         // A blank weight is left out, which the parser reads as 0.0; all blank
         // leaves the table out, which it reads as all nine equally likely.

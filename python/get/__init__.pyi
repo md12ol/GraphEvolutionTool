@@ -353,7 +353,7 @@ class GenomeConfig:
 
     class EdgeEdit(GenomeConfig):
         """A list of edit operations; the graph is what replaying them produces."""
-        def __init__(self, gene_length: int, operation_weights: OperationWeights | None=None, mutation: EdgeEditMutationConfig | None=None) -> None:
+        def __init__(self, gene_length: int, operation_weights: OperationWeights | None=None, mutation: EdgeEditMutationConfig | None=None, seed_base_graph: bool | None=None) -> None:
             ...
         @property
         def gene_length(self) -> int:
@@ -367,6 +367,13 @@ class GenomeConfig:
         def operation_weights(self) -> OperationWeights | None:
             """Probability per edit operation, summing to 1; omitted, every
             operation is equally likely.
+            """
+            ...
+        @property
+        def seed_base_graph(self) -> bool | None:
+            """Whether a run given a base graph starts with one individual that
+            leaves it unedited; omitted, it does. With no base graph it has no
+            effect.
             """
             ...
 

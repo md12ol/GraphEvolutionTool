@@ -92,9 +92,9 @@ radius = 3</code></pre>
         <td>the variant a user names under <code>[scope]</code>, plus any constraint on it</td></tr>
     <tr><td>4</td><td><code>get/src/dispatch.rs:701</code></td>
         <td>the arm mapping that config variant onto the engine one</td></tr>
-    <tr><td>5</td><td><code>get/src/py_config.rs:186</code> and <code>:700</code></td>
+    <tr><td>5</td><td><code>get/src/py_config.rs:186</code> and <code>:709</code></td>
         <td>the Python mirror, optional</td></tr>
-    <tr><td>6</td><td><code>config.example.toml:175</code></td>
+    <tr><td>6</td><td><code>config.example.toml:179</code></td>
         <td>a commented-out block naming your variant: optional, and the step people skip</td></tr>
   </tbody>
 </table>
@@ -190,14 +190,14 @@ ScopeConfig::Neighbourhood { radius } =&gt; {
   Skipping these makes the scope TOML-only: it still runs from a config file and from the Rust
   library, and a Python caller simply cannot name it. Step 5 is the mirrored variant on
   <code>PyScopeConfig</code> (<code>get/src/py_config.rs:186</code>) and its arm in the conversion
-  that writes the <code>[scope]</code> table (<code>:700</code>):
+  that writes the <code>[scope]</code> table (<code>:709</code>):
 </p>
 
 <pre><code class="language-rust">// step 5: py_config.rs:186
 #[pyo3(constructor = (radius))]
 Neighbourhood { radius: usize },
 
-// step 5: py_config.rs:700
+// step 5: py_config.rs:709
 PyScopeConfig::Neighbourhood { radius } =&gt; {
     table.insert("type".to_string(), Value::String("neighbourhood".to_string()));
     table.insert("radius".to_string(), integer("radius", *radius)?);
@@ -206,7 +206,7 @@ PyScopeConfig::Neighbourhood { radius } =&gt; {
 <p>
   Write <b>your own parameters and no other block's</b>: the arm is building the
   <code>[scope]</code> table alone. Step 6 is a commented-out block in
-  <code>config.example.toml:175</code>.
+  <code>config.example.toml:179</code>.
 </p>
 
 <div class="callout">
