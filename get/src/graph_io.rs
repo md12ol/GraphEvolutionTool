@@ -119,6 +119,9 @@ pub enum RowProblem {
     /// A second `# evaluations`, `# prior_evaluations` or `# genome` header.
     /// Carries the key and the line the first one was on.
     RepeatedHeader { key: &'static str, first: usize },
+    /// A header the loader reads, written inside an open `# genome` block.
+    /// Carries the key and the line the block opened on.
+    HeaderInsideGenome { key: &'static str, genome: usize },
     /// A `# min_node_index` line whose value is not a whole number of 0 or more.
     NonNumericMinNodeIndex,
     /// A second `# min_node_index` line. Carries the line the first one was on.
@@ -207,6 +210,13 @@ impl std::fmt::Display for RowProblem {
                 f,
                 "a second `# {key}` header, line {first} having already given one; a \
                  file records one run, so two is a contradiction rather than an override"
+            ),
+            RowProblem::HeaderInsideGenome { key, genome } => write!(
+                f,
+                "a `# {key}` header inside the `# genome` block opened on line {genome}; \
+                 that block runs to `# nodes` or the first edge row, so the header would \
+                 be read as genome text; write the genome directly above `# nodes` and \
+                 this header below it"
             ),
             RowProblem::NonNumericMinNodeIndex => write!(
                 f,
@@ -434,10 +444,27 @@ pub fn parse_edge_list(
 
         // A genome's printed lines are free text, so inside the block nothing
         // is read as a header; the block is closed by `# nodes` or by the
-        // first line that is not a comment.
+        // first line that is not a comment. A header this loop reads would be
+        // swallowed there unseen, so one inside the block is refused instead;
+        // `# min_node_index` is read by its own pass, wherever it sits.
         if genome_open {
             let closes = match trimmed.strip_prefix('#') {
-                Some(comment) => header_value(comment, "nodes").is_some(),
+                Some(comment) => {
+                    for key in ["genome", "evaluations", "prior_evaluations", "patient_zero"] {
+                        if header_value(comment, key).is_some() {
+                            let opened = genome.as_ref().map_or(line, |(_, first)| *first);
+                            return Err(GraphLoadError::Row {
+                                path: source.to_string(),
+                                line,
+                                problem: RowProblem::HeaderInsideGenome {
+                                    key,
+                                    genome: opened,
+                                },
+                            });
+                        }
+                    }
+                    header_value(comment, "nodes").is_some()
+                }
                 None => true,
             };
             if closes {
@@ -1102,6 +1129,20 @@ mod tests {
                 }
             )
         );
+        // A block opened below `# nodes` runs to the first edge row, so the
+        // pin under it would otherwise vanish into the genome text.
+        assert_eq!(
+            problem(parse_raw(
+                "# nodes = 5\n# genome = x\n# patient_zero = 2\n0,1,1\n"
+            )),
+            (
+                3,
+                RowProblem::HeaderInsideGenome {
+                    key: "patient_zero",
+                    genome: 2,
+                }
+            )
+        );
         // Checked against the file's own count, not the caller's cap of 10.
         assert_eq!(
             problem(parse_raw("# nodes = 5\n# patient_zero = 5\n0,1,1\n")),
@@ -1572,6 +1613,14 @@ mod tests {
             }
             .to_string(),
             &["evaluations", "31"],
+        );
+        contains_all(
+            &RowProblem::HeaderInsideGenome {
+                key: "patient_zero",
+                genome: 37,
+            }
+            .to_string(),
+            &["patient_zero", "37"],
         );
         contains_all(
             &RowProblem::PatientZeroOutOfRange {
