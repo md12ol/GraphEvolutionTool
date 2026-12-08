@@ -1623,8 +1623,8 @@ mod tests {
     }
 
     /// Reference files are read, never written back, so their numbering must
-    /// not reach the output's: before #215 a reference folder numbered unlike
-    /// the base graph either failed or renumbered the results.
+    /// not reach the output's: a reference folder numbered unlike the base
+    /// graph neither fails to load nor renumbers the results.
     #[test]
     fn a_reference_folder_numbered_differently_leaves_the_output_numbering_alone() {
         Python::attach(|py| {

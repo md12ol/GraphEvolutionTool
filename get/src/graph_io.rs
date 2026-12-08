@@ -847,10 +847,10 @@ mod tests {
         assert_eq!(loaded.patient_zero, Some(4));
     }
 
-    /// The failure #215 removes: a file that does not say where its numbering
-    /// starts is read under a guess, and a 1-indexed file read as 0-indexed
-    /// loads with every edge on the wrong node. Every file written before the
-    /// line existed hits this, so the message names the line to add.
+    /// A file that does not say where its numbering starts would have to be
+    /// read under a guess, and a 1-indexed file read as 0-indexed loads with
+    /// every edge on the wrong node. Such a file is refused instead, with a
+    /// message naming the line to add.
     #[test]
     fn a_file_that_does_not_state_its_numbering_is_rejected_naming_the_line_to_add() {
         match parse_edge_list("# nodes = 3\n1,2,1\n", "test", 10, 3) {
@@ -862,6 +862,7 @@ mod tests {
             other => panic!("expected a missing-numbering rejection, got {other:?}"),
         }
     }
+
     #[test]
     fn a_malformed_or_repeated_header_is_rejected() {
         assert_eq!(
@@ -1188,8 +1189,8 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("cleanup");
     }
 
-    /// What #215 exists for: one folder holding graphs numbered differently,
-    /// each read by its own line, all landing in the same 0-based form.
+    /// One folder may hold graphs numbered differently: each is read by its
+    /// own line, and all land in the same 0-based form.
     #[test]
     fn a_folder_may_hold_files_numbered_differently() {
         let folder = folder_of("mixed_numbering", &[]);
