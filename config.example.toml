@@ -66,17 +66,21 @@ gene_length = 256
 # than read from a file, set it on the evolver instead:
 # `set_base_graph_from_file("base_graph.csv")`, or `set_base_graph(100, edges)`.
 
-# Relative probability of drawing each edit operation. Omit the table to leave
-# every operation at 1.0; at least one must be positive.
+# A run given a base graph starts with one individual that leaves it unedited.
+# Set this to false to make every individual a random edit script instead.
+# seed_base_graph = true
+
+# The probability of each edit operation: the nine sum to 1, and one left out
+# is 0.0. Omit the table and all nine are equally likely.
 # [genome.operation_weights]
-# toggle       = 1.0
-# hop          = 1.0
-# add          = 1.0
-# delete       = 1.0
-# swap         = 1.0
-# local_toggle = 1.0
-# local_add    = 1.0
-# local_delete = 1.0
+# toggle       = 0.125
+# hop          = 0.125
+# add          = 0.125
+# delete       = 0.125
+# swap         = 0.125
+# local_toggle = 0.125
+# local_add    = 0.125
+# local_delete = 0.125
 # null         = 0.0
 
 [fitness]
@@ -148,6 +152,12 @@ num_epidemics  = 30
 # # this chance, otherwise uniform over 1..=max_edge_multiplicity. Unset, the
 # # draw is uniform over the whole alphabet; mutation is never biased.
 # # zero_probability          = 0.9
+# # Optional: a network outside these bounds is dead, and ranks behind every
+# # living one. Each is per node, counting every edge once, and may be set alone.
+# # min_edges_per_node        = 1
+# # max_edges_per_node        = 4
+# # min_weight_per_node       = 1
+# # max_weight_per_node       = 4
 #
 # [fitness]
 # # Compared verbatim: nothing is prepended for patient zero and nothing is

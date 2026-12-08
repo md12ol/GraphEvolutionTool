@@ -30,8 +30,8 @@ use crate::evolver::{
 use crate::fitness::{EpiLength, EpiProfMatch, EpiSpread, Fitness, StructMatch};
 use crate::genomes::edge_edit::IDENTITY_GENE;
 use crate::genomes::{
-    EdgeEditContext, EdgeEditGenome, EdgeEditMutation, EdgeEditOperators, Genome, SdaContext,
-    SdaDimensions, SdaGenome, SdaMutation,
+    EdgeEditContext, EdgeEditGenome, EdgeEditMutation, EdgeEditOperators, Genome, NecroticBounds,
+    SdaContext, SdaDimensions, SdaGenome, SdaMutation,
 };
 use crate::graph::Graph;
 use crate::graph_io;
@@ -198,7 +198,7 @@ impl GraphEvolver {
         let mut max_degree = 0;
         for graph in &graphs {
             for node in 0..graph.num_nodes {
-                let degree = graph.neighbor_count(node);
+                let degree = graph.neighbour_count(node);
                 if degree > max_degree {
                     max_degree = degree;
                 }
@@ -318,12 +318,12 @@ pub(crate) fn edge_edit_start<R: Rng + ?Sized>(
         ));
     }
 
-    // A seeded run keeps one individual that edits nothing, so generation 0
-    // contains the caller's own graph and not only random departures from it.
-    // That is a soft floor, not a hard one: elites are rescored every
-    // generation, so a stochastic objective can still evict this individual on
-    // a bad draw.
-    if base_graph.is_some() && !population.is_empty() {
+    // Unless the config turns it off, a seeded run keeps one individual that
+    // edits nothing, so generation 0 contains the caller's own graph and not
+    // only random departures from it. That is a soft floor, not a hard one:
+    // elites are rescored every generation, so a stochastic objective can still
+    // evict this individual on a bad draw.
+    if edge_edit.seed_base_graph && base_graph.is_some() && !population.is_empty() {
         population[0] = EdgeEditGenome::new_with_operators(
             vec![IDENTITY_GENE; edge_edit.gene_length],
             Arc::clone(&operators),
@@ -353,6 +353,8 @@ pub(crate) fn edge_edit_start<R: Rng + ?Sized>(
 /// backstop for a `Config` assembled without validation. Reported, never
 /// asserted: expression indexes the response table with `init_state`, and a
 /// panic crosses the FFI as an opaque `PanicException`.
+///
+/// Also `ValueError` if the necrotic bounds leave no living SDA to be found.
 pub(crate) fn sda_start<R: Rng + ?Sized>(
     config: &Config,
     sda: &SdaGenomeConfig,
@@ -371,18 +373,6 @@ pub(crate) fn sda_start<R: Rng + ?Sized>(
         SdaDimensions::from_edge_multiplicity_cap(sda.num_states, cap, sda.max_resp_len)
             .map_err(PyValueError::new_err)?;
 
-    let mut population = Vec::with_capacity(config.population_size);
-    for _ in 0..config.population_size {
-        let genome = match sda.zero_probability {
-            None => SdaGenome::random_with_dimensions(&dimensions, rng),
-            Some(zero_probability) => {
-                SdaGenome::random_with_zero_probability(&dimensions, zero_probability, rng)
-                    .map_err(PyValueError::new_err)?
-            }
-        };
-        population.push(genome);
-    }
-
     let context = SdaContext {
         num_nodes: config.network_size,
         init_state: sda.init_state,
@@ -390,8 +380,75 @@ pub(crate) fn sda_start<R: Rng + ?Sized>(
         init_char_mutation_rate: sda.init_char_mutation_rate,
         transition_vs_response_rate: sda.transition_vs_response_rate,
         mutation: sda_mutation(&sda.mutation),
+        necrotic_bounds: NecroticBounds {
+            min_edges_per_node: sda.min_edges_per_node,
+            max_edges_per_node: sda.max_edges_per_node,
+            min_weight_per_node: sda.min_weight_per_node,
+            max_weight_per_node: sda.max_weight_per_node,
+        },
     };
+
+    let mut population = Vec::with_capacity(config.population_size);
+    for _ in 0..config.population_size {
+        population.push(living_sda(
+            &dimensions,
+            sda.zero_probability,
+            &context,
+            rng,
+        )?);
+    }
     Ok((context, population))
+}
+
+/// How many random SDAs in a row may be dead before a run gives up.
+///
+/// Bounds that admit nothing would otherwise hang the run, and Python cannot
+/// interrupt it. The cap is high enough that bounds which can be met do not
+/// stop a run by bad luck, though sparse bounds usually need `zero_probability`.
+const MAX_DEAD_DRAWS: usize = 10_000;
+
+/// Draw random SDAs until one is alive.
+fn living_sda<R: Rng + ?Sized>(
+    dimensions: &SdaDimensions,
+    zero_probability: Option<f64>,
+    context: &SdaContext,
+    rng: &mut R,
+) -> PyResult<SdaGenome> {
+    for _ in 0..MAX_DEAD_DRAWS {
+        let genome = match zero_probability {
+            None => SdaGenome::random_with_dimensions(dimensions, rng),
+            Some(zero_probability) => {
+                SdaGenome::random_with_zero_probability(dimensions, zero_probability, rng)
+                    .map_err(PyValueError::new_err)?
+            }
+        };
+
+        // An unfiltered run should not pay to express its population twice.
+        if context.necrotic_bounds == NecroticBounds::default()
+            || SdaGenome::is_alive(&genome.express(context), context)
+        {
+            return Ok(genome);
+        }
+    }
+
+    let bounds = &context.necrotic_bounds;
+    let mut named = Vec::new();
+    for (field, bound) in [
+        ("min_edges_per_node", bounds.min_edges_per_node),
+        ("max_edges_per_node", bounds.max_edges_per_node),
+        ("min_weight_per_node", bounds.min_weight_per_node),
+        ("max_weight_per_node", bounds.max_weight_per_node),
+    ] {
+        if let Some(bound) = bound {
+            named.push(format!("{field} = {bound}"));
+        }
+    }
+    Err(PyValueError::new_err(format!(
+        "could not build a starting population: {MAX_DEAD_DRAWS} random SDAs in a row fell \
+         outside the bounds {}. Loosen them, or set zero_probability, which makes a new \
+         SDA's network sparser",
+        named.join(", "),
+    )))
 }
 
 /// The per-run seed list for a replicate request: one master seed in, `n_runs`
@@ -1389,6 +1446,39 @@ mod tests {
     }
 
     #[test]
+    fn turning_seed_base_graph_off_redraws_only_the_unedited_individual() {
+        // A switch that skipped a draw instead of the overwrite would shift the
+        // random stream, so two runs differing only in the switch would share
+        // no individuals.
+        let on = evolver_with_genome("[genome]\ntype = \"edge_edit\"\ngene_length = 16\n");
+        let off = evolver_with_genome(
+            "[genome]\ntype = \"edge_edit\"\ngene_length = 16\nseed_base_graph = false\n",
+        );
+        let mut base_graph = Graph::new(8, 3);
+        base_graph.set_edge(0, 1, 1);
+
+        let start = |evolver: &GraphEvolver| {
+            let (_, population) = edge_edit_start(
+                &evolver.config,
+                edge_edit_config(&evolver.config),
+                Some(&base_graph),
+                &mut test_rng(),
+            )
+            .expect("default weights are usable");
+            population
+        };
+        let with_unedited = start(&on);
+        let all_random = start(&off);
+
+        let unedited = vec![IDENTITY_GENE; 16];
+        assert_eq!(with_unedited[0].genes, unedited);
+        assert_ne!(all_random[0].genes, unedited);
+        for (left, right) in with_unedited.iter().zip(&all_random).skip(1) {
+            assert_eq!(left.genes, right.genes);
+        }
+    }
+
+    #[test]
     fn an_unseeded_population_gets_no_identity_individual() {
         // The identity is only a floor when there is something to hold up: with
         // no base graph it would just be an empty graph taking a slot.
@@ -1593,6 +1683,70 @@ mod tests {
         }
         let share = zeros as f64 / total as f64;
         assert!((0.85..=0.95).contains(&share), "zero share {share}");
+    }
+
+    /// The same seed without bounds must hold a dead SDA, or the redraw did
+    /// nothing.
+    #[test]
+    fn the_sda_start_is_redrawn_until_every_member_is_alive() {
+        let genome = "[genome]\ntype = \"sda\"\nnum_states = 6\nmax_resp_len = 3\n";
+        let bounded = evolver_with_genome(&format!(
+            "{genome}min_edges_per_node = 1.0\nmax_edges_per_node = 2.5\n\
+             min_weight_per_node = 4.0\nmax_weight_per_node = 5.0\n"
+        ));
+        let unbounded = evolver_with_genome(genome);
+
+        let mut alive = Vec::new();
+        for evolver in [&bounded, &unbounded] {
+            let GenomeConfig::Sda(sda) = &evolver.config.genome else {
+                panic!("the fixture above configures an sda genome");
+            };
+            let (context, population) = sda_start(&evolver.config, sda, &mut test_rng()).unwrap();
+            assert_eq!(population.len(), evolver.config.population_size);
+
+            let mut count = 0;
+            for genome in &population {
+                let graph = genome.express(&context);
+                let edges = graph.get_edge_list();
+                let mut weight = 0;
+                for edge in &edges {
+                    weight += edge.2;
+                }
+                // The bounds, times the fixture's 8 nodes.
+                if (8..=20).contains(&edges.len()) && (32..=40).contains(&weight) {
+                    count += 1;
+                }
+            }
+            alive.push(count);
+        }
+        assert_eq!(alive[0], bounded.config.population_size, "with bounds");
+        assert!(
+            alive[1] < unbounded.config.population_size,
+            "the seed has nothing to redraw"
+        );
+    }
+
+    #[test]
+    fn bounds_that_admit_no_sda_are_reported_rather_than_hanging() {
+        // Eight nodes give 8 or 9 edges, and 1.01 to 1.1 per node is between.
+        let evolver = evolver_with_genome(
+            "[genome]\ntype = \"sda\"\nnum_states = 6\nmax_resp_len = 3\n\
+             min_edges_per_node = 1.01\nmax_edges_per_node = 1.1\n",
+        );
+        let GenomeConfig::Sda(sda) = &evolver.config.genome else {
+            panic!("the fixture above configures an sda genome");
+        };
+
+        let message = sda_start(&evolver.config, sda, &mut test_rng())
+            .expect_err("no graph has between 8 and 9 edges")
+            .to_string();
+        for part in ["min_edges_per_node = 1.01", "max_edges_per_node = 1.1"] {
+            assert!(message.contains(part), "{message}");
+        }
+        assert!(
+            !message.contains("weight_per_node"),
+            "an unset bound was named: {message}"
+        );
     }
 
     #[test]

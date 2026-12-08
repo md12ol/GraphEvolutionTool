@@ -356,7 +356,7 @@ class GenomeConfig:
 
     class EdgeEdit(GenomeConfig):
         """A list of edit operations; the graph is what replaying them produces."""
-        def __init__(self, gene_length: int, operation_weights: OperationWeights | None=None, mutation: EdgeEditMutationConfig | None=None) -> None:
+        def __init__(self, gene_length: int, operation_weights: OperationWeights | None=None, mutation: EdgeEditMutationConfig | None=None, seed_base_graph: bool | None=None) -> None:
             ...
         @property
         def gene_length(self) -> int:
@@ -368,8 +368,15 @@ class GenomeConfig:
             ...
         @property
         def operation_weights(self) -> OperationWeights | None:
-            """Relative weight per edit operation; omitted, every operation weighs
-            1.0.
+            """Probability per edit operation, summing to 1; omitted, every
+            operation is equally likely.
+            """
+            ...
+        @property
+        def seed_base_graph(self) -> bool | None:
+            """Whether a run given a base graph starts with one individual that
+            leaves it unedited; omitted, it does. With no base graph it has no
+            effect.
             """
             ...
 
@@ -379,7 +386,7 @@ class GenomeConfig:
         No `num_chars`: the alphabet is `max_edge_multiplicity + 1`, so every
         character is a legal edge weight.
         """
-        def __init__(self, num_states: int, max_resp_len: int, init_state: int=0, init_char_mutation_rate: float | None=None, transition_vs_response_rate: float | None=None, mutation: SdaMutationConfig | None=None, zero_probability: float | None=None) -> None:
+        def __init__(self, num_states: int, max_resp_len: int, init_state: int=0, init_char_mutation_rate: float | None=None, transition_vs_response_rate: float | None=None, mutation: SdaMutationConfig | None=None, zero_probability: float | None=None, min_edges_per_node: float | None=None, max_edges_per_node: float | None=None, min_weight_per_node: float | None=None, max_weight_per_node: float | None=None) -> None:
             ...
         @property
         def init_char_mutation_rate(self) -> float | None:
@@ -394,11 +401,35 @@ class GenomeConfig:
             """
             ...
         @property
+        def max_edges_per_node(self) -> float | None:
+            """Most edges, per node, an SDA's network may have; omitted, no limit."""
+            ...
+        @property
         def max_resp_len(self) -> int:
             """Longest response string a transition may emit.
 
             Responses are drawn from `1..=max_resp_len` and are never empty, which is
             what guarantees the automaton terminates.
+            """
+            ...
+        @property
+        def max_weight_per_node(self) -> float | None:
+            """Most total edge weight, per node, of an SDA's network; omitted, no
+            limit.
+            """
+            ...
+        @property
+        def min_edges_per_node(self) -> float | None:
+            """Fewest edges, per node, an SDA's network may have and still compete.
+
+            A network outside any of the four bounds is dead. Each undirected edge
+            counts once, so the average degree is twice this; omitted, no limit.
+            """
+            ...
+        @property
+        def min_weight_per_node(self) -> float | None:
+            """Least total edge weight, per node, of an SDA's network; omitted, no
+            limit.
             """
             ...
         @property
@@ -589,12 +620,12 @@ class SirParams:
         ...
 
 class OperationWeights:
-    """Relative probability of each edge-edit operation.
+    """The probability of each edge-edit operation; the nine must sum to 1.
 
-    Every weight defaults to 1.0, so the operations are equally likely; 0.0
-    disables an operation outright.
+    Every weight defaults to 0.0, so name only the operations you want. To make
+    all nine equally likely, leave `operation_weights` unset instead.
     """
-    def __init__(self, toggle: float=1.0, hop: float=1.0, add: float=1.0, delete: float=1.0, swap: float=1.0, local_toggle: float=1.0, local_add: float=1.0, local_delete: float=1.0, null: float=1.0) -> None:
+    def __init__(self, toggle: float=0.0, hop: float=0.0, add: float=0.0, delete: float=0.0, swap: float=0.0, local_toggle: float=0.0, local_add: float=0.0, local_delete: float=0.0, null: float=0.0) -> None:
         ...
 
 class RunResult:

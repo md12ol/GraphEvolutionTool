@@ -4,7 +4,9 @@
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
-use super::common::{best_index, breed_pair, express_and_score, generation_stats, rank};
+use super::common::{
+    PopulationFitness, best_index, breed_pair, express_and_score, generation_stats, rank,
+};
 use super::{
     EvolutionOutcome, Evolver, GenerationStats, GenerationalContext, SharedEvolutionContext,
 };
@@ -134,13 +136,14 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
     fn run<F: Fitness>(&mut self, fitness: &F, seed: u64) -> EvolutionOutcome<G> {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
 
-        let (mut graphs, mut fitnesses) =
+        let (mut graphs, scores) =
             express_and_score(&self.population, &self.shared.genome_context, fitness);
-        let mut evaluations = fitnesses.len();
+        let mut fitnesses = PopulationFitness::new(scores);
+        let mut evaluations = self.population.len();
 
         self.history.clear();
         self.history
-            .push(generation_stats(0, evaluations, &fitnesses));
+            .push(generation_stats(0, evaluations, &fitnesses.logged()));
 
         for generation in 1..=self.context.num_generations {
             if let Some(budget) = self.context.max_evaluations
@@ -148,18 +151,21 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
             {
                 break;
             }
-            self.advance_generation(&fitnesses, &mut rng);
+            self.advance_generation(fitnesses.all(), &mut rng);
 
             let scored = express_and_score(&self.population, &self.shared.genome_context, fitness);
             graphs = scored.0;
-            fitnesses = scored.1;
-            evaluations += fitnesses.len();
+            fitnesses.replace_all(scored.1);
+            evaluations += self.population.len();
 
-            self.history
-                .push(generation_stats(generation, evaluations, &fitnesses));
+            self.history.push(generation_stats(
+                generation,
+                evaluations,
+                &fitnesses.logged(),
+            ));
         }
 
-        self.outcome(graphs, &fitnesses, fitness.direction(), evaluations)
+        self.outcome(graphs, fitnesses.all(), fitness.direction(), evaluations)
     }
 }
 
@@ -171,7 +177,9 @@ mod tests {
 
     use crate::evolver::common::{Crossover, Selection};
     use crate::evolver::scope::Scope;
-    use crate::evolver::test_support::{MostNodes, NodeCount, Val, Walk, best_of, mean_of};
+    use crate::evolver::test_support::{
+        LivingOnly, Mortal, MostNodes, NodeCount, Val, Walk, all_living, best_of, mean_of,
+    };
     use crate::graph::Graph;
 
     /// A stochastic objective, in the only way a test can check deterministically:
@@ -260,6 +268,63 @@ mod tests {
         };
         let population = (0..size).map(|i| Walk(i + 20)).collect();
         GenerationalEvolver::new(shared, context, population)
+    }
+
+    /// A `Mortal` evolver in which every bred child is dead.
+    fn mortal_evolver(elite_count: usize, num_generations: usize) -> GenerationalEvolver<Mortal> {
+        let shared = SharedEvolutionContext {
+            genome_context: (),
+            crossover_rate: 0.0,
+            mutation_rate: 1.0,
+            max_mutations: 1,
+            selection: selection(),
+            scope: Scope::Global,
+            crossover: Crossover::TwoPoint,
+        };
+        let context = GenerationalContext {
+            num_generations,
+            max_evaluations: None,
+            elite_count,
+        };
+        let population = (0..8).map(Mortal).collect();
+        GenerationalEvolver::new(shared, context, population)
+    }
+
+    /// A child has over a hundred nodes, so under `Maximize` it would win
+    /// outright if its size were measured.
+    #[test]
+    fn dead_children_lose_to_the_elites_and_stay_out_of_the_statistics() {
+        // The two elites: nodes 1 and 2 minimizing, 8 and 7 maximizing.
+        for (direction, best, mean) in [
+            (Direction::Minimize, 1.0, 1.5),
+            (Direction::Maximize, -8.0, -7.5),
+        ] {
+            let mut evolver = mortal_evolver(2, 3);
+            let outcome = evolver.run(&LivingOnly(direction), 5);
+
+            for row in &outcome.history[1..] {
+                assert_eq!(row.best_fitness, best, "{direction:?}");
+                assert_eq!(row.mean_fitness, mean, "{direction:?}");
+                assert_eq!(row.std_dev, 0.5, "{direction:?}");
+            }
+            assert_eq!(outcome.best_fitness_engine, best);
+            // A dead child is still an evaluation.
+            assert_eq!(outcome.evaluations, 8 * 4);
+        }
+    }
+
+    #[test]
+    fn a_run_goes_on_when_a_whole_generation_is_dead() {
+        let mut evolver = mortal_evolver(0, 3);
+        let outcome = evolver.run(&LivingOnly(Direction::Minimize), 5);
+
+        // The starting population's worst is 8 nodes, and nobody after it lives.
+        let dead = 8.0 + 0.1 * 8.0;
+        assert_eq!(outcome.history.len(), 4);
+        for row in &outcome.history[1..] {
+            assert_eq!(row.best_fitness, dead);
+        }
+        assert_eq!(outcome.best_fitness_engine, dead);
     }
 
     #[test]
@@ -447,13 +512,14 @@ mod tests {
         // that never breeds still satisfies most of the tests above.
         let mut evolver = walk_evolver(10, 60);
         let (_, before) = express_and_score(&evolver.population, &(), &NodeCount);
+        let before = all_living(before);
         let best_before = best_of(&before);
         let mean_before = mean_of(&before);
 
         let outcome = evolver.run(&NodeCount, 2024);
 
         let (_, after) = express_and_score(&evolver.population, &(), &NodeCount);
-        let mean_after = mean_of(&after);
+        let mean_after = mean_of(&all_living(after));
 
         assert!(
             outcome.best_fitness_engine < best_before,
@@ -490,7 +556,7 @@ mod tests {
 
         // Nothing in the final population may beat the reported best.
         let (_, finals) = express_and_score(&evolver.population, &(), &NodeCount);
-        assert_eq!(outcome.best_fitness_engine, best_of(&finals));
+        assert_eq!(outcome.best_fitness_engine, best_of(&all_living(finals)));
 
         // The graph must be the winner's expression, not a stale one from an
         // earlier generation — `outcome` moves it out of the final scoring pass.

@@ -56,19 +56,18 @@ base_graph  = "base_graph_ring.csv"
 
 mutation    = { type = "reroll_gene" }
 
-# Relative weights, not probabilities: they are normalized, so doubling all
-# nine changes nothing. Any omitted operation defaults to 1.0. At least one
-# must be positive.
+# Probabilities, one per operation, and the nine must sum to 1, so raising
+# one means lowering another. An operation left out is 0.0.
 [genome.operation_weights]
-toggle       = 1.0   # flip an edge on or off, or step its weight
-hop          = 1.0   # move one end of an existing edge to another node
-add          = 2.0   # add an edge
-delete       = 1.0   # remove an edge
-swap         = 1.0   # exchange the endpoints of two existing edges
-local_toggle = 1.0   # as toggle, but confined to a node's neighbourhood
-local_add    = 1.0
-local_delete = 1.0
-null         = 0.5   # do nothing: a gene that holds its place, letting an
+toggle       = 0.1   # flip an edge on or off, or step its weight
+hop          = 0.1   # move one end of an existing edge to another node
+add          = 0.2   # add an edge
+delete       = 0.1   # remove an edge
+swap         = 0.1   # exchange the endpoints of two existing edges
+local_toggle = 0.1   # as toggle, but confined to a node's neighbourhood
+local_add    = 0.1
+local_delete = 0.1
+null         = 0.1   # do nothing: a gene that holds its place, letting an
                      # individual carry fewer than `gene_length` real edits
 
 [fitness]

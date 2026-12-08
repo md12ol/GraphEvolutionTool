@@ -192,9 +192,9 @@ pub fn sir_sim<R: Rng + ?Sized>(graph: &Graph, params: &SirParams, rng: &mut R) 
             if *node_state != State::Infectious {
                 continue;
             }
-            for (neighbor, count) in exposure.iter_mut().enumerate() {
-                if neighbor != node {
-                    *count += graph.weight(node, neighbor);
+            for (neighbour, count) in exposure.iter_mut().enumerate() {
+                if neighbour != node {
+                    *count += graph.weight(node, neighbour);
                 }
             }
         }

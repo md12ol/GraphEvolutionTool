@@ -67,10 +67,10 @@ impl PySirParams {
     }
 }
 
-/// Relative probability of each edge-edit operation.
+/// The probability of each edge-edit operation; the nine must sum to 1.
 ///
-/// Every weight defaults to 1.0, so the operations are equally likely; 0.0
-/// disables an operation outright.
+/// Every weight defaults to 0.0, so name only the operations you want. To make
+/// all nine equally likely, leave `operation_weights` unset instead.
 #[pyclass(name = "OperationWeights", module = "get")]
 #[derive(Debug, Clone)]
 pub struct PyOperationWeights {
@@ -89,15 +89,15 @@ pub struct PyOperationWeights {
 impl PyOperationWeights {
     #[new]
     #[pyo3(signature = (
-        toggle = 1.0,
-        hop = 1.0,
-        add = 1.0,
-        delete = 1.0,
-        swap = 1.0,
-        local_toggle = 1.0,
-        local_add = 1.0,
-        local_delete = 1.0,
-        null = 1.0,
+        toggle = 0.0,
+        hop = 0.0,
+        add = 0.0,
+        delete = 0.0,
+        swap = 0.0,
+        local_toggle = 0.0,
+        local_add = 0.0,
+        local_delete = 0.0,
+        null = 0.0,
     ))]
     #[allow(clippy::too_many_arguments)] // one argument per weight is the schema, not a smell
     pub fn new(
@@ -122,12 +122,6 @@ impl PyOperationWeights {
             local_delete,
             null,
         }
-    }
-}
-
-impl Default for PyOperationWeights {
-    fn default() -> Self {
-        Self::new(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
     }
 }
 
@@ -239,13 +233,22 @@ impl Default for PyCrossoverConfig {
 #[pyclass(name = "GenomeConfig", module = "get")]
 #[derive(Debug, Clone)]
 pub enum PyGenomeConfig {
-    #[pyo3(constructor = (gene_length, operation_weights = None, mutation = None))]
+    #[pyo3(constructor = (
+        gene_length,
+        operation_weights = None,
+        mutation = None,
+        seed_base_graph = None,
+    ))]
     EdgeEdit {
         gene_length: usize,
-        /// Omitted, every operation gets a weight of 1.0.
+        /// Omitted, every operation is equally likely.
         operation_weights: Option<PyOperationWeights>,
         /// Which mutation the run applies; omitted, the default one.
         mutation: Option<PyEdgeEditMutationConfig>,
+        /// Whether a run given a base graph starts with one individual that
+        /// leaves it unedited; omitted, it does. With no base graph it has no
+        /// effect.
+        seed_base_graph: Option<bool>,
     },
     /// No `num_chars`: the alphabet is `max_edge_multiplicity + 1`, so every
     /// character is a legal edge weight.
@@ -257,6 +260,10 @@ pub enum PyGenomeConfig {
         transition_vs_response_rate = None,
         mutation = None,
         zero_probability = None,
+        min_edges_per_node = None,
+        max_edges_per_node = None,
+        min_weight_per_node = None,
+        max_weight_per_node = None,
     ))]
     Sda {
         num_states: usize,
@@ -275,6 +282,12 @@ pub enum PyGenomeConfig {
         /// otherwise uniform over the non-zero characters; omitted, uniform
         /// over the whole alphabet. Mutation is never biased.
         zero_probability: Option<f64>,
+        /// With any of these four set, an SDA whose network falls outside them
+        /// is dead. Each undirected edge counts once.
+        min_edges_per_node: Option<f64>,
+        max_edges_per_node: Option<f64>,
+        min_weight_per_node: Option<f64>,
+        max_weight_per_node: Option<f64>,
     },
     // ADD A GENOME STEP 7 — the Python-side variant, if the representation should
     // be selectable from Python, plus its arm in `to_toml_value` below writing
@@ -486,6 +499,10 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "init_char_mutation_rate" => Some("config.genome.init_char_mutation_rate"),
         "transition_vs_response_rate" => Some("config.genome.transition_vs_response_rate"),
         "zero_probability" => Some("config.genome.zero_probability"),
+        "min_edges_per_node" => Some("config.genome.min_edges_per_node"),
+        "max_edges_per_node" => Some("config.genome.max_edges_per_node"),
+        "min_weight_per_node" => Some("config.genome.min_weight_per_node"),
+        "max_weight_per_node" => Some("config.genome.max_weight_per_node"),
         // ADD A GENOME STEP 7 — one line per field step 4's validation names, or a
         // Python caller gets an error naming a TOML field they never wrote.
         //
@@ -837,14 +854,18 @@ impl PyGenomeConfig {
                 gene_length,
                 operation_weights,
                 mutation,
+                seed_base_graph,
             } => {
                 table.insert("type".to_string(), Value::String("edge_edit".to_string()));
                 table.insert(
                     "gene_length".to_string(),
                     integer("gene_length", *gene_length)?,
                 );
-                // Left out when unset, so the parser's own defaults supply the
-                // weights rather than this writing a second copy of them.
+                // Left out when unset, so the parser's own defaults apply
+                // rather than this writing a second copy of them.
+                if let Some(seed) = seed_base_graph {
+                    table.insert("seed_base_graph".to_string(), Value::Boolean(*seed));
+                }
                 if let Some(weights) = operation_weights {
                     table.insert(
                         "operation_weights".to_string(),
@@ -863,6 +884,10 @@ impl PyGenomeConfig {
                 transition_vs_response_rate,
                 mutation,
                 zero_probability,
+                min_edges_per_node,
+                max_edges_per_node,
+                min_weight_per_node,
+                max_weight_per_node,
             } => {
                 table.insert("type".to_string(), Value::String("sda".to_string()));
                 table.insert(
@@ -890,6 +915,16 @@ impl PyGenomeConfig {
                 }
                 if let Some(probability) = zero_probability {
                     table.insert("zero_probability".to_string(), Value::Float(*probability));
+                }
+                for (key, bound) in [
+                    ("min_edges_per_node", min_edges_per_node),
+                    ("max_edges_per_node", max_edges_per_node),
+                    ("min_weight_per_node", min_weight_per_node),
+                    ("max_weight_per_node", max_weight_per_node),
+                ] {
+                    if let Some(bound) = bound {
+                        table.insert(key.to_string(), Value::Float(*bound));
+                    }
                 }
                 if let Some(mutation) = mutation {
                     table.insert("mutation".to_string(), mutation.to_toml_value());
@@ -1046,6 +1081,7 @@ mod tests {
                 gene_length: 256,
                 operation_weights: None,
                 mutation: Some(PyEdgeEditMutationConfig::RerollGene {}),
+                seed_base_graph: Some(false),
             },
             PyFitnessConfig::EpiSpread {
                 sir: PySirParams::new(0.05, 30, None, 3, 5),
@@ -1136,6 +1172,7 @@ mod tests {
                 operation_weights,
                 mutation,
                 base_graph,
+                seed_base_graph,
             }) => {
                 assert_eq!(gene_length, 256);
                 // Omitted from the document, so serde's default supplies it.
@@ -1153,6 +1190,7 @@ mod tests {
                 // has no file to resolve against; that route sets a base graph
                 // through `GraphEvolver::set_base_graph_from_file`.
                 assert_eq!(base_graph, None);
+                assert!(!seed_base_graph);
             }
             other => panic!("expected edge_edit, got {other:?}"),
         }
@@ -1206,6 +1244,10 @@ mod tests {
             transition_vs_response_rate: Some(0.25),
             mutation: None,
             zero_probability: Some(0.9),
+            min_edges_per_node: Some(1.0),
+            max_edges_per_node: Some(4.0),
+            min_weight_per_node: Some(5.0),
+            max_weight_per_node: Some(16.0),
         };
         config.max_edge_multiplicity = 5;
 
@@ -1240,6 +1282,10 @@ mod tests {
                 init_char_mutation_rate,
                 transition_vs_response_rate,
                 zero_probability,
+                min_edges_per_node,
+                max_edges_per_node,
+                min_weight_per_node,
+                max_weight_per_node,
                 mutation,
             }) => {
                 assert_eq!(mutation, SdaMutationConfig::RedrawOne);
@@ -1249,6 +1295,10 @@ mod tests {
                 assert_eq!(init_char_mutation_rate, 0.1);
                 assert_eq!(transition_vs_response_rate, 0.25);
                 assert_eq!(zero_probability, Some(0.9));
+                assert_eq!(min_edges_per_node, Some(1.0));
+                assert_eq!(max_edges_per_node, Some(4.0));
+                assert_eq!(min_weight_per_node, Some(5.0));
+                assert_eq!(max_weight_per_node, Some(16.0));
             }
             other => panic!("expected sda, got {other:?}"),
         }
@@ -1295,12 +1345,11 @@ mod tests {
         let mut config = mirror();
         config.genome = PyGenomeConfig::EdgeEdit {
             gene_length: 256,
-            operation_weights: Some(PyOperationWeights {
-                null: 0.0,
-                swap: 2.0,
-                ..PyOperationWeights::default()
-            }),
+            operation_weights: Some(PyOperationWeights::new(
+                0.0, 0.0, 0.4, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0,
+            )),
             mutation: None,
+            seed_base_graph: None,
         };
 
         let text = config.to_toml().expect("renders");
@@ -1311,10 +1360,9 @@ mod tests {
 
         match round_trip(&config).genome {
             GenomeConfig::EdgeEdit(edge_edit) => {
-                assert_eq!(edge_edit.operation_weights.null, 0.0);
-                assert_eq!(edge_edit.operation_weights.swap, 2.0);
-                // Untouched fields keep the 1.0 default.
-                assert_eq!(edge_edit.operation_weights.toggle, 1.0);
+                assert_eq!(edge_edit.operation_weights.add, 0.4);
+                assert_eq!(edge_edit.operation_weights.swap, 0.6);
+                assert_eq!(edge_edit.operation_weights.toggle, 0.0);
             }
             other => panic!("expected edge_edit, got {other:?}"),
         }

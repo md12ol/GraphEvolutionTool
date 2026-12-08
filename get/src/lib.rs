@@ -2027,6 +2027,7 @@ mod tests {
                 gene_length: 256,
                 operation_weights: None,
                 mutation: None,
+                seed_base_graph: None,
             },
             PyFitnessConfig::EpiSpread {
                 sir: PySirParams::new(0.5, 30, None, 3, 5),
