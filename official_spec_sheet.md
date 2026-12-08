@@ -199,8 +199,8 @@ genome and to no other.
 responses together. Swapping state 0 also swaps `init_char`, since together they determine the
 automaton's first transition.
 
-**Crossover contract, shared by both genomes.** Added 2026-08-17 at the joint meeting,
-`collab.md` #79. Both genomes draw two distinct cut points uniformly over the shared prefix
+**Crossover contract, shared by both genomes.** Both genomes draw two distinct cut points
+uniformly over the shared prefix
 (`min(self.len(), other.len())`) and swap the segment between them element-wise — the sampling is
 identical, not merely similar. **The one place they still diverge is deliberate, not a bug:** at a
 shared length of 1, SDA always crosses — swapping state 0, and `init_char` with it — while edge-edit
@@ -218,40 +218,27 @@ Each genome offers **one** crossover operator today, and both offer the *same* o
 genes for edge-edit and over states for SDA (§3).
 
 **Operator selection is built, and it is deliberately asymmetric: crossover is shared, mutation is
-per genome.** Amended 2026-08-20 at the joint meeting. ~~Additional operators are out of scope until
-everything else in this sheet is implemented ... no enum, no config field and no dispatch is built
-for crossover.~~ That gate has lifted, and the shape it predicted turned out to be right for only
-half of variation:
+per genome.**
 
-- ~~**One `Crossover` enum, shared by both genomes.** Both ship the same two-point operator through one
-  helper, so a shared enum carries no variant that is meaningless for either. A third genome joining
-  states which of the two boundary shapes in §3 it follows, or names a third — and it selects from
-  the same enum.~~ **Amended 2026-09-13: crossover moves onto the genome's context, exactly as
-  mutation already is.** Each genome's context carries the operator, so `EdgeEditContext` and `SdaContext` both gain
-  one, `EdgeEditGenome::crossover` and `SdaGenome::crossover` each match on it and delegate to an
-  inherent method, and the engine-level enum and its `recombine` dispatch point go. A representation offers the operators it can express and config validation refuses an
-  invalid pairing. `crossover_rate` stays engine-level, because the rate is an engine property even
-  when the operator is not.
+- **Crossover is carried on the genome's context, exactly as mutation is.** Each genome's context
+  carries the operator, `EdgeEditContext` and `SdaContext` alike, `EdgeEditGenome::crossover` and
+  `SdaGenome::crossover` each match on it and delegate to an inherent method, and there is no
+  engine-level enum or `recombine` dispatch point. A representation offers the operators it can
+  express and config validation refuses an invalid pairing. `crossover_rate` stays engine-level,
+  because the rate is an engine property even when the operator is not.
 
-  **Why the 2026-08-20 reasoning did not survive.** It was true of the one operator that exists: both
-  representations recombine the same way, so a shared enum carried nothing meaningless. It said
-  nothing about a second. Under the engine-level design a second operator needs a second method on the
-  `Genome` trait and an implementation in every representation, and `Genome` is now documented,
-  committed public API, so every future operator would be a semver-breaking change for third-party
-  implementors while forcing every representation to implement operators that may be meaningless for
-  it. Per-genome, an operator is purely additive inside one representation. The cost accepted is that
-  a shared `TwoPoint` becomes the same logic named twice, which mutation already pays. Scheduled for
-  1.0.
+  **Why per genome.** An engine-level operator needs a method on the `Genome` trait and an
+  implementation in every representation, and `Genome` is documented, committed public API, so every
+  new operator would be a semver-breaking change for third-party implementors while forcing every
+  representation to implement operators that may be meaningless for it. Per-genome, an operator is
+  purely additive inside one representation. The cost accepted is that a shared `TwoPoint` is the
+  same logic named twice, which mutation already pays. Scheduled for 1.0.
 - **One mutation enum *per genome*.** Their mutations share no shape at all: edge-edit rerolls a
   gene, SDA redraws `init_char` or a transition. A shared `MutationConfig` would therefore carry
   variants that are dead for one genome from its first release, and a config would accept them.
 
-**"It follows `Selection`" was written about crossover and settles nothing about mutation.** That
-sentence was the whole textual basis for reading this section as demanding a single shared operator
-enum, and it was never meant to reach past the operator it described. ~~Crossover does follow
-`Selection` — one new variant plus one match arm, mapping onto a `config.toml` field.~~ **Struck
-2026-09-13 with the amendment above: crossover now follows mutation instead, once per genome.**
-Mutation follows it once per genome.
+**Adding an operator follows `Selection`, once per genome**: one new variant plus one match arm,
+mapping onto a `config.toml` field, for crossover and mutation alike.
 
 **Mutation is two independent rolls, both owned by the engine, never by the genome:**
 
@@ -272,16 +259,11 @@ What "one mutation" *is* belongs to the representation:
   remainder between a transition target and a response. Carried on `SdaContext`, not on the genome —
   the same reasoning that keeps `init_state` off the genome (§3.2).
 
-> **Amended 2026-08-17 at the joint meeting** — `collab.md` #78. Both rates were previously private
-> constants; the general policy adopted the same meeting is that an internal probability shaping a
-> run defaults to user-editable, and a private constant needs justifying rather than the reverse.
+An internal probability shaping a run defaults to user-editable, and a private constant needs
+justifying rather than the reverse.
 
 Both rolls happen in one shared helper, so the two evolution strategies cannot drift apart on
 mutation semantics the way they did on selection sampling (§6.1).
-
-> *Change of 2026-07-31.* Edge-edit previously rolled `1..=4` internally against a hardcoded
-> constant. At the default `max_mutations = 1` it now mutates less per event; set `4` to recover
-> the old strength. SDA is unchanged at the default and correspondingly more disruptive above it.
 
 ---
 
