@@ -4,23 +4,11 @@ The design of the Graph Evolution Tool: what each component **is**, the contract
 the invariants that are not obvious from its signature.
 
 **This document does not sequence work.** No build order, no task list, no "what's left". Those
-live in a separate planning document. ~~Where this spec describes something not yet built, it says
-so in the status table below and nowhere else — the design is the same either way.~~
+live in a separate planning document.
 
-**The status table is deleted, 2026-09-13.** A hand-maintained list of what is built rots by
-construction: it was stale on four of nine rows for days in August, and every row it carried was stale
-again by September, naming none of `struct_match`, the scope/selection/replacement split, replicate
-output or the graph-file loaders. **The tracker's milestones are the live view of what is built**, and
-this document gives up its claim to be the single source for build status. It describes the design, and
-the design is the same whether a thing is built or not.
-
-Superseded `IMPLEMENTATION.md`, which mixed design with a build order and had gone stale on
-fitness direction, steady-state replacement, and mutation. Started 2026-07-31.
-
-*The table that stood here was removed on 2026-09-13; `git log -- official_spec_sheet.md` has it. It
-had already been corrected once, on 2026-08-09, when four of its nine rows read "designed, not built"
-for components that had since landed, and that correction is the evidence for deleting rather than
-repairing it.*
+**The tracker's milestones are the live view of what is built**, and this document is not a source
+for build status. A hand-maintained list of what is built rots by construction. This document
+describes the design, and the design is the same whether a thing is built or not.
 
 ---
 
@@ -77,25 +65,14 @@ its own `max_edge_multiplicity`; `1` makes it a simple unweighted graph.
 `add_edge` adds one parallel edge, saturating at the cap, and reports whether the multiplicity
 actually changed. `remove_edge` removes one copy.
 
-**Undirected is a decision, and it is scheduled to change.** Agreed at the joint meeting of
-2026-09-11: a directed mode is wanted and sequenced for 1.0, so the symmetry above describes what
+**Undirected is a decision, and it is scheduled to change.** A directed mode is wanted and
+sequenced for 1.0, so the symmetry above describes what
 exists rather than what is intended permanently. The shape agreed: the edge-editing operations act
 on edges running from the first node to the second, decided per operation; a flag inside `Graph` is
 preferred if it is sufficient, and a second graph type is the fallback. The epidemic logic, the
 edit operations and the config all change together, because a directed graph scored by a symmetric
 simulation is a silently wrong run rather than a compile error. This section is amended again when
 that lands; until then every clause above holds as written.
-
-**Amended 2026-08-18 — Michael.** ~~`clear_edge` removes all.~~ ~~`total_edge_multiplicity`
-counts **edge copies** ... the edit operations depend on which they use.~~ Both methods were
-deleted, and this table's claim that the edit operations depended on the distinction was never
-true: the operations use `degree` only, and it was their *tests* that defined a local edge-copy
-helper rather than calling the method. Neither had a production caller at any point in the
-repo's history — they were built as a complete accessor set on 2026-07-14, before any consumer
-existed, and this sheet transcribed them 17 days later. GitHub #115; raised as an FYI in
-`collab.md` because it amends the sheet outside a joint meeting. **Corrected 2026-08-19 —
-James, on PR #122:** the sentence above had attributed the edge-copy helper to the operations
-themselves rather than to their tests.
 
 ---
 
