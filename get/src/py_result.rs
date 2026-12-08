@@ -341,7 +341,7 @@ mod tests {
             "{text}"
         );
 
-        let loaded = crate::graph_io::load_edge_file(&path, 10, 2, 0)
+        let loaded = crate::graph_io::load_edge_file(&path, 10, 2)
             .expect("a saved result must be a file the loader accepts");
 
         assert_eq!(loaded.num_nodes, 5, "the isolated node must survive");
@@ -373,8 +373,8 @@ mod tests {
             text.contains("# nodes = 5\n# min_node_index = 1\n"),
             "{text}"
         );
-        let loaded = crate::graph_io::load_edge_file(&one_indexed_path, 10, 2, 1)
-            .expect("a 1-indexed result loads at its own lowest index");
+        let loaded = crate::graph_io::load_edge_file(&one_indexed_path, 10, 2)
+            .expect("a 1-indexed result loads by its own numbering line");
         assert_eq!(loaded.edges, vec![(0, 1, 2), (1, 3, 1)]);
 
         // The provenance TOML is written by `save_config`, into a folder of

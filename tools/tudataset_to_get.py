@@ -9,9 +9,9 @@ TUDataset ships one global edge file plus a node-to-graph map:
                              numbered across the entire dataset
     DS_graph_indicator.txt   line i names the graph that global node i is in
 
-GET wants the opposite shape: one file per graph, a `# nodes = N` header, then
-`u,v,weight` per line, each undirected edge once, node ids 0-based and local to
-that graph.
+GET wants the opposite shape: one file per graph, a `# nodes = N` header and a
+`# min_node_index = 0` line, then `u,v,weight` per line, each undirected edge
+once, node ids 0-based and local to that graph.
 
 Three things here are silent if wrong, so each is checked rather than assumed:
 
@@ -233,6 +233,7 @@ def convert(dataset_dir, output_dir, manifest_path=None, quiet=False):
         filename = "graph_{}.txt".format(str(position + 1).zfill(width))
         with open(os.path.join(output_dir, filename), "w") as handle:
             handle.write("# nodes = {}\n".format(num_nodes))
+            handle.write("# min_node_index = 0\n")
             for low, high in edges:
                 handle.write("{},{},1\n".format(low, high))
 

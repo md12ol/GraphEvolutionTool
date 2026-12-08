@@ -57,19 +57,32 @@ LAYOUT_ITERATIONS = 300
 def read_graph(path):
     """Return `(num_nodes, [(u, v, weight), ...])` from a GET edge file.
 
-    The format is the one GET both reads and writes: `#` starts a comment, one
-    of which must be `# nodes = N`, and every other line is `u,v,weight`. The
-    header is required here for the same reason GET requires it: a node with
-    no edges is invisible to the edge rows, so a count taken from them is short
-    by exactly the nodes hardest to notice.
+    The format is the one GET both reads and writes: `#` starts a comment, two
+    of which must be `# nodes = N` and `# min_node_index = N`, and every other
+    line is `u,v,weight`. Both lines are required here for the same reason GET
+    requires them: a node with no edges is invisible to the edge rows, so a
+    count taken from them is short by exactly the nodes hardest to notice, and
+    a file whose node 0 has no edges reads exactly like a 1-indexed one.
+
+    Indices come back 0-based, shifted by the file's own `# min_node_index`,
+    so they run over `range(num_nodes)` whatever numbering the file used.
     """
-    num_nodes, edges, _ = read_graph_with_patient_zero(path)
+    num_nodes, edges, _, _ = read_graph_in_full(path)
     return num_nodes, edges
 
 
 def read_graph_with_patient_zero(path):
-    """`read_graph`'s pair plus the `# patient_zero = N` node, or `None` without one."""
+    """`read_graph`'s pair plus the `# patient_zero = N` node, 0-based like the
+    edges, or `None` without one."""
+    num_nodes, edges, patient_zero, _ = read_graph_in_full(path)
+    return num_nodes, edges, patient_zero
+
+
+def read_graph_in_full(path):
+    """`read_graph_with_patient_zero`'s triple plus the file's own lowest index,
+    which is what turns a 0-based node back into the number the file wrote."""
     num_nodes = None
+    lowest = None
     edges = []
     patient_zero = None
 
@@ -92,6 +105,20 @@ def read_graph_with_patient_zero(path):
                     except ValueError:
                         raise SystemExit(
                             f"{path}:{number}: could not read a patient zero from {line!r}"
+                        )
+                elif equals and key.strip().lower() == "min_node_index":
+                    if lowest is not None:
+                        raise SystemExit(
+                            f"{path}:{number}: a second '# min_node_index' line"
+                        )
+                    try:
+                        lowest = int(value.strip())
+                    except ValueError:
+                        lowest = -1
+                    if lowest < 0:
+                        raise SystemExit(
+                            f"{path}:{number}: '# min_node_index' must be a whole "
+                            f"number of 0 or more, not {line!r}"
                         )
                 elif body.lower().startswith("nodes"):
                     _, _, value = body.partition("=")
@@ -120,19 +147,32 @@ def read_graph_with_patient_zero(path):
             "and it cannot be inferred from the edges."
         )
 
-    for u, v, _ in edges:
-        if not (0 <= u < num_nodes and 0 <= v < num_nodes):
-            raise SystemExit(
-                f"{path}: edge ({u}, {v}) is outside 0..{num_nodes - 1}. If your file "
-                "is 1-indexed, the header and the indices disagree."
-            )
-
-    if patient_zero is not None and not 0 <= patient_zero < num_nodes:
+    if lowest is None:
         raise SystemExit(
-            f"{path}: patient zero {patient_zero} is outside 0..{num_nodes - 1}."
+            f"{path}: no '# min_node_index = N' line saying where its node "
+            "numbering starts, and the edges cannot say. Add the line "
+            "'# min_node_index = 0' if the file counts from 0, or "
+            "'# min_node_index = 1' if it counts from 1."
         )
 
-    return num_nodes, edges, patient_zero
+    highest = lowest + num_nodes - 1
+    for u, v, _ in edges:
+        if not (lowest <= u <= highest and lowest <= v <= highest):
+            raise SystemExit(
+                f"{path}: edge ({u}, {v}) is outside {lowest}..{highest}, the "
+                "range its '# nodes' and '# min_node_index' lines describe."
+            )
+
+    if patient_zero is not None and not lowest <= patient_zero <= highest:
+        raise SystemExit(
+            f"{path}: patient zero {patient_zero} is outside {lowest}..{highest}."
+        )
+
+    shifted = [(u - lowest, v - lowest, weight) for u, v, weight in edges]
+    if patient_zero is not None:
+        patient_zero -= lowest
+
+    return num_nodes, shifted, patient_zero, lowest
 
 
 def layout(num_nodes, edges):
@@ -356,7 +396,7 @@ def main(argv):
     source = argv[1]
     destination = argv[2] if len(argv) == 3 else os.path.splitext(source)[0] + ".png"
 
-    num_nodes, edges, patient_zero = read_graph_with_patient_zero(source)
+    num_nodes, edges, patient_zero, lowest = read_graph_in_full(source)
     positions = layout(num_nodes, edges)
     size, pixels = draw(num_nodes, edges, positions, patient_zero)
 
@@ -365,7 +405,8 @@ def main(argv):
         os.makedirs(parent, exist_ok=True)
     write_png(destination, size, pixels)
 
-    marked = "" if patient_zero is None else f", patient zero {patient_zero} marked"
+    # Named as the file writes it, so it can be found in the file.
+    marked = "" if patient_zero is None else f", patient zero {patient_zero + lowest} marked"
     print(f"{source}: {num_nodes} nodes, {len(edges)} edges{marked} -> {destination}")
     return 0
 

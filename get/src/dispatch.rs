@@ -171,24 +171,18 @@ impl GraphEvolver {
             ));
         };
 
-        // Reference files are the caller's data, so they share the run's own
-        // indexing convention.
-        let min_node_index = self.min_node_index.unwrap_or(0);
-
         // An upper bound for rejecting wild indices, not a size: each graph's
         // real size comes from `EdgeFile::to_graph`. `load_reference_graphs`
         // computes the same bound, so anything a run can score against can be
         // read back there. Not the reverse: only this cap is symmetric.
-        // `max_edge_multiplicity` agrees only because validation forces it, and
-        // `min_node_index` is deliberately asymmetric: `unwrap_or(0)` here
-        // against a caller-supplied argument on the Python path.
+        // `max_edge_multiplicity` agrees only because validation forces it.
+        // Each file's numbering is its own `# min_node_index`, on both paths.
         let index_cap = MAX_REFERENCE_NODES;
 
         let loaded = graph_io::load_edge_folder(
             std::path::Path::new(reference_folder.as_str()),
             index_cap,
             1,
-            min_node_index,
         )
         .map_err(|error| {
             PyValueError::new_err(format!(
@@ -916,9 +910,18 @@ mod tests {
         // differ across the set — which is the normal case for real reference
         // data and the reason nothing here is checked against `network_size`.
         let files = [
-            ("a.csv", "# nodes = 3\n0,1,1\n1,2,1\n0,2,1\n"),
-            ("b.csv", "# nodes = 3\n0,1,1\n1,2,1\n0,2,1\n"),
-            ("c.csv", "# nodes = 4\n0,1,1\n1,2,1\n2,3,1\n0,3,1\n"),
+            (
+                "a.csv",
+                "# nodes = 3\n# min_node_index = 0\n0,1,1\n1,2,1\n0,2,1\n",
+            ),
+            (
+                "b.csv",
+                "# nodes = 3\n# min_node_index = 0\n0,1,1\n1,2,1\n0,2,1\n",
+            ),
+            (
+                "c.csv",
+                "# nodes = 4\n# min_node_index = 0\n0,1,1\n1,2,1\n2,3,1\n0,3,1\n",
+            ),
         ];
         for (file_name, text) in files {
             std::fs::write(folder.join(file_name), text).expect("temp reference file");
@@ -1145,12 +1148,21 @@ mod tests {
             // Repeated edge: (0, 1) appears twice. `struct_match_reference`
             // hardcodes `max_edge_multiplicity = 1`, so both weights stay 1 —
             // the duplicate is what's under test, not the weight cap.
-            ("a_duplicate.csv", "# nodes = 3\n0,1,1\n0,1,1\n1,2,1\n"),
+            (
+                "a_duplicate.csv",
+                "# nodes = 3\n# min_node_index = 0\n0,1,1\n0,1,1\n1,2,1\n",
+            ),
             // Zero-weight edge alongside a real one.
-            ("b_zero_weight.csv", "# nodes = 3\n0,1,0\n1,2,1\n"),
+            (
+                "b_zero_weight.csv",
+                "# nodes = 3\n# min_node_index = 0\n0,1,0\n1,2,1\n",
+            ),
             // No edges at all.
-            ("c_empty.csv", "# nodes = 2\n"),
-            ("d_clean.csv", "# nodes = 3\n0,1,1\n1,2,1\n0,2,1\n"),
+            ("c_empty.csv", "# nodes = 2\n# min_node_index = 0\n"),
+            (
+                "d_clean.csv",
+                "# nodes = 3\n# min_node_index = 0\n0,1,1\n1,2,1\n0,2,1\n",
+            ),
         ];
         for (file_name, text) in files {
             std::fs::write(folder.join(file_name), text).expect("temp reference file");

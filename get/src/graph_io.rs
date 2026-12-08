@@ -1,13 +1,17 @@
 //! Reading graphs from edge-list files.
 //!
-//! One edge per line, `start,end,weight`, any line ending. A caller whose data
-//! is not 0-indexed passes `min_node_index`, and every index is shifted to 0
-//! here, once, on the way in.
+//! One edge per line, `start,end,weight`, any line ending.
 //!
 //! **A `#` line is a comment, and every file must carry `# nodes = N`.** The
 //! edges cannot supply that count: a node with no edges is invisible to
 //! `highest index + 1`, so a count taken from the data is short by exactly the
 //! nodes hardest to notice, and short silently.
+//!
+//! **Every file must also carry `# min_node_index = N`**, the index its own
+//! numbering starts at, for the same reason: a file whose node 0 has no edges
+//! reads exactly like a 1-indexed one. Every index is shifted to 0 here, once,
+//! on the way in, by the file's own line, so one folder may hold files
+//! numbered differently.
 //!
 //! An optional `# patient_zero = N` names the node a run's epidemics started
 //! from, in the same numbering as the rows, so it is shifted with them.
@@ -37,6 +41,9 @@ pub struct EdgeFile {
     pub source: String,
     /// The node count from the file's `# nodes = N` header.
     pub num_nodes: usize,
+    /// The lowest node index from the file's `# min_node_index = N` line: the
+    /// numbering its rows were written in, which `edges` has been shifted out of.
+    pub min_node_index: i64,
     /// The node from the file's `# patient_zero = N` header, shifted to
     /// 0-indexing like the edges. `None` when the file has no such header.
     pub patient_zero: Option<usize>,
@@ -91,6 +98,13 @@ pub enum RowProblem {
     /// A `# patient_zero` header naming a node outside the file's own
     /// `# nodes` range. Carries the index and the range it missed.
     PatientZeroOutOfRange { index: i64, low: i64, high: i64 },
+    /// A `# min_node_index` line whose value is not a whole number of 0 or more.
+    NonNumericMinNodeIndex,
+    /// A second `# min_node_index` line. Carries the line the first one was on.
+    RepeatedMinNodeIndex { first: usize },
+    /// A `# min_node_index` so high that numbering this run's nodes from it
+    /// passes the largest index GET can hold. Carries the value and the count.
+    MinNodeIndexTooHigh { lowest: i64, num_nodes: usize },
 }
 
 impl std::fmt::Display for RowProblem {
@@ -163,6 +177,23 @@ impl std::fmt::Display for RowProblem {
                 "the `# patient_zero` header names node {index}, outside this file's \
                  {low}..={high}; patient zero must be a node of the graph"
             ),
+            RowProblem::NonNumericMinNodeIndex => write!(
+                f,
+                "the `# min_node_index` line is not a whole number of 0 or more; write \
+                 it as `# min_node_index = 0` or `# min_node_index = 1`"
+            ),
+            RowProblem::RepeatedMinNodeIndex { first } => write!(
+                f,
+                "a second `# min_node_index` line, line {first} having already given \
+                 one; a file is numbered one way, so two is a contradiction rather than \
+                 an override"
+            ),
+            RowProblem::MinNodeIndexTooHigh { lowest, num_nodes } => write!(
+                f,
+                "the `# min_node_index` line says {lowest}, and numbering {num_nodes} \
+                 nodes from there passes the largest node index GET can hold; write it \
+                 as `# min_node_index = 0` or `# min_node_index = 1`"
+            ),
         }
     }
 }
@@ -186,6 +217,9 @@ pub enum GraphLoadError {
     /// No `# nodes = N` header — a file-level failure, with no one line to
     /// point at.
     MissingNodeCount { path: String },
+    /// No `# min_node_index = N` line: like a missing count, a file-level
+    /// failure with no one line to point at.
+    MissingMinNodeIndex { path: String },
 }
 
 impl std::fmt::Display for GraphLoadError {
@@ -205,6 +239,14 @@ impl std::fmt::Display for GraphLoadError {
                  from edges: a node with no edges is invisible there, so an inferred \
                  count is short by exactly the nodes that were hardest to notice. \
                  State it, e.g. `# nodes = 200`"
+            ),
+            GraphLoadError::MissingMinNodeIndex { path } => write!(
+                f,
+                "`{path}` has no `# min_node_index = N` line saying where its node \
+                 numbering starts, and the edges cannot say: a file whose node 0 has no \
+                 edges reads exactly like a 1-indexed one. Add the line \
+                 `# min_node_index = 0` if the file counts from 0, or \
+                 `# min_node_index = 1` if it counts from 1"
             ),
         }
     }
@@ -328,9 +370,9 @@ fn unshift(pair: (usize, usize), shift: i64) -> (usize, usize) {
 
 /// Parse and validate an edge list held in memory.
 ///
-/// `source` is what a message calls this text. `min_node_index` is the index the
-/// caller's own data starts at; every index is shifted by it, so the returned
-/// edges are 0-based whatever went in.
+/// `source` is what a message calls this text. Every index is shifted by the
+/// text's own `# min_node_index`, so the returned edges are 0-based whatever
+/// went in.
 ///
 /// Blank lines are skipped.
 pub fn parse_edge_list(
@@ -338,10 +380,12 @@ pub fn parse_edge_list(
     source: &str,
     num_nodes: usize,
     max_edge_multiplicity: u32,
-    min_node_index: i64,
 ) -> Result<EdgeFile, GraphLoadError> {
+    let min_node_index = declared_min_node_index(text, source, num_nodes)?;
+
     // Signed on purpose: with `num_nodes == 0` this must fall below
-    // `min_node_index`, leaving a range that accepts no index at all.
+    // `min_node_index`, leaving a range that accepts no index at all. Cannot
+    // overflow, because `declared_min_node_index` refuses a numbering that would.
     let highest = min_node_index + num_nodes as i64 - 1;
 
     let mut parsed: Vec<SourcedEdge> = Vec::new();
@@ -544,8 +588,84 @@ pub fn parse_edge_list(
         warnings,
         source: source.to_string(),
         num_nodes: count,
+        min_node_index,
         patient_zero,
     })
+}
+
+/// The text's `# min_node_index = N`.
+///
+/// Read in a pass of its own before any row, because every row's range check
+/// needs it and the line may come anywhere in the file, as `# nodes` may.
+/// Negative is rejected: results are shifted back out into this numbering, and
+/// an output index cannot be negative. So is a value too high for `num_nodes`
+/// nodes numbered from it to fit, per [`numbering_fits`].
+fn declared_min_node_index(
+    text: &str,
+    source: &str,
+    num_nodes: usize,
+) -> Result<i64, GraphLoadError> {
+    let mut declared: Option<(i64, usize)> = None;
+
+    for (index, raw_line) in text.lines().enumerate() {
+        let line = index + 1;
+        let Some(comment) = raw_line.trim().strip_prefix('#') else {
+            continue;
+        };
+        let Some(value) = header_value(comment, "min_node_index") else {
+            continue;
+        };
+
+        let lowest = match value.trim().parse::<i64>() {
+            Ok(lowest) if lowest >= 0 => lowest,
+            _ => {
+                return Err(GraphLoadError::Row {
+                    path: source.to_string(),
+                    line,
+                    problem: RowProblem::NonNumericMinNodeIndex,
+                });
+            }
+        };
+
+        if let Some((_, first)) = declared {
+            return Err(GraphLoadError::Row {
+                path: source.to_string(),
+                line,
+                problem: RowProblem::RepeatedMinNodeIndex { first },
+            });
+        }
+
+        if !numbering_fits(lowest, num_nodes) {
+            return Err(GraphLoadError::Row {
+                path: source.to_string(),
+                line,
+                problem: RowProblem::MinNodeIndexTooHigh { lowest, num_nodes },
+            });
+        }
+
+        declared = Some((lowest, line));
+    }
+
+    match declared {
+        Some((lowest, _)) => Ok(lowest),
+        None => Err(GraphLoadError::MissingMinNodeIndex {
+            path: source.to_string(),
+        }),
+    }
+}
+
+/// Whether `num_nodes` nodes numbered from `min_node_index` all have an index
+/// that fits in both `i64` and `usize`, the two types an index passes through
+/// when results are shifted back out into that numbering.
+pub(crate) fn numbering_fits(min_node_index: i64, num_nodes: usize) -> bool {
+    let Ok(count) = i64::try_from(num_nodes) else {
+        return false;
+    };
+    // One past the highest index, so it fitting means every index does.
+    let Some(end) = min_node_index.checked_add(count) else {
+        return false;
+    };
+    usize::try_from(end).is_ok()
 }
 
 /// The value of a `# <key> = N` header, or `None` for any other comment.
@@ -585,7 +705,6 @@ pub fn load_edge_file(
     path: &Path,
     num_nodes: usize,
     max_edge_multiplicity: u32,
-    min_node_index: i64,
 ) -> Result<EdgeFile, GraphLoadError> {
     let source = path.display().to_string();
     let text = std::fs::read_to_string(path).map_err(|error| GraphLoadError::Io {
@@ -593,13 +712,7 @@ pub fn load_edge_file(
         source: error,
     })?;
 
-    parse_edge_list(
-        &text,
-        &source,
-        num_nodes,
-        max_edge_multiplicity,
-        min_node_index,
-    )
+    parse_edge_list(&text, &source, num_nodes, max_edge_multiplicity)
 }
 
 /// Read every edge-list file in a folder, one file per graph.
@@ -610,12 +723,12 @@ pub fn load_edge_file(
 /// make a run's numbers depend on how its data reached disk.
 ///
 /// Sub-directories are skipped; every regular file is read, whatever its
-/// extension.
+/// extension. Each file is shifted by its own `# min_node_index`, so the files
+/// need not agree on a numbering.
 pub fn load_edge_folder(
     folder: &Path,
     num_nodes: usize,
     max_edge_multiplicity: u32,
-    min_node_index: i64,
 ) -> Result<Vec<EdgeFile>, GraphLoadError> {
     let folder_name = folder.display().to_string();
 
@@ -641,12 +754,7 @@ pub fn load_edge_folder(
 
     let mut loaded = Vec::with_capacity(paths.len());
     for path in &paths {
-        loaded.push(load_edge_file(
-            path,
-            num_nodes,
-            max_edge_multiplicity,
-            min_node_index,
-        )?);
+        loaded.push(load_edge_file(path, num_nodes, max_edge_multiplicity)?);
     }
 
     Ok(loaded)
@@ -662,19 +770,26 @@ mod tests {
 
     /// Parse with the settings most tests want: 10 nodes, cap 3, 0-indexed.
     ///
-    /// The `# nodes` header every file must carry is **appended**, not
-    /// prepended, so a fixture's own rows keep the line numbers its assertions
-    /// name. Tests about the header itself write their own and call
-    /// [`parse_edge_list`] directly.
+    /// The `# nodes` and `# min_node_index` lines every file must carry are
+    /// **appended**, not prepended, so a fixture's own rows keep the line
+    /// numbers its assertions name. Tests about either line write their own and
+    /// call [`parse_raw`] or [`parse_edge_list`] directly.
     fn parse(text: &str) -> Result<EdgeFile, GraphLoadError> {
         let body = text.trim_end_matches('\n');
-        parse_edge_list(&format!("{body}\n# nodes = 10\n"), "test", 10, 3, 0)
+        parse_edge_list(
+            &format!("{body}\n# nodes = 10\n# min_node_index = 0\n"),
+            "test",
+            10,
+            3,
+        )
     }
 
-    /// [`parse`]'s settings, but the text exactly as written — for the tests
-    /// about the header itself, which supply their own or deliberately none.
+    /// [`parse`]'s settings, with the `# nodes` header exactly as written, for
+    /// the tests about that header, which supply their own or deliberately
+    /// none. Only the 0-indexed numbering line is appended; tests about that
+    /// line call [`parse_edge_list`] directly.
     fn parse_raw(text: &str) -> Result<EdgeFile, GraphLoadError> {
-        parse_edge_list(text, "test", 10, 3, 0)
+        parse_edge_list(&format!("{text}# min_node_index = 0\n"), "test", 10, 3)
     }
 
     /// The `problem` of a rejection, or a panic naming what came back instead.
@@ -757,17 +872,32 @@ mod tests {
     #[test]
     fn the_node_count_is_not_shifted_by_min_node_index_and_patient_zero_is() {
         let loaded = parse_edge_list(
-            "# nodes = 5\n# patient_zero = 5\n1,2,1\n2,3,1\n",
+            "# nodes = 5\n# min_node_index = 1\n# patient_zero = 5\n1,2,1\n2,3,1\n",
             "test",
             10,
             3,
-            1,
         )
         .expect("a 1-indexed file that states five nodes");
 
         assert_eq!(loaded.num_nodes, 5);
         assert_eq!(loaded.edges, vec![(0, 1, 1), (1, 2, 1)]);
         assert_eq!(loaded.patient_zero, Some(4));
+    }
+
+    /// A file that does not say where its numbering starts would have to be
+    /// read under a guess, and a 1-indexed file read as 0-indexed loads with
+    /// every edge on the wrong node. Such a file is refused instead, with a
+    /// message naming the line to add.
+    #[test]
+    fn a_file_that_does_not_state_its_numbering_is_rejected_naming_the_line_to_add() {
+        match parse_edge_list("# nodes = 3\n1,2,1\n", "test", 10, 3) {
+            Err(error @ GraphLoadError::MissingMinNodeIndex { .. }) => {
+                let message = error.to_string();
+                assert!(message.contains("`# min_node_index = 0`"), "{message}");
+                assert!(message.contains("`# min_node_index = 1`"), "{message}");
+            }
+            other => panic!("expected a missing-numbering rejection, got {other:?}"),
+        }
     }
 
     #[test]
@@ -803,6 +933,37 @@ mod tests {
                     index: 5,
                     low: 0,
                     high: 4,
+                }
+            )
+        );
+        // Negative is refused rather than shifted by: results go back out into
+        // this numbering, and an output index cannot be negative.
+        let numbered = |text: &str| parse_edge_list(text, "test", 10, 3);
+        assert_eq!(
+            problem(numbered("# min_node_index = one\n# nodes = 5\n")),
+            (1, RowProblem::NonNumericMinNodeIndex)
+        );
+        assert_eq!(
+            problem(numbered("# min_node_index = -1\n# nodes = 5\n")),
+            (1, RowProblem::NonNumericMinNodeIndex)
+        );
+        assert_eq!(
+            problem(numbered(
+                "# min_node_index = 0\n# nodes = 5\n0,1,1\n# min_node_index = 1\n"
+            )),
+            (4, RowProblem::RepeatedMinNodeIndex { first: 1 })
+        );
+        // Refused rather than overflowing when the range's top is computed.
+        assert_eq!(
+            problem(numbered(&format!(
+                "# min_node_index = {}\n# nodes = 5\n",
+                i64::MAX - 5
+            ))),
+            (
+                1,
+                RowProblem::MinNodeIndexTooHigh {
+                    lowest: i64::MAX - 5,
+                    num_nodes: 10,
                 }
             )
         );
@@ -961,12 +1122,22 @@ mod tests {
         assert_eq!(loaded.warnings, vec![LoadWarning::EmptyFile]);
     }
 
+    /// The fixture's numbering line comes last on purpose: every row's range
+    /// check needs it, so a parser that met it only after the rows would reject
+    /// the file. `tools/test_graph_to_png.py` reads the same fixture and
+    /// expects the same result, which is what keeps the two readers agreeing.
     #[test]
     fn min_node_index_shifts_every_index_to_zero() {
-        let loaded =
-            parse_edge_list("# nodes = 3\n1,2,1\n2,3,2\n", "test", 3, 3, 1).expect("valid");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tools/testdata/one_indexed_graph.csv"
+        );
+        let loaded = load_edge_file(std::path::Path::new(fixture), 5, 3).expect("valid");
 
-        assert_eq!(loaded.edges, vec![(0, 1, 1), (1, 2, 2)]);
+        assert_eq!(loaded.num_nodes, 5);
+        assert_eq!(loaded.edges, vec![(0, 1, 1), (1, 2, 2), (0, 4, 1)]);
+        assert_eq!(loaded.patient_zero, Some(4));
+        assert_eq!(loaded.min_node_index, 1);
     }
 
     #[test]
@@ -974,7 +1145,12 @@ mod tests {
         // 0 is below a 1-indexed file's own range: shifting is not the same as
         // accepting both indexings.
         assert_eq!(
-            problem(parse_edge_list("0,1,1\n", "test", 3, 3, 1)),
+            problem(parse_edge_list(
+                "0,1,1\n# min_node_index = 1\n",
+                "test",
+                3,
+                3
+            )),
             (
                 1,
                 RowProblem::NodeOutOfRange {
@@ -991,8 +1167,13 @@ mod tests {
         // The user reads their own file, not our 0-based copy of it — and the
         // line is the file's own line 3, header included, since that is the
         // line they would go to.
-        let loaded =
-            parse_edge_list("# nodes = 3\n1,2,1\n2,1,3\n", "test", 3, 3, 1).expect("valid");
+        let loaded = parse_edge_list(
+            "# nodes = 3\n1,2,1\n2,1,3\n# min_node_index = 1\n",
+            "test",
+            3,
+            3,
+        )
+        .expect("valid");
 
         assert_eq!(
             loaded.warnings,
@@ -1008,7 +1189,7 @@ mod tests {
     fn a_missing_file_is_a_loud_error() {
         let missing = std::path::Path::new("no_such_directory_here/no_such_file.csv");
 
-        match load_edge_file(missing, 10, 3, 0) {
+        match load_edge_file(missing, 10, 3) {
             Err(GraphLoadError::Io { path, .. }) => assert!(path.contains("no_such_file")),
             other => panic!("expected an Io error, got {other:?}"),
         }
@@ -1016,8 +1197,8 @@ mod tests {
 
     /// Write `files` into a fresh temporary folder and hand back its path.
     ///
-    /// Each file gains the `# nodes = 10` header the loader requires, appended
-    /// for the same reason [`parse`] appends it.
+    /// Each file gains the `# nodes = 10` and `# min_node_index = 0` lines the
+    /// loader requires, appended for the same reason [`parse`] appends them.
     fn folder_of(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
         let folder = std::env::temp_dir().join(format!("get_graph_io_{name}"));
         let _ = std::fs::remove_dir_all(&folder);
@@ -1025,7 +1206,7 @@ mod tests {
 
         for (file_name, text) in files {
             let mut file = std::fs::File::create(folder.join(file_name)).expect("temp file");
-            file.write_all(format!("{text}# nodes = 10\n").as_bytes())
+            file.write_all(format!("{text}# nodes = 10\n# min_node_index = 0\n").as_bytes())
                 .expect("write");
         }
 
@@ -1043,7 +1224,7 @@ mod tests {
             ],
         );
 
-        let loaded = load_edge_folder(&folder, 10, 3, 0).expect("valid");
+        let loaded = load_edge_folder(&folder, 10, 3).expect("valid");
 
         let names: Vec<String> = loaded
             .iter()
@@ -1061,11 +1242,36 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("cleanup");
     }
 
+    /// One folder may hold graphs numbered differently: each is read by its
+    /// own line, and all land in the same 0-based form.
+    #[test]
+    fn a_folder_may_hold_files_numbered_differently() {
+        let folder = folder_of("mixed_numbering", &[]);
+        std::fs::write(
+            folder.join("a.csv"),
+            "# nodes = 3\n# min_node_index = 0\n0,1,1\n1,2,1\n",
+        )
+        .expect("write");
+        std::fs::write(
+            folder.join("b.csv"),
+            "# nodes = 3\n# min_node_index = 1\n1,2,1\n2,3,1\n",
+        )
+        .expect("write");
+
+        let loaded = load_edge_folder(&folder, 10, 3).expect("both numberings load");
+
+        assert_eq!(loaded[0].edges, vec![(0, 1, 1), (1, 2, 1)]);
+        assert_eq!(loaded[1].edges, vec![(0, 1, 1), (1, 2, 1)]);
+        assert_eq!((loaded[0].min_node_index, loaded[1].min_node_index), (0, 1));
+
+        std::fs::remove_dir_all(&folder).expect("cleanup");
+    }
+
     #[test]
     fn one_bad_file_rejects_the_whole_folder_and_names_it() {
         let folder = folder_of("one_bad", &[("a.csv", "0,1,1\n"), ("b.csv", "4,4,1\n")]);
 
-        match load_edge_folder(&folder, 10, 3, 0) {
+        match load_edge_folder(&folder, 10, 3) {
             Err(GraphLoadError::Row { path, line, .. }) => {
                 assert!(path.ends_with("b.csv"), "{path}");
                 assert_eq!(line, 1);
@@ -1087,7 +1293,7 @@ mod tests {
             &[("a.csv", "0,1,1\n"), ("b.txt", "1,2,1\n"), ("c", "2,3,1\n")],
         );
 
-        let loaded = load_edge_folder(&folder, 10, 3, 0).expect("valid");
+        let loaded = load_edge_folder(&folder, 10, 3).expect("valid");
 
         assert_eq!(loaded.len(), 3);
         assert_eq!(loaded[0].edges, vec![(0, 1, 1)]);
@@ -1104,7 +1310,7 @@ mod tests {
         let folder = folder_of("with_subdir", &[("a.csv", "0,1,1\n")]);
         std::fs::create_dir_all(folder.join("nested")).expect("nested folder");
 
-        let loaded = load_edge_folder(&folder, 10, 3, 0).expect("valid");
+        let loaded = load_edge_folder(&folder, 10, 3).expect("valid");
 
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].edges, vec![(0, 1, 1)]);
@@ -1116,7 +1322,7 @@ mod tests {
     fn an_empty_folder_loads_as_an_empty_set() {
         let folder = folder_of("empty", &[]);
 
-        let loaded = load_edge_folder(&folder, 10, 3, 0).expect("an empty folder is readable");
+        let loaded = load_edge_folder(&folder, 10, 3).expect("an empty folder is readable");
 
         assert!(loaded.is_empty());
 
@@ -1178,6 +1384,10 @@ mod tests {
             &["23"],
         );
         contains_all(
+            &RowProblem::RepeatedMinNodeIndex { first: 29 }.to_string(),
+            &["29"],
+        );
+        contains_all(
             &RowProblem::PatientZeroOutOfRange {
                 index: 64,
                 low: 3,
@@ -1206,7 +1416,7 @@ mod tests {
     fn a_missing_folder_is_a_loud_error() {
         let missing = std::path::Path::new("no_such_directory_here");
 
-        match load_edge_folder(missing, 10, 3, 0) {
+        match load_edge_folder(missing, 10, 3) {
             Err(GraphLoadError::Io { path, .. }) => assert!(path.contains("no_such_directory")),
             other => panic!("expected an Io error, got {other:?}"),
         }

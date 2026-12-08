@@ -50,7 +50,8 @@ type        = "edge_edit"
 gene_length = 256
 
 # Resolved relative to THIS FILE's directory, not the working directory, so the
-# bundle runs from anywhere. Read as 0-indexed.
+# bundle runs from anywhere. The file's own `# min_node_index = N` line says
+# where its node numbering starts, and results come back in that numbering.
 base_graph  = "base_graph_ring.csv"
 
 mutation    = { type = "reroll_gene" }

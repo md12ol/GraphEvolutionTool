@@ -60,12 +60,11 @@ gene_length = 256
 # inert until `add` or `toggle` have built some structure.
 # base_graph = "base_graph.csv"
 #
-# The file needs a `# nodes = N` header, and that count must equal network_size.
-# It is read 0-indexed. For a file numbered from anything else, or for a config
-# assembled in Python rather than read from a file, set it on the evolver
-# instead: `set_base_graph(100, edges)`, or
-# `set_base_graph_from_file("base_graph.csv", min_node_index=1)`, where
-# `min_node_index` is where your own numbering starts and results come back in.
+# The file needs a `# nodes = N` header, and that count must equal network_size,
+# and a `# min_node_index = N` line saying where its own numbering starts, which
+# is the numbering results come back in. For a config assembled in Python rather
+# than read from a file, set it on the evolver instead:
+# `set_base_graph_from_file("base_graph.csv")`, or `set_base_graph(100, edges)`.
 
 # A run given a base graph starts with one individual that leaves it unedited.
 # Set this to false to make every individual a random edit script instead.
