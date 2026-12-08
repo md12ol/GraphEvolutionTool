@@ -66,9 +66,11 @@ gene_length = 256
 # than read from a file, set it on the evolver instead:
 # `set_base_graph_from_file("base_graph.csv")`, or `set_base_graph(100, edges)`.
 #
-# Another run's best_individual.txt works as is: the run reports the file's two
-# evaluation counts, added, as its prior_evaluations. To start under the file's
-# `# patient_zero` too, write patient_zero = "from_file" under [fitness].
+# Another run's best_individual.txt works too, and the run reports the file's two
+# evaluation counts, added, as its prior_evaluations. If the file carries a
+# `# patient_zero` line, an SIR [fitness] must say what to do with it: write
+# patient_zero = "from_file" to start under that node, or "random" or a node to
+# set it aside. Leaving patient_zero out beside such a file is refused.
 
 # A run given a base graph starts with one individual that leaves it unedited.
 # Set this to false to make every individual a random edit script instead.
