@@ -474,6 +474,10 @@ impl Genome for SdaGenome {
         }
         out
     }
+
+    fn is_alive(graph: &Graph, context: &Self::Context) -> bool {
+        context.necrotic_bounds.admits(graph)
+    }
 }
 
 #[cfg(test)]
@@ -494,6 +498,7 @@ mod tests {
             init_char_mutation_rate: DEFAULT_INIT_CHAR_MUTATION_RATE,
             transition_vs_response_rate: DEFAULT_TRANSITION_VS_RESPONSE_RATE,
             mutation: Default::default(),
+            necrotic_bounds: Default::default(),
         }
     }
 
@@ -883,6 +888,7 @@ mod tests {
             init_char_mutation_rate,
             transition_vs_response_rate,
             mutation: Default::default(),
+            necrotic_bounds: Default::default(),
         }
     }
 

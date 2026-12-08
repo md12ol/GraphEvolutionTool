@@ -269,6 +269,10 @@ pub fn breed_pair<G, R>(
 /// Python-backed objective crosses the FFI boundary once. Index `i` of both
 /// returned vectors refers to `batch[i]`.
 ///
+/// A dead individual's score is `None`, and its graph never reaches the
+/// objective. A strategy ranks and logs through `PopulationFitness`, which
+/// places the dead behind the living.
+///
 /// Fitnesses come back **lower-is-better**, and this is the only place that
 /// conversion happens.
 ///
@@ -285,21 +289,144 @@ pub fn express_and_score<G, F>(
     batch: &[G],
     context: &G::Context,
     fitness: &F,
-) -> (Vec<Graph>, Vec<f64>)
+) -> (Vec<Graph>, Vec<Option<f64>>)
 where
     G: Genome,
     F: Fitness,
 {
-    let graphs: Vec<Graph> = batch.par_iter().map(|g| g.express(context)).collect();
+    let (graphs, alive): (Vec<Graph>, Vec<bool>) = batch
+        .par_iter()
+        .map(|genome| {
+            let graph = genome.express(context);
+            let is_alive = G::is_alive(&graph, context);
+            (graph, is_alive)
+        })
+        .unzip();
+
+    let measured = measure_living(&graphs, &alive, fitness);
 
     let direction = fitness.direction();
-    let fitnesses = fitness
-        .evaluate_batch(&graphs)
-        .into_iter()
-        .map(|score| direction.orient(score))
-        .collect();
+    let mut measured = measured.into_iter();
+    let mut scores = Vec::with_capacity(graphs.len());
+    for is_alive in alive {
+        if is_alive {
+            let score = measured.next().expect("one score per living graph");
+            scores.push(Some(direction.orient(score)));
+        } else {
+            scores.push(None);
+        }
+    }
 
-    (graphs, fitnesses)
+    (graphs, scores)
+}
+
+/// The objective's as-measured score for each living graph, in order.
+fn measure_living<F: Fitness>(graphs: &[Graph], alive: &[bool], fitness: &F) -> Vec<f64> {
+    // The usual case, and the one that must not copy every graph.
+    if !alive.contains(&false) {
+        return fitness.evaluate_batch(graphs);
+    }
+
+    let mut living = Vec::new();
+    for (graph, &is_alive) in graphs.iter().zip(alive) {
+        if is_alive {
+            living.push(graph.clone());
+        }
+    }
+    if living.is_empty() {
+        return Vec::new();
+    }
+    fitness.evaluate_batch(&living)
+}
+
+/// How much worse than the worst living individual a dead one scores, as a
+/// fraction of that score.
+const DEAD_PENALTY: f64 = 0.1;
+
+/// What a dead individual scores beside these, lower-is-better, or `None` if
+/// nobody is alive to score it against.
+fn dead_fitness(scores: &[Option<f64>]) -> Option<f64> {
+    let mut worst = None;
+    for &score in scores.iter().flatten() {
+        match worst {
+            Some(so_far) if score <= so_far => {}
+            _ => worst = Some(score),
+        }
+    }
+    let worst = worst?;
+
+    let penalized = worst + DEAD_PENALTY * worst.abs();
+    if penalized > worst {
+        return Some(penalized);
+    }
+    // A worst of zero has no 10% to add, and one of `-inf` makes `penalized` NaN.
+    Some(worst.next_up())
+}
+
+/// A population's fitnesses, with every dead individual 10% worse than the
+/// worst living one, however the living change.
+pub(super) struct PopulationFitness {
+    scores: Vec<Option<f64>>,
+    fitnesses: Vec<f64>,
+    dead_fitness: f64,
+}
+
+impl PopulationFitness {
+    /// Panics if every individual is dead: a starting population has no earlier
+    /// dead score to fall back on.
+    pub(super) fn new(scores: Vec<Option<f64>>) -> Self {
+        let dead_fitness =
+            dead_fitness(&scores).expect("the starting population has no living individual");
+        let mut population = Self {
+            scores,
+            fitnesses: Vec::new(),
+            dead_fitness,
+        };
+        population.refresh();
+        population
+    }
+
+    /// Take a whole new population's scores.
+    pub(super) fn replace_all(&mut self, scores: Vec<Option<f64>>) {
+        self.scores = scores;
+        self.refresh();
+    }
+
+    /// Take the score of each individual now in `slots`, in the same order.
+    pub(super) fn replace(&mut self, slots: &[usize], scores: &[Option<f64>]) {
+        for (&slot, &score) in slots.iter().zip(scores) {
+            self.scores[slot] = score;
+        }
+        self.refresh();
+    }
+
+    /// With nobody alive, `dead_fitness` keeps its last value.
+    fn refresh(&mut self) {
+        if let Some(dead_fitness) = dead_fitness(&self.scores) {
+            self.dead_fitness = dead_fitness;
+        }
+        self.fitnesses.clear();
+        for score in &self.scores {
+            self.fitnesses.push(score.unwrap_or(self.dead_fitness));
+        }
+    }
+
+    /// One fitness per individual, the dead included: what selection ranks.
+    pub(super) fn all(&self) -> &[f64] {
+        &self.fitnesses
+    }
+
+    /// What a log row summarizes: the living, or everyone if nobody is alive.
+    pub(super) fn logged(&self) -> Vec<f64> {
+        let mut living = Vec::with_capacity(self.scores.len());
+        for &score in self.scores.iter().flatten() {
+            living.push(score);
+        }
+        if living.is_empty() {
+            return self.fitnesses.clone();
+        }
+        living
+    }
 }
 
 /// Summarize a scored population into one evolution-log row.
@@ -364,6 +491,7 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
 
+    use crate::evolver::test_support::{LivingOnly, Mortal, all_living};
     use crate::fitness::Direction;
 
     /// Scores a graph by its node count, which `IndexGenome` sets from its own
@@ -589,7 +717,7 @@ mod tests {
         for (i, graph) in graphs.iter().enumerate() {
             // Would fail if graphs came back defaulted or reordered by rayon.
             assert_eq!(graph.num_nodes, i + 1, "graph {i} is not genome {i}'s");
-            assert_eq!(fitnesses[i], (i + 1) as f64);
+            assert_eq!(fitnesses[i], Some((i + 1) as f64));
         }
     }
 
@@ -599,6 +727,9 @@ mod tests {
 
         let (_, minimized) = express_and_score(&population, &(), &NodeCount(Direction::Minimize));
         let (_, maximized) = express_and_score(&population, &(), &NodeCount(Direction::Maximize));
+
+        let minimized = all_living(minimized);
+        let maximized = all_living(maximized);
 
         assert_eq!(minimized, vec![1.0, 2.0, 3.0, 4.0]);
         assert_eq!(maximized, vec![-1.0, -2.0, -3.0, -4.0]);
@@ -656,7 +787,7 @@ mod tests {
         // Maximize, so the oriented values are negated node counts 1..=5. Both
         // halves matter: the values prove `direction` was forwarded, the count
         // proves `evaluate_batch` was.
-        assert_eq!(fitnesses, vec![-1.0, -2.0, -3.0, -4.0, -5.0]);
+        assert_eq!(all_living(fitnesses), vec![-1.0, -2.0, -3.0, -4.0, -5.0]);
         assert_eq!(
             batches.load(std::sync::atomic::Ordering::SeqCst),
             1,
@@ -670,6 +801,56 @@ mod tests {
             express_and_score::<IndexGenome, _>(&[], &(), &NodeCount(Direction::Minimize));
         assert!(graphs.is_empty());
         assert!(fitnesses.is_empty());
+    }
+
+    /// `LivingOnly` panics on a dead graph, and on an empty batch, so reaching
+    /// the assertions proves neither was scored.
+    #[test]
+    fn express_and_score_withholds_the_dead_from_the_objective() {
+        let mixed = [Mortal(4), Mortal(100), Mortal(2)];
+        let (graphs, scores) = express_and_score(&mixed, &(), &LivingOnly(Direction::Maximize));
+
+        // The dead one is in the middle, so a score that slides into its slot shows.
+        assert_eq!(scores, vec![Some(-5.0), None, Some(-3.0)]);
+        assert_eq!(graphs[1].num_nodes, 101, "the dead are still expressed");
+
+        let dead = [Mortal(100), Mortal(200)];
+        let (_, scores) = express_and_score(&dead, &(), &LivingOnly(Direction::Minimize));
+        assert_eq!(scores, vec![None, None]);
+    }
+
+    #[test]
+    fn a_dead_individual_is_ten_percent_worse_than_the_worst_living_one() {
+        // Lower is better, so worse is always upward, below zero included.
+        assert_eq!(dead_fitness(&[Some(10.0), None, Some(20.0)]), Some(22.0));
+        assert_eq!(dead_fitness(&[Some(-10.0), None, Some(-20.0)]), Some(-9.0));
+        assert_eq!(dead_fitness(&[None, None]), None);
+
+        // Scores 10% cannot move, or turns into NaN, which would rank first.
+        for worst in [0.0, -0.0, f64::NEG_INFINITY] {
+            let dead = dead_fitness(&[Some(worst)]).expect("one is alive");
+            assert!(dead > worst, "a worst of {worst} gave {dead}");
+        }
+    }
+
+    #[test]
+    fn the_dead_follow_the_worst_living_score_and_keep_their_last_when_all_die() {
+        let mut population = PopulationFitness::new(vec![Some(10.0), Some(20.0), None]);
+        assert_eq!(population.all(), [10.0, 20.0, 22.0]);
+        assert_eq!(population.logged(), [10.0, 20.0]);
+
+        population.replace(&[1], &[Some(30.0)]);
+        assert_eq!(population.all(), [10.0, 30.0, 33.0]);
+
+        population.replace_all(vec![None, None, None]);
+        assert_eq!(population.all(), [33.0, 33.0, 33.0]);
+        assert_eq!(population.logged(), [33.0, 33.0, 33.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "no living individual")]
+    fn a_starting_population_that_is_all_dead_is_rejected() {
+        PopulationFitness::new(vec![None, None]);
     }
 
     #[test]

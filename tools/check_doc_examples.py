@@ -349,12 +349,15 @@ BUILDER_COMBINATIONS = [
     "num_generations=2,gene_length=8,infection_rate=0.5,num_epidemics=2",
     # The other route, and the branches that reveal extra fields: steady_state
     # shows `replacement`, random_subset shows `scope_size`, tournament shows
-    # `tournament_size`, and sda replaces `gene_length` with its automaton size.
+    # `tournament_size`, and sda replaces `gene_length` with its automaton size
+    # and adds its network limits.
     "evolution=steady_state,replacement=worst,scope=random_subset,"
     "selection=tournament,genome=sda,fitness=epi_length,"
     "population_size=12,network_size=20,crossover_rate=0.9,mutation_rate=0.2,"
     "num_mating_events=10,scope_size=6,tournament_size=3,"
-    "num_states=4,max_resp_len=3,infection_rate=0.5,num_epidemics=2",
+    "num_states=4,max_resp_len=3,min_edges_per_node=0.5,max_edges_per_node=9,"
+    "min_weight_per_node=0.5,max_weight_per_node=9,"
+    "infection_rate=0.5,num_epidemics=2",
 ]
 
 

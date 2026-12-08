@@ -261,6 +261,40 @@ applies, so a file this page hands you loads.</p>
               </div>
             </div>
           </details>
+
+          <details class="cb-adv">
+            <summary>Network limits <span class="sum-note">none by default, omitted unless set</span></summary>
+            <div class="cb-adv-body">
+              <p class="cb-hint" style="margin:0">A network outside these limits is dead: it is never
+              scored and ranks behind every living one. Each is a total divided by
+              <code>network_size</code>, with every edge counted once. Sparse limits usually need
+              <code>zero_probability</code>, or no living SDA is found to start from.</p>
+              <div class="cb-grid2">
+                <div class="cb-field">
+                  <label class="cb-label" for="min_edges_per_node">Fewest edges <span class="key">min_edges_per_node</span></label>
+                  <input type="number" id="min_edges_per_node" min="0" step="any" placeholder="left out: no limit">
+                  <p class="cb-hint" data-hint="min_edges_per_node">Edges per node, half the average degree.</p>
+                </div>
+                <div class="cb-field">
+                  <label class="cb-label" for="max_edges_per_node">Most edges <span class="key">max_edges_per_node</span></label>
+                  <input type="number" id="max_edges_per_node" min="0" step="any" placeholder="left out: no limit">
+                  <p class="cb-hint" data-hint="max_edges_per_node">Edges per node, half the average degree.</p>
+                </div>
+              </div>
+              <div class="cb-grid2">
+                <div class="cb-field">
+                  <label class="cb-label" for="min_weight_per_node">Least weight <span class="key">min_weight_per_node</span></label>
+                  <input type="number" id="min_weight_per_node" min="0" step="any" placeholder="left out: no limit">
+                  <p class="cb-hint" data-hint="min_weight_per_node">Total edge weight per node.</p>
+                </div>
+                <div class="cb-field">
+                  <label class="cb-label" for="max_weight_per_node">Most weight <span class="key">max_weight_per_node</span></label>
+                  <input type="number" id="max_weight_per_node" min="0" step="any" placeholder="left out: no limit">
+                  <p class="cb-hint" data-hint="max_weight_per_node">Total edge weight per node.</p>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
     </section>
@@ -576,6 +610,7 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
   var FLOAT_KEYS = {
     crossover_rate: 1, mutation_rate: 1,
     init_char_mutation_rate: 1, transition_vs_response_rate: 1, zero_probability: 1,
+    min_edges_per_node: 1, max_edges_per_node: 1, min_weight_per_node: 1, max_weight_per_node: 1,
     infection_rate: 1, density_weight: 1
   };
   WEIGHTS.forEach(function (w) { FLOAT_KEYS[w] = 1; });
@@ -593,6 +628,57 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
   function kv(lines, key, v)      { lines.push(key + " = " + fmt(key, v)); }
   function kvs(lines, key, s)     { lines.push(key + ' = "' + s + '"'); }
   function opt(lines, key, v)     { if (v !== null && v !== DEFAULTS[key]) { kv(lines, key, v); } }
+
+  /* ---------------- an SDA's network limits ---------------- */
+
+  /** Write the four limits, or note why no graph could meet them. */
+  function necroticBounds(L, net, mem) {
+    function bound(id) {
+      return num(id, "", { min: 0, optional: true, minMsg: "must be finite and not negative" });
+    }
+    function or(v, fallback) { return v === null ? fallback : v; }
+
+    var set = {
+      min_edges_per_node: bound("min_edges_per_node"),
+      max_edges_per_node: bound("max_edges_per_node"),
+      min_weight_per_node: bound("min_weight_per_node"),
+      max_weight_per_node: bound("max_weight_per_node")
+    };
+
+    // An unset limit is as loose as the graph itself, and a size or cap not yet
+    // chosen rules nothing out.
+    var cap = or(mem, Infinity);
+    var mostEdges = net === null ? Infinity : (net - 1) / 2;
+    var minEdges = or(set.min_edges_per_node, 0);
+    var maxEdges = or(set.max_edges_per_node, mostEdges);
+    var minWeight = or(set.min_weight_per_node, 0);
+    var maxWeight = or(set.max_weight_per_node, cap * mostEdges);
+
+    function refuse(id, msg) { note(id, msg, id); }
+
+    if (minEdges > mostEdges) {
+      refuse("min_edges_per_node", "must be at most " + mostEdges + ", the edges per node of a " +
+             "complete graph on " + net + " nodes");
+    } else if (minEdges > maxEdges) {
+      refuse("min_edges_per_node", "must be at most max_edges_per_node (" + maxEdges + ")");
+    } else if (minWeight > cap * mostEdges) {
+      refuse("min_weight_per_node", "must be at most " + cap * mostEdges + ", the weight per node " +
+             "of a complete graph with every edge at max_edge_multiplicity (" + cap + ")");
+    } else if (minWeight > maxWeight) {
+      refuse("min_weight_per_node", "must be at most max_weight_per_node (" + maxWeight + ")");
+    } else if (minWeight > cap * maxEdges) {
+      refuse("min_weight_per_node", "must be at most " + cap * maxEdges + ", the weight " +
+             "max_edges_per_node (" + maxEdges + ") allows with every edge at " +
+             "max_edge_multiplicity (" + cap + ")");
+    } else if (maxWeight < minEdges) {
+      refuse("max_weight_per_node", "must be at least min_edges_per_node (" + minEdges + "), " +
+             "since every edge weighs at least 1");
+    } else {
+      Object.keys(set).forEach(function (key) {
+        if (set[key] !== null) { kv(L, key, set[key]); }
+      });
+    }
+  }
 
   /* ---------------- the build ---------------- */
 
@@ -775,6 +861,7 @@ that exists. A base graph numbered from 1 rather than 0 has no key here: it goes
                                                minMsg: "must be between 0.0 and 1.0",
                                                maxMsg: "must be between 0.0 and 1.0" });
         if (zp !== null) { kv(L, "zero_probability", zp); }
+        necroticBounds(L, net, mem);
       }
     }
 

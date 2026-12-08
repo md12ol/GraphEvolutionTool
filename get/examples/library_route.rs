@@ -59,7 +59,7 @@ use get::evolver::{Evolver, GenerationalContext, GenerationalEvolver, SharedEvol
 use get::fitness::{Direction, Fitness};
 // `Genome` is imported for its `print` method: a trait's methods are only
 // callable where the trait is in scope.
-use get::genomes::{Genome, SdaContext, SdaGenome, SdaMutation};
+use get::genomes::{Genome, NecroticBounds, SdaContext, SdaGenome, SdaMutation};
 use get::graph::Graph;
 
 /// How many nodes sit at exactly `target_degree`. Larger is better.
@@ -217,6 +217,8 @@ fn run_once(seed: u64) -> get::evolver::EvolutionOutcome<SdaGenome> {
         // Which mutation to apply; the two rates above shape it. SDA ships
         // exactly one, so this is the only choice today.
         mutation: SdaMutation::RedrawOne,
+        // No network is too sparse or too dense to compete.
+        necrotic_bounds: NecroticBounds::default(),
     };
 
     // 3. What the engine owns: the two variation dice rolls and parent
