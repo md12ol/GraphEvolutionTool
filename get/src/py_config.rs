@@ -33,7 +33,7 @@ pub struct PySirParams {
     /// numbering when the run has one and 0-based otherwise; `"random"` draws
     /// a fresh node per epidemic; `"from_file"` takes the base-graph file's own
     /// `# patient_zero`. Left unset it draws a fresh node, except beside a
-    /// base-graph file carrying `# patient_zero`, where the run is refused.
+    /// base-graph file carrying `# patient_zero`, which is refused when loaded.
     #[pyo3(get, set)]
     pub patient_zero: Option<PatientZero>,
     /// Outbreaks averaged per evaluation.

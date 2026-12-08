@@ -285,7 +285,8 @@ fn file_patient_zero(input: InputGraph<'_>) -> Result<usize, String> {
         ),
         InputGraph::Absent => Err(
             "patient_zero is \"from_file\", but the run has no input file to take a node from; \
-             name one with base_graph, or load one with set_base_graph_from_file before run"
+             name one with base_graph, or from Python load one with set_base_graph_from_file \
+             before run"
                 .to_string(),
         ),
     }
