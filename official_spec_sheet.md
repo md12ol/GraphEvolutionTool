@@ -1072,7 +1072,7 @@ The three SIR objectives share their parameters; only `epi_prof_match` adds a ta
 shared block rather than triplicating it, so the TOML stays flat and the Rust stays DRY.
 
 **Validation is a function, not a side effect of parsing.** Today deserialization *is* the
-validation — missing fields, wrong types, unknown keys. **One exception, recorded 2026-09-13:**
+validation: missing fields, wrong types, unknown keys. **One exception:**
 `[fitness]`'s variants `#[serde(flatten)]` their shared SIR block, and `deny_unknown_fields` cannot
 fire through a flatten, so a misspelled key there is silently ignored rather than rejected. `seed` and
 a misplaced `target_profile` are caught by name; nothing else in that block is. A second construction path from Python
@@ -1087,10 +1087,9 @@ named exception:
 
 - `init_state < num_states`
 - `1 <= max_edge_multiplicity <= 255`
-- ~~`tournament_size >= 4` **for steady-state only**, and `population_size >= tournament_size`~~
-  **Corrected 2026-09-13: neither half was what the code does.** The floor of 4 belongs to
-  `[scope] size`, not to `tournament_size`, and it exists because a steady-state event needs two
-  parents and the two individuals they replace to be distinct. `tournament_size` has no floor beyond
+- `[scope] size >= 4` **for steady-state only**. The floor of 4 belongs to `[scope] size`, not to
+  `tournament_size`, and it exists because a steady-state event needs two parents and the two
+  individuals they replace to be distinct. `tournament_size` has no floor beyond
   1, and a tournament may legitimately exceed the population because it samples with replacement.
   Generational has no population floor at all, and that asymmetry is intended: it follows from the
   shape of a steady-state event rather than from an oversight.
@@ -1105,9 +1104,7 @@ named exception:
 - `seeded_sda`, when non-empty, names an existing file, SDA only (§6)
 - `patient_zero < network_size` when pinned — a node index that isn't in the network
 - `0.0 <= crossover_rate <= 1.0`, `0.0 <= mutation_rate <= 1.0`, `0.0 <= infection_rate <= 1.0` —
-  they are probabilities. ~~a negative one or one above 1 currently parses and runs~~ **Corrected
-  2026-09-13: all three are rejected outside the range, with tests covering both ends.** The sheet's
-  intent was satisfied; only the status phrase was stale
+  they are probabilities
 - `num_epidemics >= 1`
 - `min_epidemic_length >= 1` and `max_epidemic_retries >= 1` — defaulting to 3 and 5;
   `min_epidemic_length = 1` disables the re-roll rather than being an error (§5.2)
