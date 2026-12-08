@@ -336,6 +336,13 @@ impl GraphEvolver {
             )));
         }
 
+        if !graph_io::numbering_fits(min_node_index, num_nodes) {
+            return Err(PyValueError::new_err(format!(
+                "min_node_index is {min_node_index}, and numbering {num_nodes} nodes from there \
+                 passes the largest node index GET can hold; pass 0 or 1",
+            )));
+        }
+
         if num_nodes != self.config.network_size {
             return Err(PyValueError::new_err(format!(
                 "base graph has {} nodes but [evolution] network_size is {}; \
@@ -613,7 +620,9 @@ fn shift_out(edges: &mut [(usize, usize, u32)], min_node_index: Option<i64>) {
 /// Put one engine node index back into the caller's own numbering.
 fn node_out(node: usize, min_node_index: Option<i64>) -> usize {
     // Every index here came from the engine, so it is within
-    // `0..network_size` and shifting it back lands where it came from.
+    // `0..network_size` and shifting it back lands where it came from. Cannot
+    // overflow: both the file loader and `set_base_graph` refuse a numbering
+    // whose top index does not fit `i64` and `usize`.
     match min_node_index {
         Some(shift) => (node as i64 + shift) as usize,
         None => node,
@@ -1520,19 +1529,22 @@ mod tests {
 
     /// A negative numbering would shift output node 0 below zero, which
     /// `node_out` casts to a huge `usize`, so node 0 comes back as a node that
-    /// does not exist. The file line refuses one, and the setter must too.
+    /// does not exist. One too high overflows computing its top index. The file
+    /// line refuses both, and the setter must too.
     #[test]
-    fn a_negative_min_node_index_is_refused_and_records_nothing() {
+    fn a_min_node_index_that_cannot_be_written_back_out_is_refused_and_records_nothing() {
         Python::attach(|py| {
             let mut evolver = evolver_with(PYTHON_FITNESS);
 
-            let err = evolver
-                .set_base_graph(py, 8, vec![(0, 1, 1)], -1)
-                .expect_err("a negative numbering cannot be written back out");
+            for min_node_index in [-1, i64::MAX - 5] {
+                let err = evolver
+                    .set_base_graph(py, 8, vec![(0, 1, 1)], min_node_index)
+                    .expect_err("this numbering cannot be written back out");
 
-            assert!(err.to_string().contains("min_node_index"), "{err}");
-            assert!(evolver.base_graph.is_none());
-            assert_eq!(evolver.min_node_index, None);
+                assert!(err.to_string().contains("min_node_index"), "{err}");
+                assert!(evolver.base_graph.is_none());
+                assert_eq!(evolver.min_node_index, None);
+            }
         });
     }
 

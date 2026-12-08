@@ -102,6 +102,9 @@ pub enum RowProblem {
     NonNumericMinNodeIndex,
     /// A second `# min_node_index` line. Carries the line the first one was on.
     RepeatedMinNodeIndex { first: usize },
+    /// A `# min_node_index` so high that numbering this run's nodes from it
+    /// passes the largest index GET can hold. Carries the value and the count.
+    MinNodeIndexTooHigh { lowest: i64, num_nodes: usize },
 }
 
 impl std::fmt::Display for RowProblem {
@@ -184,6 +187,12 @@ impl std::fmt::Display for RowProblem {
                 "a second `# min_node_index` line, line {first} having already given \
                  one; a file is numbered one way, so two is a contradiction rather than \
                  an override"
+            ),
+            RowProblem::MinNodeIndexTooHigh { lowest, num_nodes } => write!(
+                f,
+                "the `# min_node_index` line says {lowest}, and numbering {num_nodes} \
+                 nodes from there passes the largest node index GET can hold; write it \
+                 as `# min_node_index = 0` or `# min_node_index = 1`"
             ),
         }
     }
@@ -372,10 +381,11 @@ pub fn parse_edge_list(
     num_nodes: usize,
     max_edge_multiplicity: u32,
 ) -> Result<EdgeFile, GraphLoadError> {
-    let min_node_index = declared_min_node_index(text, source)?;
+    let min_node_index = declared_min_node_index(text, source, num_nodes)?;
 
     // Signed on purpose: with `num_nodes == 0` this must fall below
-    // `min_node_index`, leaving a range that accepts no index at all.
+    // `min_node_index`, leaving a range that accepts no index at all. Cannot
+    // overflow, because `declared_min_node_index` refuses a numbering that would.
     let highest = min_node_index + num_nodes as i64 - 1;
 
     let mut parsed: Vec<SourcedEdge> = Vec::new();
@@ -588,8 +598,13 @@ pub fn parse_edge_list(
 /// Read in a pass of its own before any row, because every row's range check
 /// needs it and the line may come anywhere in the file, as `# nodes` may.
 /// Negative is rejected: results are shifted back out into this numbering, and
-/// an output index cannot be negative.
-fn declared_min_node_index(text: &str, source: &str) -> Result<i64, GraphLoadError> {
+/// an output index cannot be negative. So is a value too high for `num_nodes`
+/// nodes numbered from it to fit, per [`numbering_fits`].
+fn declared_min_node_index(
+    text: &str,
+    source: &str,
+    num_nodes: usize,
+) -> Result<i64, GraphLoadError> {
     let mut declared: Option<(i64, usize)> = None;
 
     for (index, raw_line) in text.lines().enumerate() {
@@ -620,6 +635,14 @@ fn declared_min_node_index(text: &str, source: &str) -> Result<i64, GraphLoadErr
             });
         }
 
+        if !numbering_fits(lowest, num_nodes) {
+            return Err(GraphLoadError::Row {
+                path: source.to_string(),
+                line,
+                problem: RowProblem::MinNodeIndexTooHigh { lowest, num_nodes },
+            });
+        }
+
         declared = Some((lowest, line));
     }
 
@@ -629,6 +652,20 @@ fn declared_min_node_index(text: &str, source: &str) -> Result<i64, GraphLoadErr
             path: source.to_string(),
         }),
     }
+}
+
+/// Whether `num_nodes` nodes numbered from `min_node_index` all have an index
+/// that fits in both `i64` and `usize`, the two types an index passes through
+/// when results are shifted back out into that numbering.
+pub(crate) fn numbering_fits(min_node_index: i64, num_nodes: usize) -> bool {
+    let Ok(count) = i64::try_from(num_nodes) else {
+        return false;
+    };
+    // One past the highest index, so it fitting means every index does.
+    let Some(end) = min_node_index.checked_add(count) else {
+        return false;
+    };
+    usize::try_from(end).is_ok()
 }
 
 /// The value of a `# <key> = N` header, or `None` for any other comment.
@@ -915,6 +952,20 @@ mod tests {
                 "# min_node_index = 0\n# nodes = 5\n0,1,1\n# min_node_index = 1\n"
             )),
             (4, RowProblem::RepeatedMinNodeIndex { first: 1 })
+        );
+        // Refused rather than overflowing when the range's top is computed.
+        assert_eq!(
+            problem(numbered(&format!(
+                "# min_node_index = {}\n# nodes = 5\n",
+                i64::MAX - 5
+            ))),
+            (
+                1,
+                RowProblem::MinNodeIndexTooHigh {
+                    lowest: i64::MAX - 5,
+                    num_nodes: 10,
+                }
+            )
         );
     }
 
