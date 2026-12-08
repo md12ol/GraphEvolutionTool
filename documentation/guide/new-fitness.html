@@ -255,7 +255,7 @@ impl Fitness for EdgeBudget {
 <table>
   <thead><tr><th>Step</th><th>Where</th><th>What</th></tr></thead>
   <tbody>
-    <tr><td>1</td><td><code>get/src/fitness.rs:393</code></td>
+    <tr><td>1</td><td><code>get/src/fitness.rs:438</code></td>
         <td>implement the trait, and validate the objective's inputs in its constructor</td></tr>
     <tr><td>2</td><td><code>get/src/config.rs:351</code>, <code>:351</code> and <code>:1016</code></td>
         <td>the config variant, its type name, and its validation arm</td></tr>
@@ -287,7 +287,7 @@ impl Fitness for EdgeBudget {
   with the type and its implementation, in <code>get/src/fitness.rs</code>:
 </p>
 
-<pre><code class="language-rust" data-example>// step 1: fitness.rs:393
+<pre><code class="language-rust" data-example>// step 1: fitness.rs:438
 pub struct MyObjective {
     threshold: f64,
 }

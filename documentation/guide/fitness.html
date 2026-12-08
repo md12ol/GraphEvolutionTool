@@ -25,6 +25,7 @@
     fn evaluate(&amp;self, graph: &amp;Graph) -&gt; f64;
     fn direction(&amp;self) -&gt; Direction { Direction::Minimize }
     fn evaluate_batch(&amp;self, graphs: &amp;[Graph]) -&gt; Vec&lt;f64&gt; { /* par_iter over evaluate */ }
+    fn set_patient_zero(&amp;self, _node: usize) {}
 }</code></pre>
 
 <p>
@@ -33,7 +34,8 @@
   better, and is a property of what the function computes, never of the run, so it is never
   configurable. <code>evaluate_batch</code> scores a whole population at once, which is what lets a
   <a href="new-fitness.html">Python objective</a> pay one crossing per batch rather than one per
-  individual.
+  individual. <code>set_patient_zero</code> moves every later epidemic to one node; the three SIR
+  objectives honour it, and every other objective ignores it.
 </p>
 
 <h2 id="gate">Two Number Systems, One Gate</h2>

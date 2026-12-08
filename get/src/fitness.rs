@@ -3,7 +3,7 @@
 
 use std::slice;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -88,6 +88,12 @@ pub trait Fitness: Send + Sync {
             .map(|graph| self.evaluate(graph))
             .collect()
     }
+
+    /// Start every later epidemic from `node`, an engine node index.
+    ///
+    /// The default ignores it, which is right for an objective that runs no
+    /// epidemic; an objective that seeds outbreaks from one node overrides it.
+    fn set_patient_zero(&self, _node: usize) {}
 }
 
 /// A boxed objective is an objective.
@@ -96,11 +102,12 @@ pub trait Fitness: Send + Sync {
 /// `Box` holding a `Fitness` is not itself one until this says so. It has to
 /// live beside the trait — the orphan rule rejects it anywhere else.
 ///
-/// **Every method is forwarded, including the two with defaults**, and both
-/// omissions compile. Without `evaluate_batch` the box inherits the fan-out
+/// **Every method is forwarded, including the three with defaults**, and every
+/// omission compiles. Without `evaluate_batch` the box inherits the fan-out
 /// default, which deadlocks a Python objective and re-seeds an epidemic one per
 /// graph; without `direction` it reports [`Direction::Minimize`] whatever it
-/// holds, running every maximizing search backwards.
+/// holds, running every maximizing search backwards; without
+/// `set_patient_zero` an epidemic objective keeps the node it was built with.
 impl Fitness for Box<dyn Fitness> {
     fn evaluate(&self, graph: &Graph) -> f64 {
         (**self).evaluate(graph)
@@ -112,6 +119,10 @@ impl Fitness for Box<dyn Fitness> {
 
     fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
         (**self).evaluate_batch(graphs)
+    }
+
+    fn set_patient_zero(&self, node: usize) {
+        (**self).set_patient_zero(node)
     }
 }
 
@@ -127,7 +138,14 @@ pub struct EpidemicScorer {
     params: SirSampleParams,
     run_seed: u64,
     batches_scored: AtomicU64,
+    /// The node every epidemic starts from, or [`NO_PATIENT_ZERO`] to draw one
+    /// per epidemic. Held apart from `params` so it can change mid-run.
+    patient_zero: AtomicUsize,
 }
+
+/// `EpidemicScorer::patient_zero`'s "draw a fresh node" value. No graph has a
+/// node with this index.
+const NO_PATIENT_ZERO: usize = usize::MAX;
 
 impl EpidemicScorer {
     /// Build a scorer for one run.
@@ -135,11 +153,19 @@ impl EpidemicScorer {
     /// `run_seed` is this run's share of the master seed handed to
     /// `GraphEvolver::run`; `[fitness]` has no seed of its own.
     pub fn new(params: SirSampleParams, run_seed: u64) -> Self {
+        let patient_zero = params.epidemic.patient_zero.unwrap_or(NO_PATIENT_ZERO);
         Self {
             params,
             run_seed,
             batches_scored: AtomicU64::new(0),
+            patient_zero: AtomicUsize::new(patient_zero),
         }
+    }
+
+    /// Start every later batch's epidemics from `node`, replacing the node
+    /// the scorer was built with.
+    pub fn set_patient_zero(&self, node: usize) {
+        self.patient_zero.store(node, Ordering::Relaxed);
     }
 
     /// The seed for the next batch of graphs, advancing the counter so that
@@ -167,10 +193,17 @@ impl EpidemicScorer {
     pub fn mean_batch(&self, graphs: &[Graph], read: impl Fn(&Epidemic) -> f64 + Sync) -> Vec<f64> {
         let seed = self.next_batch_seed();
 
+        // Read once, so every graph in the batch starts from the same node.
+        let mut params = self.params.clone();
+        params.epidemic.patient_zero = match self.patient_zero.load(Ordering::Relaxed) {
+            NO_PATIENT_ZERO => None,
+            node => Some(node),
+        };
+
         graphs
             .par_iter()
             .map(|graph| {
-                let epidemics = simulate_epidemics(graph, &self.params, seed);
+                let epidemics = simulate_epidemics(graph, &params, seed);
 
                 let mut total = 0.0;
                 for epidemic in &epidemics {
@@ -222,6 +255,10 @@ impl Fitness for EpiSpread {
     fn direction(&self) -> Direction {
         Direction::Maximize
     }
+
+    fn set_patient_zero(&self, node: usize) {
+        self.scorer.set_patient_zero(node);
+    }
 }
 
 /// Timesteps to burn out, averaged over the epidemics. **Maximized.**
@@ -254,6 +291,10 @@ impl Fitness for EpiLength {
 
     fn direction(&self) -> Direction {
         Direction::Maximize
+    }
+
+    fn set_patient_zero(&self, node: usize) {
+        self.scorer.set_patient_zero(node);
     }
 }
 
@@ -316,6 +357,10 @@ impl Fitness for EpiProfMatch {
     fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
         self.scorer
             .mean_batch(graphs, |epidemic| self.rmse(epidemic))
+    }
+
+    fn set_patient_zero(&self, node: usize) {
+        self.scorer.set_patient_zero(node);
     }
 }
 
@@ -885,6 +930,24 @@ def fitness(batch):
             "all six nodes are infected, in two timesteps",
         );
         assert_eq!(objective.direction(), Direction::Maximize);
+    }
+
+    /// The evolver holds its objective boxed, and a box that dropped the call
+    /// would leave every epidemic on the node the objective was built with.
+    #[test]
+    fn a_patient_zero_set_through_the_box_moves_every_later_epidemic() {
+        let objective: Box<dyn Fitness> = Box::new(EpiSpread::new(certain_batch(3), 2026));
+        let mut graph = Graph::new(4, 1);
+        graph.set_edge(0, 1, 1);
+        graph.set_edge(1, 2, 1);
+
+        assert_eq!(objective.evaluate_batch(slice::from_ref(&graph)), vec![3.0]);
+        objective.set_patient_zero(3);
+        assert_eq!(
+            objective.evaluate_batch(slice::from_ref(&graph)),
+            vec![1.0],
+            "node 3 is isolated, so an outbreak from it infects only itself",
+        );
     }
 
     #[test]
