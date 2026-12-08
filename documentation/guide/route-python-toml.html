@@ -277,7 +277,13 @@ python analyze_output.py output/example_*</code></pre>
   ring outside the graph. A layout that solves for them puts them in the middle, which is the one
   place a disconnected node should never appear, and they get their own legend entry, because grey
   is not a point on the degree scale.
+</p>
 
+<p>
+  A result file carrying a <code># patient_zero</code> line, which a run with a pinned
+  <code>patient_zero</code> writes, has that node drawn larger inside a thick red outline, with a
+  <b>Patient Zero</b> legend entry. It keeps the fill its degree gives it, or the grey of an isolated
+  node, so marking it hides nothing the picture was already showing.
 </p>
 
 <div class="callout">
