@@ -1136,9 +1136,9 @@ invocation*, while the config describes the experiment.
 The SDA genome takes `num_states`, `max_resp_len` and `init_state` (default 0) — **not**
 `num_chars`, which is derived from the edge cap (§3.2).
 
-**Two of the key names above are proposals:** `patient_zero_updates` and `seed_base_graph`. Whoever
-implements each one chooses its final name and corrects this section in the same pull request.
-`max_evaluations`, `zero_probability`, `seeded_sda`, `fill_or_clear_probability` and the four
+**One of the key names above is a proposal:** `patient_zero_updates`. Whoever implements it chooses
+its final name and corrects this section in the same pull request. `max_evaluations`,
+`zero_probability`, `seeded_sda`, `fill_or_clear_probability`, `seed_base_graph` and the four
 necrotic bounds are settled.
 
 The three SIR objectives share their parameters; only `epi_prof_match` adds a target. Flatten the

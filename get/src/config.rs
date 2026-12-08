@@ -172,8 +172,8 @@ pub enum GenomeConfig {
 #[serde(deny_unknown_fields)]
 pub struct EdgeEditGenomeConfig {
     pub gene_length: usize,
-    /// Relative probability of each edit operation. Omitted entirely, or
-    /// omitted field by field, every operation defaults to a weight of 1.0.
+    /// The probability of each edit operation, summing to 1. An operation
+    /// left out of the table is 0.0; with no table, all nine are equal.
     #[serde(default)]
     pub operation_weights: EdgeEditOperationWeights,
     /// Which mutation this representation applies.
@@ -198,6 +198,11 @@ pub struct EdgeEditGenomeConfig {
     /// check of ours.
     #[serde(default)]
     pub base_graph: Option<String>,
+    /// Whether a run given a base graph, by this config or by the caller,
+    /// starts with one individual that leaves it unedited. With no base graph
+    /// it has no effect.
+    #[serde(default = "default_seed_base_graph")]
+    pub seed_base_graph: bool,
 }
 
 /// Which mutation an edge-edit genome applies. Mirrors
@@ -419,6 +424,10 @@ fn default_init_char_mutation_rate() -> f64 {
 
 fn default_transition_vs_response_rate() -> f64 {
     crate::genomes::sda::DEFAULT_TRANSITION_VS_RESPONSE_RATE
+}
+
+fn default_seed_base_graph() -> bool {
+    true
 }
 
 fn default_elite_count() -> usize {
@@ -1146,44 +1155,25 @@ num_epidemics  = 30
     }
 
     #[test]
-    fn a_partial_operation_weight_table_leaves_unlisted_operations_at_one() {
-        let weights = edge_edit_weights(&config_text(
-            "\n[genome.operation_weights]\ntoggle = 2.5\nnull = 0.0\n",
-        ));
-
-        assert_eq!(weights.toggle, 2.5);
-        assert_eq!(weights.null, 0.0);
-        assert_eq!(
-            EdgeEditOperationWeights {
-                toggle: 1.0,
-                null: 1.0,
-                ..weights
-            },
-            EdgeEditOperationWeights::default(),
-            "operations absent from the table should keep the default weight"
-        );
-    }
-
-    #[test]
     fn a_full_operation_weight_table_round_trips() {
         let weights = edge_edit_weights(&config_text(
             "\n[genome.operation_weights]\n\
-             toggle = 1.0\nhop = 2.0\nadd = 3.0\ndelete = 4.0\nswap = 5.0\n\
-             local_toggle = 6.0\nlocal_add = 7.0\nlocal_delete = 8.0\nnull = 9.0\n",
+             toggle = 0.01\nhop = 0.02\nadd = 0.03\ndelete = 0.04\nswap = 0.05\n\
+             local_toggle = 0.06\nlocal_add = 0.07\nlocal_delete = 0.08\nnull = 0.64\n",
         ));
 
         assert_eq!(
             weights,
             EdgeEditOperationWeights {
-                toggle: 1.0,
-                hop: 2.0,
-                add: 3.0,
-                delete: 4.0,
-                swap: 5.0,
-                local_toggle: 6.0,
-                local_add: 7.0,
-                local_delete: 8.0,
-                null: 9.0,
+                toggle: 0.01,
+                hop: 0.02,
+                add: 0.03,
+                delete: 0.04,
+                swap: 0.05,
+                local_toggle: 0.06,
+                local_add: 0.07,
+                local_delete: 0.08,
+                null: 0.64,
             }
         );
     }
@@ -2012,18 +2002,40 @@ num_epidemics  = 30
         }
     }
 
+    // An omitted operation is a probability of 0, not a share equal to the
+    // others: if it still defaulted to 1.0, a block naming only the operations
+    // its author wanted would be rejected, or worse, sum to 1 by accident.
+    // And a block written for the relative reading must fail at load, under
+    // the field's name, rather than reach a run.
     #[test]
-    fn all_zero_operation_weights_are_rejected() {
-        // Delegated to `EdgeEditOperationWeights::validate`; this checks the
-        // delegation reports under a field name, not that the rule is restated.
-        let config = Config::from_toml_str(&config_text(
-            "\n[genome.operation_weights]\n\
-             toggle = 0.0\nhop = 0.0\nadd = 0.0\ndelete = 0.0\nswap = 0.0\n\
-             local_toggle = 0.0\nlocal_add = 0.0\nlocal_delete = 0.0\nnull = 0.0\n",
-        ))
-        .expect("all-zero weights should still parse");
+    fn operation_weights_are_absolute_and_a_relative_block_fails_at_load() {
+        let weights = edge_edit_weights(&config_text(
+            "\n[genome.operation_weights]\nadd = 0.6\nnull = 0.4\n",
+        ));
+        assert_eq!(
+            weights,
+            EdgeEditOperationWeights {
+                toggle: 0.0,
+                hop: 0.0,
+                add: 0.6,
+                delete: 0.0,
+                swap: 0.0,
+                local_toggle: 0.0,
+                local_add: 0.0,
+                local_delete: 0.0,
+                null: 0.4,
+            }
+        );
 
-        assert_eq!(validation_field(&config), "operation_weights");
+        let relative = Config::from_toml_str(&config_text(
+            "\n[genome.operation_weights]\n\
+             toggle = 1.0\nhop = 1.0\nadd = 2.0\ndelete = 1.0\nswap = 1.0\n\
+             local_toggle = 1.0\nlocal_add = 1.0\nlocal_delete = 1.0\nnull = 0.5\n",
+        ))
+        .expect("a relative-era block still parses");
+        assert_eq!(validation_field(&relative), "operation_weights");
+        let message = relative.validate().unwrap_err().to_string();
+        assert!(message.contains("before v0.95"), "got: {message}");
     }
 
     /// Build a config whose only unusual part is its `[fitness]` table.

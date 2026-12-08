@@ -22,19 +22,25 @@ const OPERATION_COUNT: usize = 9;
 const OPCODE_MASK: u64 = 0xF;
 
 /// A gene that edits nothing: opcode 8 is `Null` and its payload is unread.
-/// When a run is seeded from a base graph, one individual is built entirely
-/// from these — a soft floor keeping the caller's own graph in generation 0,
-/// not a guarantee: every other individual is still random, and this one can
-/// still be evicted on a bad draw.
+/// When a run has a base graph and `seed_base_graph` is on (the default), one
+/// individual is built entirely from these: a soft floor keeping the caller's
+/// own graph in generation 0, not a guarantee, since every other individual is
+/// still random and this one can still be evicted on a bad draw.
 pub const IDENTITY_GENE: u64 = 8;
 
-/// Relative probabilities for generating each edge-edit operation, set under
+/// How far the nine probabilities may sum from 1 and still count as summing to
+/// it. Loose enough for decimal rounding (`0.7 + 0.2 + 0.1` is
+/// `0.9999999999999999`), tight enough that a mistyped weight is caught.
+const SUM_TOLERANCE: f64 = 1e-9;
+
+/// The probability of generating each edge-edit operation, set under
 /// `[genome.operation_weights]` in `config.toml`.
 ///
-/// They need not sum to anything. An omitted field defaults to `1.0`; a weight
-/// of `0.0` disables its operation outright.
+/// Each number is that operation's own probability, so the nine must sum to 1.
+/// An operation left out of the table has probability `0.0`. With no table at
+/// all, every operation is equally likely.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default = "EdgeEditOperationWeights::none", deny_unknown_fields)]
 pub struct EdgeEditOperationWeights {
     pub toggle: f64,
     pub hop: f64,
@@ -48,19 +54,42 @@ pub struct EdgeEditOperationWeights {
 }
 
 impl EdgeEditOperationWeights {
-    /// Check that the weights define a usable probability distribution.
-    pub fn validate(&self) -> Result<(), &'static str> {
-        let values = self.values();
-        if values
-            .iter()
-            .any(|weight| !weight.is_finite() || *weight < 0.0)
-        {
-            return Err("operation weights must be finite and non-negative");
+    /// Check that the weights are a probability distribution: each finite and
+    /// non-negative, summing to 1.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut sum = 0.0;
+        for weight in self.values() {
+            if !weight.is_finite() || weight < 0.0 {
+                return Err("operation weights must be finite and non-negative".to_string());
+            }
+            sum += weight;
         }
-        if !values.iter().any(|weight| *weight > 0.0) {
-            return Err("at least one operation weight must be positive");
+        // The message names the old reading because a block that sums to
+        // anything else was most likely written when the numbers were relative
+        // weights, and its author needs to know why it stopped loading.
+        if (sum - 1.0).abs() > SUM_TOLERANCE {
+            return Err(format!(
+                "operation weights are probabilities and must sum to 1, these sum to {sum}; \
+                 before v0.95 they were relative weights"
+            ));
         }
         Ok(())
+    }
+
+    /// Every operation at probability 0: what each operation left out of a
+    /// `[genome.operation_weights]` table is read as.
+    fn none() -> Self {
+        Self {
+            toggle: 0.0,
+            hop: 0.0,
+            add: 0.0,
+            delete: 0.0,
+            swap: 0.0,
+            local_toggle: 0.0,
+            local_add: 0.0,
+            local_delete: 0.0,
+            null: 0.0,
+        }
     }
 
     fn values(&self) -> [f64; OPERATION_COUNT] {
@@ -78,18 +107,21 @@ impl EdgeEditOperationWeights {
     }
 }
 
+/// Every operation equally likely: the mix a config with no
+/// `[genome.operation_weights]` table runs with.
 impl Default for EdgeEditOperationWeights {
     fn default() -> Self {
+        let equal = 1.0 / OPERATION_COUNT as f64;
         Self {
-            toggle: 1.0,
-            hop: 1.0,
-            add: 1.0,
-            delete: 1.0,
-            swap: 1.0,
-            local_toggle: 1.0,
-            local_add: 1.0,
-            local_delete: 1.0,
-            null: 1.0,
+            toggle: equal,
+            hop: equal,
+            add: equal,
+            delete: equal,
+            swap: equal,
+            local_toggle: equal,
+            local_add: equal,
+            local_delete: equal,
+            null: equal,
         }
     }
 }
@@ -104,7 +136,7 @@ pub struct EdgeEditOperators {
 impl EdgeEditOperators {
     /// Validate `weights` and compile them into a sampler for the whole
     /// population to share, so weight errors surface here rather than mid-run.
-    pub fn new(weights: EdgeEditOperationWeights) -> Result<Arc<Self>, &'static str> {
+    pub fn new(weights: EdgeEditOperationWeights) -> Result<Arc<Self>, String> {
         weights.validate()?;
         let distribution =
             WeightedIndex::new(weights.values()).expect("weights are validated immediately above");
@@ -305,26 +337,19 @@ mod tests {
         }
     }
 
+    // A negative weight can still leave the nine summing to 1, so the sum
+    // check alone would let it through and hand the sampler a negative
+    // probability.
     #[test]
-    fn operation_weights_are_validated() {
-        assert!(EdgeEditOperationWeights::default().validate().is_ok());
-
-        let all_zero = EdgeEditOperationWeights {
-            add: 0.0,
+    fn a_negative_or_non_finite_operation_weight_is_rejected() {
+        let negative = EdgeEditOperationWeights {
+            toggle: -0.5,
+            add: 1.5,
             ..weights_for_add()
         };
         assert_eq!(
-            all_zero.validate(),
-            Err("at least one operation weight must be positive")
-        );
-
-        let negative = EdgeEditOperationWeights {
-            toggle: -1.0,
-            ..EdgeEditOperationWeights::default()
-        };
-        assert_eq!(
             negative.validate(),
-            Err("operation weights must be finite and non-negative")
+            Err("operation weights must be finite and non-negative".to_string())
         );
 
         let not_finite = EdgeEditOperationWeights {
@@ -333,7 +358,7 @@ mod tests {
         };
         assert_eq!(
             not_finite.validate(),
-            Err("operation weights must be finite and non-negative")
+            Err("operation weights must be finite and non-negative".to_string())
         );
     }
 
@@ -586,6 +611,50 @@ mod tests {
         assert!(right.genes.is_empty());
     }
 
+    // Each weight is its own probability, so a block is coherent only when the
+    // nine sum to 1. The guarded failure is the relative reading surviving:
+    // an all-ones block, or a typo such as `0.02` for `0.2`, would otherwise be
+    // renormalized and run as a mix its author never wrote.
+    #[test]
+    fn operation_weights_must_be_probabilities_summing_to_one() {
+        // `0.7 + 0.2 + 0.1` is `0.9999999999999999` in f64, so an exact
+        // comparison would reject a block written correctly.
+        let rounded = EdgeEditOperationWeights {
+            toggle: 0.7,
+            add: 0.2,
+            null: 0.1,
+            ..weights_for_add()
+        };
+        assert!(rounded.validate().is_ok());
+
+        let relative = EdgeEditOperationWeights {
+            toggle: 1.0,
+            hop: 1.0,
+            add: 1.0,
+            delete: 1.0,
+            swap: 1.0,
+            local_toggle: 1.0,
+            local_add: 1.0,
+            local_delete: 1.0,
+            null: 1.0,
+        };
+        let error = relative
+            .validate()
+            .expect_err("a relative-era block should be rejected");
+        assert!(error.contains("must sum to 1"), "got: {error}");
+        assert!(error.contains("sum to 9"), "got: {error}");
+        assert!(error.contains("relative"), "got: {error}");
+
+        let short = EdgeEditOperationWeights {
+            add: 0.02,
+            null: 0.8,
+            ..weights_for_add()
+        };
+        assert!(short.validate().is_err());
+
+        assert!(EdgeEditOperationWeights::default().validate().is_ok());
+    }
+
     #[test]
     fn mutation_of_an_empty_genome_is_a_noop() {
         let mut genome =
@@ -598,24 +667,16 @@ mod tests {
     }
 
     #[test]
-    fn operators_reject_weights_that_cannot_form_a_distribution() {
-        let all_zero = EdgeEditOperationWeights {
-            add: 0.0,
+    fn operators_reject_weights_that_do_not_sum_to_one() {
+        // The sampler alone would accept these and normalize them, which is
+        // the relative reading; only the validation in `new` refuses them.
+        let relative = EdgeEditOperationWeights {
+            add: 2.0,
+            null: 1.0,
             ..weights_for_add()
         };
-        assert_eq!(
-            EdgeEditOperators::new(all_zero).unwrap_err(),
-            "at least one operation weight must be positive"
-        );
-
-        let not_finite = EdgeEditOperationWeights {
-            toggle: f64::NAN,
-            ..EdgeEditOperationWeights::default()
-        };
-        assert_eq!(
-            EdgeEditOperators::new(not_finite).unwrap_err(),
-            "operation weights must be finite and non-negative"
-        );
+        let error = EdgeEditOperators::new(relative).unwrap_err();
+        assert!(error.contains("must sum to 1"), "got: {error}");
     }
 
     #[test]

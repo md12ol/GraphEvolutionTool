@@ -368,8 +368,8 @@ and mutation. Every one is set from the config and has an
 
 <p>
   All of them are no-ops when their preconditions fail: nothing errors and nothing is retried. You
-  choose the mix with <b>relative weights</b> that need not sum to anything; <code>0.0</code>
-  disables an operation and at least one must be positive.
+  choose the mix with <b>one probability per operation</b>, and the nine must sum to 1;
+  <code>0.0</code> disables an operation.
 </p>
 
 <h3 id="sda">SDA: An Automaton That Writes a Graph</h3>
