@@ -26,7 +26,8 @@ pub struct PySirParams {
     /// Per-edge transmission probability per timestep.
     #[pyo3(get, set)]
     pub infection_rate: f64,
-    /// Pinned patient zero; left unset, a fresh node is drawn per epidemic.
+    /// Pinned patient zero; left unset, a fresh node is drawn per epidemic. In
+    /// the base graph's numbering when the run has one, 0-based otherwise.
     #[pyo3(get, set)]
     pub patient_zero: Option<usize>,
     /// Outbreaks averaged per evaluation.

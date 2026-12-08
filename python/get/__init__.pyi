@@ -109,8 +109,9 @@ class GraphEvolver:
         `UserWarning` and the **last** occurrence wins, compared canonically, so
         `(2, 5)` and `(5, 2)` are one undirected edge.
 
-        A list records no earlier run, so it replaces any evaluation count a
-        base-graph file handed on: `prior_evaluations` goes back to 0.
+        A list records no earlier run, so it replaces the evaluation count and
+        the patient zero a base-graph file handed on. A pinned `patient_zero`
+        is read in this list's numbering, and one outside it is refused.
         """
         ...
     def set_base_graph_from_file(self, path: str) -> None:
@@ -130,10 +131,13 @@ class GraphEvolver:
         names the line it came from. A repeated edge, a zero-weight edge and an
         empty file are each a `UserWarning` rather than an error.
 
-        **A result file hands on its evaluations.** Its `# evaluations` and
-        `# prior_evaluations` lines add up to every later run's
-        `prior_evaluations`, while `evaluations` stays each run's own count. A
-        file without them hands on 0.
+        **A result file hands on its evaluations and its patient zero.** Its
+        `# evaluations` and `# prior_evaluations` lines add up to every later
+        run's `prior_evaluations`, while `evaluations` stays each run's own
+        count; a file without them hands on 0. A file carrying
+        `# patient_zero` starts every later run under that node. A pinned
+        `patient_zero` is read in the file's numbering, and one that names a
+        different node is refused.
         """
         ...
     def set_fitness_function(self, callable: Callable[..., float], direction: str) -> None:
@@ -624,7 +628,9 @@ class SirParams:
         ...
     @property
     def patient_zero(self) -> int | None:
-        """Pinned patient zero; left unset, a fresh node is drawn per epidemic."""
+        """Pinned patient zero; left unset, a fresh node is drawn per epidemic. In
+        the base graph's numbering when the run has one, 0-based otherwise.
+        """
         ...
 
 class OperationWeights:

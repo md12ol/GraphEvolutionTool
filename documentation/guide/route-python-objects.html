@@ -208,6 +208,14 @@ evolver.set_base_graph_from_file("base_graph.csv")</code></pre>
   individual a random edit script instead.
 </p>
 
+<p>
+  <b>To chain one run into the next, go through the file.</b> Save the first run with
+  <code>save_results</code> and load that file with <code>set_base_graph_from_file</code>: the next
+  run starts under the file's <code>patient_zero</code> and reports the file's evaluations as its
+  <code>prior_evaluations</code>. Handing <code>best_edges</code> to <code>set_base_graph</code>
+  carries the graph alone.
+</p>
+
 <div class="warn">
   <b>These loaders warn rather than raise on three things</b>, so a run can start from data you did
   not mean to supply and nothing will stop it.

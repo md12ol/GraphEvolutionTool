@@ -180,7 +180,8 @@
             <code># nodes = N</code> header must equal <code>network_size</code>, and its
             <code># min_node_index = N</code> line says where its numbering starts, which is the
             numbering results come back in. A result file's evaluation counts become the run's
-            <code>prior_evaluations</code>.</td></tr>
+            <code>prior_evaluations</code>, and its <code># patient_zero</code> the node the run
+            starts under.</td></tr>
     <tr><td><code>seed_base_graph</code></td><td><code>true</code></td>
         <td>Whether a run given a base graph starts with one individual that leaves it unedited, so
             the first generation holds the graph you supplied. <code>false</code> makes every
@@ -337,7 +338,11 @@
     <tr><td><code>num_epidemics</code></td><td>required</td>
         <td>Epidemics averaged per evaluation. At least 1, since fitness is their mean.</td></tr>
     <tr><td><code>patient_zero</code></td><td>random each epidemic</td>
-        <td>Fix the seed node instead. When set, it must be less than <code>network_size</code>.</td></tr>
+        <td>Fix the seed node instead. With a base graph it is read in that graph's own numbering
+            and must be one of its nodes; with none it must be less than
+            <code>network_size</code>. A base-graph file carrying <code># patient_zero</code>
+            starts the run under that node when this is unset, and a different node here is
+            refused.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Outbreaks shorter than this are re-simulated. Set to 1 to disable the re-roll.</td></tr>
     <tr><td><code>max_epidemic_retries</code></td><td><code>5</code></td>

@@ -189,7 +189,8 @@ pub struct EdgeEditGenomeConfig {
     /// Numbered however its own `# min_node_index = N` line says, and the run's
     /// results are written back out in that numbering, so a graph this route
     /// produced reloads unchanged. A result file's evaluation counts become
-    /// the run's prior evaluations.
+    /// the run's prior evaluations, and its patient zero the node the run
+    /// starts under; a pinned `patient_zero` is read in the file's numbering.
     ///
     /// Nested under `[genome]` because it is edge-edit's alone — SDA generates
     /// its graph rather than editing one, and naming this under an SDA
@@ -388,7 +389,8 @@ impl FitnessConfig {
 pub struct SirParams {
     /// Per-edge transmission probability per timestep.
     pub infection_rate: f64,
-    /// Pinned patient zero; omitted draws a fresh node per epidemic.
+    /// Pinned patient zero; omitted draws a fresh node per epidemic. In the
+    /// base graph's numbering when the run has one, 0-based otherwise.
     #[serde(default)]
     pub patient_zero: Option<usize>,
     /// Outbreaks averaged per evaluation.
@@ -1058,7 +1060,11 @@ impl Config {
             ));
         }
 
+        // An edge-edit run may be given a base graph, by this config or later
+        // by a setter, and a pinned node is then read in that graph's
+        // numbering, so its range is checked where the graph is loaded.
         if let Some(patient_zero) = sir.patient_zero
+            && !matches!(self.genome, GenomeConfig::EdgeEdit(_))
             && patient_zero >= self.network_size
         {
             return Err(invalid(
@@ -2076,14 +2082,22 @@ num_epidemics  = 30
     }
 
     #[test]
-    fn a_patient_zero_outside_the_network_is_rejected() {
+    fn an_sda_patient_zero_outside_the_network_is_rejected() {
         // The fixture's network_size is 100, so 100 is one past the last node.
-        let config = config_with_fitness(&format!("{SIR_BASE}patient_zero = 100\n"));
-        assert_eq!(validation_field(&config), "patient_zero");
-
-        config_with_fitness(&format!("{SIR_BASE}patient_zero = 99\n"))
+        // SDA takes no base graph, so nothing later could renumber the pin.
+        let sda_with = |node: usize| {
+            Config::from_toml_str(&format!("{}patient_zero = {node}\n", sda_config_text("")))
+                .expect("the fixture parses")
+        };
+        assert_eq!(validation_field(&sda_with(100)), "patient_zero");
+        sda_with(99)
             .validate()
             .expect("the last node is a legal patient zero");
+
+        // An edge-edit pin waits for the base graph that decides its numbering.
+        config_with_fitness(&format!("{SIR_BASE}patient_zero = 100\n"))
+            .validate()
+            .expect("a 1-indexed base graph of 100 nodes has a node 100");
     }
 
     /// An otherwise-valid `epi_prof_match` config carrying the given profile,

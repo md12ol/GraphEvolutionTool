@@ -65,6 +65,10 @@ gene_length = 256
 # is the numbering results come back in. For a config assembled in Python rather
 # than read from a file, set it on the evolver instead:
 # `set_base_graph_from_file("base_graph.csv")`, or `set_base_graph(100, edges)`.
+#
+# Another run's best_individual.txt works as is: the run starts under that
+# file's `# patient_zero`, and reports the file's two evaluation counts, added,
+# as its prior_evaluations.
 
 # A run given a base graph starts with one individual that leaves it unedited.
 # Set this to false to make every individual a random edit script instead.
@@ -90,7 +94,8 @@ infection_rate = 0.5          # high on purpose: at 0.05 an outbreak on a sparse
                               # every individual scores alike and selection has
                               # nothing to act on
 num_epidemics  = 30
-# patient_zero         = 0    # omit for a fresh random seed node per epidemic
+# patient_zero         = 0    # omit for a fresh random seed node per epidemic;
+                              # with a base graph, in that graph's numbering
 # min_epidemic_length  = 3    # outbreaks shorter than this are re-simulated,
 # max_epidemic_retries = 5    # up to this many times. Set length 1 to disable.
 

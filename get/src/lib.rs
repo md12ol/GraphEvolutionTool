@@ -36,7 +36,7 @@ pub mod py_result;
 pub mod sir;
 pub mod stats;
 
-use crate::config::{Config, ConfigError, FitnessConfig, GenomeConfig};
+use crate::config::{Config, ConfigError, FitnessConfig, GenomeConfig, SirParams};
 use crate::evolver::GenerationStats;
 use crate::fitness::{Direction, PyFitness};
 use crate::graph::Graph;
@@ -148,10 +148,15 @@ struct BaseGraph {
     /// What the runs before this one spent: the file's own `# evaluations`
     /// plus its `# prior_evaluations`.
     prior_evaluations: usize,
+    /// The file's `# patient_zero`, in the engine's numbering.
+    patient_zero: Option<usize>,
 }
 
 /// Build a loaded base-graph file into the graph a run edits, carrying the
-/// evaluation count the file hands on.
+/// evaluation count and the patient zero the file hands on.
+///
+/// Refuses a config whose pinned `patient_zero` is outside the file's
+/// numbering or names a different node from the file's.
 fn base_graph_from_file(loaded: &graph_io::EdgeFile, config: &Config) -> PyResult<BaseGraph> {
     // The loader refuses a header above `network_size`, so below it is what
     // lands here, and a file the writer believes is 200 nodes but which says
@@ -173,13 +178,76 @@ fn base_graph_from_file(loaded: &graph_io::EdgeFile, config: &Config) -> PyResul
         )));
     };
 
+    let file_patient_zero = loaded
+        .patient_zero
+        .map(|node| (node, loaded.source.as_str()));
+    starting_patient_zero(config, Some(loaded.min_node_index), file_patient_zero)
+        .map_err(PyValueError::new_err)?;
+
     let mut graph = Graph::new(config.network_size, config.max_edge_multiplicity);
     graph.set_edges(&loaded.edges);
     Ok(BaseGraph {
         graph,
         min_node_index: loaded.min_node_index,
         prior_evaluations,
+        patient_zero: loaded.patient_zero,
     })
+}
+
+/// The node a run's epidemics start from, in the engine's numbering. `None`
+/// when each epidemic draws its own, or when the objective runs none.
+///
+/// A pinned `patient_zero` is read in the base graph's numbering when there is
+/// one, `min_node_index`, and 0-based otherwise. `file` is a base-graph file's
+/// own node, in the engine's numbering, with the file's name for a message: it
+/// is the start when nothing is pinned, and a pin naming any other node is
+/// refused, since the file's graph was evolved under the file's node.
+fn starting_patient_zero(
+    config: &Config,
+    min_node_index: Option<i64>,
+    file: Option<(usize, &str)>,
+) -> Result<Option<usize>, String> {
+    let Some(sir) = sir_params(&config.fitness) else {
+        return Ok(None);
+    };
+    let Some(pinned) = sir.patient_zero else {
+        return Ok(file.map(|(node, _)| node));
+    };
+
+    let lowest = min_node_index.unwrap_or(0);
+    let highest = lowest + config.network_size as i64 - 1;
+    let in_range = match i64::try_from(pinned) {
+        Ok(given) => given >= lowest && given <= highest,
+        Err(_) => false,
+    };
+    if !in_range {
+        return Err(match min_node_index {
+            Some(_) => format!(
+                "patient_zero is {pinned}, outside {lowest}..={highest}; with a base graph it \
+                 is read in that graph's own numbering, as results are written"
+            ),
+            None => format!(
+                "patient_zero is {pinned}, outside 0..={highest}; with no base graph nodes are \
+                 numbered from 0, so it must be less than network_size ({})",
+                config.network_size
+            ),
+        });
+    }
+
+    // The range check above keeps this non-negative.
+    let node = (pinned as i64 - lowest) as usize;
+    if let Some((file_node, source)) = file
+        && file_node != node
+    {
+        return Err(format!(
+            "patient_zero is pinned to {pinned}, but `{source}` carries `# patient_zero = {}`; \
+             a run started from a result file starts under that file's patient zero, so pin \
+             the same node or leave patient_zero unset",
+            file_node as i64 + lowest,
+        ));
+    }
+
+    Ok(Some(node))
 }
 
 /// Python-facing entry point to the graph-evolution engine.
@@ -208,6 +276,9 @@ pub struct GraphEvolver {
     /// What the runs before this one spent, read from a base-graph file. 0
     /// with no base graph, or one that came from a list.
     prior_evaluations: usize,
+    /// A base-graph file's `# patient_zero`, in the engine's numbering: the
+    /// node every run starts under unless the config pins the same one.
+    base_patient_zero: Option<usize>,
     /// The TOML document `config` was parsed from — the run's provenance
     /// record, written alongside its results.
     config_toml: String,
@@ -244,6 +315,7 @@ impl GraphEvolver {
             base_graph: None,
             min_node_index: None,
             prior_evaluations: 0,
+            base_patient_zero: None,
             struct_match_reference: OnceLock::new(),
             config_toml: text,
         };
@@ -283,6 +355,7 @@ impl GraphEvolver {
             base_graph: None,
             min_node_index: None,
             prior_evaluations: 0,
+            base_patient_zero: None,
             struct_match_reference: OnceLock::new(),
             config_toml: text,
         })
@@ -357,8 +430,9 @@ impl GraphEvolver {
     /// `UserWarning` and the **last** occurrence wins, compared canonically, so
     /// `(2, 5)` and `(5, 2)` are one undirected edge.
     ///
-    /// A list records no earlier run, so it replaces any evaluation count a
-    /// base-graph file handed on: `prior_evaluations` goes back to 0.
+    /// A list records no earlier run, so it replaces the evaluation count and
+    /// the patient zero a base-graph file handed on. A pinned `patient_zero`
+    /// is read in this list's numbering, and one outside it is refused.
     #[pyo3(signature = (num_nodes, edges, min_node_index = 0))]
     fn set_base_graph(
         &mut self,
@@ -431,6 +505,9 @@ impl GraphEvolver {
             }
         }
 
+        starting_patient_zero(&self.config, Some(min_node_index), None)
+            .map_err(PyValueError::new_err)?;
+
         // Repeats are collapsed before building: `set_edge` writes each edge in
         // turn, so a list holding a pair twice silently kept whichever came last.
         let mut sourced = Vec::with_capacity(edges.len());
@@ -454,6 +531,7 @@ impl GraphEvolver {
             graph,
             min_node_index,
             prior_evaluations: 0,
+            patient_zero: None,
         });
         Ok(())
     }
@@ -474,10 +552,13 @@ impl GraphEvolver {
     /// names the line it came from. A repeated edge, a zero-weight edge and an
     /// empty file are each a `UserWarning` rather than an error.
     ///
-    /// **A result file hands on its evaluations.** Its `# evaluations` and
-    /// `# prior_evaluations` lines add up to every later run's
-    /// `prior_evaluations`, while `evaluations` stays each run's own count. A
-    /// file without them hands on 0.
+    /// **A result file hands on its evaluations and its patient zero.** Its
+    /// `# evaluations` and `# prior_evaluations` lines add up to every later
+    /// run's `prior_evaluations`, while `evaluations` stays each run's own
+    /// count; a file without them hands on 0. A file carrying
+    /// `# patient_zero` starts every later run under that node. A pinned
+    /// `patient_zero` is read in the file's numbering, and one that names a
+    /// different node is refused.
     fn set_base_graph_from_file(&mut self, py: Python<'_>, path: String) -> PyResult<()> {
         if !matches!(self.config.genome, GenomeConfig::EdgeEdit(_)) {
             return Err(PyValueError::new_err(
@@ -623,7 +704,7 @@ impl GraphEvolver {
         // replicate is `(master, run_index)`. Handing back the derived seed
         // would make the stream draw from *it*, producing a different run.
         let mut patient_zero = None;
-        if let Some(node) = recorded_patient_zero(&self.config.fitness) {
+        if let Some(node) = self.starting_patient_zero()? {
             patient_zero = Some(node_out(node, self.min_node_index));
         }
 
@@ -653,6 +734,14 @@ impl GraphEvolver {
         self.base_graph = Some(base.graph);
         self.min_node_index = Some(base.min_node_index);
         self.prior_evaluations = base.prior_evaluations;
+        self.base_patient_zero = base.patient_zero;
+    }
+
+    /// [`starting_patient_zero`] for the base graph this evolver holds.
+    pub(crate) fn starting_patient_zero(&self) -> PyResult<Option<usize>> {
+        let file = self.base_patient_zero.map(|node| (node, "the base graph"));
+        starting_patient_zero(&self.config, self.min_node_index, file)
+            .map_err(PyValueError::new_err)
     }
 }
 
@@ -676,16 +765,13 @@ fn node_out(node: usize, min_node_index: Option<i64>) -> usize {
     }
 }
 
-/// The patient zero a run records: the pinned node of an epidemic objective, in
-/// the engine's numbering.
-///
-/// `None` when each epidemic draws its own node, since no single node then
-/// describes the run, and for an objective that runs no epidemic.
-fn recorded_patient_zero(fitness: &FitnessConfig) -> Option<usize> {
+/// The epidemic parameters of an objective that runs epidemics, `None` for
+/// one that runs none.
+fn sir_params(fitness: &FitnessConfig) -> Option<&SirParams> {
     match fitness {
         FitnessConfig::EpiSpread { sir }
         | FitnessConfig::EpiLength { sir }
-        | FitnessConfig::EpiProfMatch { sir, .. } => sir.patient_zero,
+        | FitnessConfig::EpiProfMatch { sir, .. } => Some(sir),
         FitnessConfig::StructMatch { .. } | FitnessConfig::Python => None,
     }
 }
@@ -957,6 +1043,7 @@ pub fn run_many_from_toml(
         base_graph: None,
         min_node_index: None,
         prior_evaluations: 0,
+        base_patient_zero: None,
         struct_match_reference: OnceLock::new(),
         config_toml: text.clone(),
     };
@@ -967,7 +1054,10 @@ pub fn run_many_from_toml(
     let seeds = dispatch::replicate_seeds(seed, n_runs);
 
     let mut patient_zero = None;
-    if let Some(node) = recorded_patient_zero(&evolver.config.fitness) {
+    let starting = evolver
+        .starting_patient_zero()
+        .map_err(|err| err.to_string())?;
+    if let Some(node) = starting {
         patient_zero = Some(node_out(node, evolver.min_node_index));
     }
 
@@ -1201,6 +1291,7 @@ mod tests {
             base_graph: None,
             min_node_index: None,
             prior_evaluations: 0,
+            base_patient_zero: None,
             struct_match_reference: OnceLock::new(),
             config_toml: String::new(),
         }
@@ -1307,6 +1398,9 @@ mod tests {
             assert!(messages.is_empty(), "{messages:?}");
         });
     }
+
+    /// The keys of an SDA `[genome]` block, for a config written as text.
+    const SDA_GENOME: &str = "type = \"sda\"\nnum_states = 5\nmax_resp_len = 3\n";
 
     /// An SDA genome block, parsed rather than built, so its defaulted fields
     /// come from the same place a user's config would get them.
@@ -1493,17 +1587,28 @@ mod tests {
 
     /// The config route has no argument to carry a numbering, so it is the one
     /// a lost line would hit hardest: a 1-indexed base graph named in TOML must
-    /// come back out of `get-run` 1-indexed, patient zero included, in a file
-    /// the loader accepts as written.
+    /// come back out of `get-run` 1-indexed, in a file the loader accepts as
+    /// written, and a pinned patient zero is read in that same numbering.
     #[test]
     fn a_one_indexed_config_base_graph_comes_back_one_indexed_from_the_cli_route() {
-        let config_path = folder_holding(
-            "cli_one_indexed",
-            &config_text_with_genome_keys("base_graph = \"base_graph.csv\"")
-                .replace(PYTHON_FITNESS, &format!("{SIR_FITNESS}patient_zero = 0\n")),
-            Some("# nodes = 8\n# min_node_index = 1\n# evaluations = 7\n1,2,1\n2,3,1\n3,8,1\n"),
-        );
+        let graph = "# nodes = 8\n# min_node_index = 1\n# evaluations = 7\n1,2,1\n2,3,1\n3,8,1\n";
+        let pinned = |node: usize| {
+            config_text_with_genome_keys("base_graph = \"base_graph.csv\"").replace(
+                PYTHON_FITNESS,
+                &format!("{SIR_FITNESS}patient_zero = {node}\n"),
+            )
+        };
 
+        // Node 0 does not exist in a 1-indexed graph, though it is a valid
+        // engine index; reading the pin as one would start the run elsewhere.
+        let below = folder_holding("cli_one_indexed_below", &pinned(0), Some(graph));
+        let message = match run_many_from_toml(below.to_str().expect("utf-8 path"), 3, 1) {
+            Ok(_) => panic!("patient_zero = 0 is outside a 1-indexed graph"),
+            Err(message) => message,
+        };
+        assert!(message.contains("outside 1..=8"), "{message}");
+
+        let config_path = folder_holding("cli_one_indexed", &pinned(8), Some(graph));
         let [summary] = <[_; 1]>::try_from(
             run_many_from_toml(config_path.to_str().expect("utf-8 path"), 3, 1)
                 .expect("the run completes"),
@@ -1513,8 +1618,8 @@ mod tests {
         assert_eq!(summary.min_node_index, 1);
         assert_eq!(
             summary.patient_zero,
-            Some(1),
-            "engine node 0 is the file's node 1"
+            Some(8),
+            "the pin as the config wrote it"
         );
 
         let saved = config_path.with_file_name("best_individual.txt");
@@ -1524,12 +1629,76 @@ mod tests {
         let reloaded = graph_io::load_edge_file(&saved, 8, 1)
             .expect("the saved winner reloads under its own numbering line");
         assert_eq!(reloaded.min_node_index, 1);
-        assert_eq!(reloaded.patient_zero, Some(0));
+        assert_eq!(
+            reloaded.patient_zero,
+            Some(7),
+            "the file's node 8 is engine node 7"
+        );
         // The run's own count is written as its own, and the file's count is
         // carried as the prior one, so the next stage can add them.
         assert_eq!(summary.prior_evaluations, 7);
         assert_eq!(reloaded.evaluations, summary.evaluations);
         assert_eq!(reloaded.prior_evaluations, 7);
+    }
+
+    /// Two stages chained through a result file and nothing else: an SDA run
+    /// with a pinned patient zero, then an edge-edit run naming its output as
+    /// the base graph and pinning nothing.
+    #[test]
+    fn an_sda_result_file_hands_its_patient_zero_and_count_to_an_edge_edit_run() {
+        let stage_one = folder_holding(
+            "handoff_stage_one",
+            &config_text_with_genome_keys("")
+                .replace("type = \"edge_edit\"\ngene_length = 16\n", SDA_GENOME)
+                .replace(PYTHON_FITNESS, &format!("{SIR_FITNESS}patient_zero = 3\n")),
+            None,
+        );
+        let [first] = <[_; 1]>::try_from(
+            run_many_from_toml(stage_one.to_str().expect("utf-8 path"), 5, 1)
+                .expect("stage one runs"),
+        )
+        .unwrap_or_else(|_| panic!("one run returns one summary"));
+        let handed_on = stage_one.with_file_name("best_individual.txt");
+        first
+            .save_results(handed_on.to_str().expect("utf-8 path"))
+            .expect("stage one's result saves");
+        let file = std::fs::read_to_string(&handed_on).expect("the result reads back");
+
+        let stage_two = |name: &str, pin: &str| {
+            folder_holding(
+                name,
+                &config_text_with_genome_keys("base_graph = \"base_graph.csv\"")
+                    .replace(PYTHON_FITNESS, &format!("{SIR_FITNESS}{pin}")),
+                Some(&file),
+            )
+        };
+        let run = |config: &Path| {
+            let [summary] = <[_; 1]>::try_from(
+                run_many_from_toml(config.to_str().expect("utf-8 path"), 9, 1)
+                    .expect("stage two runs"),
+            )
+            .unwrap_or_else(|_| panic!("one run returns one summary"));
+            summary
+        };
+
+        let unpinned = run(&stage_two("handoff_stage_two", ""));
+        assert_eq!(unpinned.patient_zero, Some(3), "the file's node, recorded");
+        assert_eq!(unpinned.prior_evaluations, first.evaluations);
+        assert!(unpinned.evaluations > 0, "its own count, not the file's");
+
+        // Evolving under the file's node is indistinguishable from pinning it:
+        // the same seed then replays every epidemic.
+        let pinned = run(&stage_two("handoff_stage_two_pinned", "patient_zero = 3\n"));
+        assert_eq!(pinned.best_fitness, unpinned.best_fitness);
+        assert_eq!(pinned.best_edges, unpinned.best_edges);
+
+        let refused = stage_two("handoff_stage_two_refused", "patient_zero = 4\n");
+        let message = match run_many_from_toml(refused.to_str().expect("utf-8 path"), 9, 1) {
+            Ok(_) => panic!("a pin naming another node than the file's is refused"),
+            Err(message) => message,
+        };
+        assert!(message.contains("pinned to 4"), "{message}");
+        assert!(message.contains("# patient_zero = 3"), "{message}");
     }
 
     #[test]
@@ -1615,7 +1784,8 @@ mod tests {
             let mut evolver = evolver_with(PYTHON_FITNESS);
             let path = file_holding(
                 "replaced",
-                "1,2,1\n# min_node_index = 1\n# evaluations = 40\n# prior_evaluations = 2\n",
+                "1,2,1\n# min_node_index = 1\n# evaluations = 40\n# prior_evaluations = 2\n\
+                 # patient_zero = 2\n",
             );
 
             evolver
@@ -1626,14 +1796,16 @@ mod tests {
                 evolver.prior_evaluations, 42,
                 "the file's run and its priors"
             );
+            assert_eq!(evolver.base_patient_zero, Some(1), "the file's node 2");
 
-            // A list records no run, so a count left behind would credit this
-            // run's chain with evaluations it never followed.
+            // A list records no run, so a count or node left behind would hand
+            // this run what the file's run did.
             evolver
                 .set_base_graph(py, 8, vec![(0, 1, 1)], 0)
                 .expect("a 0-indexed list replaces it");
             assert_eq!(evolver.min_node_index, Some(0));
             assert_eq!(evolver.prior_evaluations, 0);
+            assert_eq!(evolver.base_patient_zero, None);
 
             std::fs::remove_file(&path).expect("cleanup");
         });
