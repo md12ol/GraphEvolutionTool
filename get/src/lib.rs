@@ -1684,7 +1684,11 @@ mod tests {
         let unpinned = run(&stage_two("handoff_stage_two", ""));
         assert_eq!(unpinned.patient_zero, Some(3), "the file's node, recorded");
         assert_eq!(unpinned.prior_evaluations, first.evaluations);
-        assert!(unpinned.evaluations > 0, "its own count, not the file's");
+        assert_eq!(
+            unpinned.evaluations,
+            10 * (5 + 1),
+            "ten individuals scored at the start and in each of five generations, none of the file's"
+        );
 
         // Evolving under the file's node is indistinguishable from pinning it:
         // the same seed then replays every epidemic.
