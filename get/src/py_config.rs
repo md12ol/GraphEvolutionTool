@@ -11,10 +11,13 @@
 //! a complex enum and serde rejects the tuple variant it would become. It is
 //! also why several variants here carry an empty struct body.
 
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use toml::Value;
 use toml::map::Map;
+
+use crate::config::PatientZero;
 
 /// Epidemic sampling parameters, shared by the epidemic objectives.
 ///
@@ -26,10 +29,13 @@ pub struct PySirParams {
     /// Per-edge transmission probability per timestep.
     #[pyo3(get, set)]
     pub infection_rate: f64,
-    /// Pinned patient zero; left unset, a fresh node is drawn per epidemic. In
-    /// the base graph's numbering when the run has one, 0-based otherwise.
+    /// Where each epidemic starts. A node index pins it, in the base graph's
+    /// numbering when the run has one and 0-based otherwise; `"random"` draws
+    /// a fresh node per epidemic; `"from_file"` takes the base-graph file's own
+    /// `# patient_zero`. Left unset it draws a fresh node, except beside a
+    /// base-graph file carrying `# patient_zero`, where the run is refused.
     #[pyo3(get, set)]
-    pub patient_zero: Option<usize>,
+    pub patient_zero: Option<PatientZero>,
     /// Outbreaks averaged per evaluation.
     #[pyo3(get, set)]
     pub num_epidemics: usize,
@@ -54,7 +60,7 @@ impl PySirParams {
     pub fn new(
         infection_rate: f64,
         num_epidemics: usize,
-        patient_zero: Option<usize>,
+        patient_zero: Option<PatientZero>,
         min_epidemic_length: usize,
         max_epidemic_retries: usize,
     ) -> Self {
@@ -64,6 +70,45 @@ impl PySirParams {
             num_epidemics,
             min_epidemic_length,
             max_epidemic_retries,
+        }
+    }
+}
+
+// An int or one of two strings, refused here rather than at `from_config`,
+// where a string the parser cannot read would be reported as a bug in GET.
+impl<'a, 'py> FromPyObject<'a, 'py> for PatientZero {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(form) = value.extract::<String>() {
+            if form == "random" {
+                return Ok(PatientZero::Random);
+            }
+            if form == "from_file" {
+                return Ok(PatientZero::FromFile);
+            }
+        } else if let Ok(node) = value.extract::<usize>() {
+            return Ok(PatientZero::Node(node));
+        }
+
+        Err(PyValueError::new_err(format!(
+            "patient_zero must be a node index (an int, 0 or more), \"random\" or \
+             \"from_file\"; got {}",
+            value.repr()?,
+        )))
+    }
+}
+
+impl<'py> IntoPyObject<'py> for PatientZero {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        match self {
+            PatientZero::Node(node) => node.into_bound_py_any(py),
+            PatientZero::Random => "random".into_bound_py_any(py),
+            PatientZero::FromFile => "from_file".into_bound_py_any(py),
         }
     }
 }
@@ -586,10 +631,16 @@ impl PySirParams {
             "max_epidemic_retries".to_string(),
             integer("max_epidemic_retries", self.max_epidemic_retries)?,
         );
-        // Omitted when unset: a null would not parse, and a sentinel would pin
-        // patient zero to a node the user never chose.
-        if let Some(node) = self.patient_zero {
-            table.insert("patient_zero".to_string(), integer("patient_zero", node)?);
+        // Omitted when unset: a null would not parse, and writing "random" for
+        // it would silently set aside a file's node, where unset is refused.
+        let patient_zero = match self.patient_zero {
+            Some(PatientZero::Node(node)) => Some(integer("patient_zero", node)?),
+            Some(PatientZero::Random) => Some(Value::String("random".to_string())),
+            Some(PatientZero::FromFile) => Some(Value::String("from_file".to_string())),
+            None => None,
+        };
+        if let Some(value) = patient_zero {
+            table.insert("patient_zero".to_string(), value);
         }
         Ok(())
     }
@@ -1307,7 +1358,7 @@ mod tests {
 
     #[test]
     fn all_four_fitness_variants_survive_the_round_trip() {
-        let sir = PySirParams::new(0.05, 30, Some(7), 1, 9);
+        let sir = PySirParams::new(0.05, 30, Some(PatientZero::Node(7)), 1, 9);
 
         let mut config = mirror();
         config.fitness = PyFitnessConfig::EpiLength { sir: sir.clone() };
@@ -1318,8 +1369,11 @@ mod tests {
             other => panic!("expected epi_length, got {other:?}"),
         }
 
+        // Each string form on its own objective, since each is its own literal.
+        let mut from_file = sir.clone();
+        from_file.patient_zero = Some(PatientZero::FromFile);
         config.fitness = PyFitnessConfig::EpiProfMatch {
-            sir: sir.clone(),
+            sir: from_file,
             target_profile: vec![0.0, 2.5, 7.0, 1.25],
         };
         match round_trip(&config).fitness {
@@ -1327,10 +1381,20 @@ mod tests {
                 sir,
                 target_profile,
             } => {
-                assert_sir(&sir, 0.05, 30, Some(PatientZero::Node(7)), 1, 9);
+                assert_sir(&sir, 0.05, 30, Some(PatientZero::FromFile), 1, 9);
                 assert_eq!(target_profile, vec![0.0, 2.5, 7.0, 1.25]);
             }
             other => panic!("expected epi_prof_match, got {other:?}"),
+        }
+
+        let mut random = sir.clone();
+        random.patient_zero = Some(PatientZero::Random);
+        config.fitness = PyFitnessConfig::EpiSpread { sir: random };
+        match round_trip(&config).fitness {
+            FitnessConfig::EpiSpread { sir } => {
+                assert_sir(&sir, 0.05, 30, Some(PatientZero::Random), 1, 9)
+            }
+            other => panic!("expected epi_spread, got {other:?}"),
         }
 
         // The variant that forced this module to exist: pyo3 needs the empty
@@ -1379,6 +1443,35 @@ mod tests {
             !text.contains("patient_zero"),
             "an unset patient zero should not reach the document at all:\n{text}"
         );
+    }
+
+    /// The Python conversion is hand-written, so a form it drops, or a value
+    /// it lets through to fail later as a bug in GET, is ours to catch.
+    #[test]
+    fn each_python_patient_zero_form_converts_both_ways_and_anything_else_is_refused() {
+        Python::attach(|py| {
+            for (source, form) in [
+                (c"4", PatientZero::Node(4)),
+                (c"'random'", PatientZero::Random),
+                (c"'from_file'", PatientZero::FromFile),
+            ] {
+                let value = py.eval(source, None, None).expect("the literal evaluates");
+                let extracted: PatientZero = value.extract().expect("a known form");
+                assert_eq!(extracted, form);
+                let back = form.into_bound_py_any(py).expect("converts back");
+                assert!(back.eq(&value).expect("compares"), "{back} for {value}");
+            }
+
+            for source in [c"'rand'", c"-1", c"1.5", c"None"] {
+                let value = py.eval(source, None, None).expect("the literal evaluates");
+                let message = value
+                    .extract::<PatientZero>()
+                    .expect_err("not a form")
+                    .to_string();
+                assert!(message.contains("\"from_file\""), "{message}");
+                assert!(message.contains("\"random\""), "{message}");
+            }
+        });
     }
 
     #[test]

@@ -5,7 +5,7 @@ Type annotations here are written by hand and survive regeneration; everything
 else comes from the built module.
 """
 
-from typing import Callable
+from typing import Callable, Literal
 
 __all__ = ['GraphEvolver', 'Config', 'EvolutionConfig', 'ReplacementConfig', 'ScopeConfig', 'SelectionConfig', 'CrossoverConfig', 'EdgeEditMutationConfig', 'SdaMutationConfig', 'GenomeConfig', 'FitnessConfig', 'SirParams', 'OperationWeights', 'RunResult', 'GenerationStats']
 
@@ -610,7 +610,7 @@ class SirParams:
     Nothing is range-checked here; every field is checked when the config is
     handed to an evolver.
     """
-    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
+    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
         ...
     @property
     def infection_rate(self) -> float:
@@ -629,9 +629,12 @@ class SirParams:
         """Outbreaks averaged per evaluation."""
         ...
     @property
-    def patient_zero(self) -> int | None:
-        """Pinned patient zero; left unset, a fresh node is drawn per epidemic. In
-        the base graph's numbering when the run has one, 0-based otherwise.
+    def patient_zero(self) -> int | Literal['random', 'from_file'] | None:
+        """Where each epidemic starts. A node index pins it, in the base graph's
+        numbering when the run has one and 0-based otherwise; `"random"` draws
+        a fresh node per epidemic; `"from_file"` takes the base-graph file's own
+        `# patient_zero`. Left unset it draws a fresh node, except beside a
+        base-graph file carrying `# patient_zero`, where the run is refused.
         """
         ...
 
