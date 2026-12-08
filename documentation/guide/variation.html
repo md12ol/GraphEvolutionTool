@@ -305,6 +305,19 @@ the two evolution strategies cannot drift apart on what a mutation means.</figca
   ends between two of them, so the last row always carries the final evaluation count and
   <code>history.len() == num_mating_events.div_ceil(population_size) + 1</code> for a run that is not
   stopped early by <code>max_evaluations</code>. Logging every event would give a 100,000-row history.
+  A patient zero sweep that falls due on a logged event runs before that row, so with sweeps on,
+  iteration 0 is the starting population as the opening sweep rescored it, and its evaluation count
+  includes that sweep.
+</p>
+
+<p>
+  <b>Patient zero sweeps:</b> with <code>patient_zero_updates</code> above zero (an
+  <a href="fitness.html#sir">SIR objective</a> key), the run re-chooses patient zero that many
+  times, evenly spaced from the start, the first before iteration 0. A sweep scores the whole
+  population under every node, keeps the node with the best total, and rescores the population
+  under it, which makes it the one place steady-state rescores individuals it did not just breed.
+  It costs <code>(network_size + 1) &times; population_size</code> evaluations, and a sweep that
+  would pass <code>max_evaluations</code> ends the run.
 </p>
 
 <h3>Choosing Between Them</h3>
@@ -331,7 +344,8 @@ the two evolution strategies cannot drift apart on what a mutation means.</figca
 <div class="warn">
   <b>Steady-state carries stale fitnesses, and this is a known accepted limitation.</b> Only the two
   new children are scored per event, so an individual that is not replaced keeps the fitness it was
-  born with, and a score can stand for thousands of events. The bias compounds in the worst available
+  born with until a patient zero sweep, if the run has any, rescores the population, and a score can
+  stand for thousands of events. The bias compounds in the worst available
   direction, since a lucky score makes an individual both likelier to be selected and less likely to
   be replaced. It stands because rescoring per event is exactly the <code>O(population)</code> work
   that scope-local replacement exists to avoid. <b>Prefer generational when the objective is
