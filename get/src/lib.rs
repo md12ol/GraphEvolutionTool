@@ -37,10 +37,10 @@ pub mod sir;
 pub mod stats;
 
 use crate::config::{
-    Config, ConfigError, FitnessConfig, GenomeConfig, PatientZero, SdaGenomeConfig, SirParams,
+    Config, ConfigError, FitnessConfig, GenomeConfig, PatientZero, SdaGenomeConfig,
 };
 use crate::dispatch::StartingPoint;
-use crate::evolver::GenerationStats;
+use crate::evolver::{GenerationStats, PatientZeroSweep};
 use crate::fitness::{Direction, PyFitness};
 use crate::genomes::{Genome, SdaGenome};
 use crate::graph::Graph;
@@ -48,7 +48,7 @@ use crate::graph_io::{LoadWarning, SourcedEdge, canonicalize};
 use crate::py_config::{
     PyConfig, PyCrossoverConfig, PyEdgeEditMutationConfig, PyEvolutionConfig, PyFitnessConfig,
     PyGenomeConfig, PyOperationWeights, PyReplacementConfig, PyScopeConfig, PySdaMutationConfig,
-    PySelectionConfig, PySirParams, config_error_to_py,
+    PySelectionConfig, PySirParams, PySweeps, config_error_to_py,
 };
 use crate::py_result::{PyGenerationStats, PyRunResult};
 use crate::stats::ReferenceStatistics;
@@ -67,7 +67,11 @@ type NamedGraph = (String, usize, Vec<(usize, usize, u32)>);
 ///
 /// `stacklevel` is 2, so a message points at the line that called the setter
 /// rather than at this function.
-fn emit_load_warnings(py: Python<'_>, source: &str, warnings: &[LoadWarning]) -> PyResult<()> {
+fn emit_load_warnings(
+    py: Python<'_>,
+    source: &str,
+    warnings: &[impl std::fmt::Display],
+) -> PyResult<()> {
     let category = py.get_type::<PyUserWarning>();
 
     for warning in warnings {
@@ -89,7 +93,7 @@ fn emit_load_warnings(py: Python<'_>, source: &str, warnings: &[LoadWarning]) ->
 pub(crate) fn emit_load_warnings_maybe(
     py: Option<Python<'_>>,
     source: &str,
-    warnings: &[LoadWarning],
+    warnings: &[impl std::fmt::Display],
 ) -> PyResult<()> {
     match py {
         Some(py) => emit_load_warnings(py, source, warnings),
@@ -406,13 +410,13 @@ fn starting_patient_zero(
     min_node_index: Option<i64>,
     input: InputGraph<'_>,
 ) -> Result<Option<usize>, String> {
-    let Some(sir) = sir_params(&config.fitness) else {
+    let Some(sir) = config.fitness.sir() else {
         return Ok(None);
     };
 
     match sir.patient_zero {
         Some(PatientZero::Node(pinned)) => pinned_patient_zero(config, min_node_index, pinned),
-        Some(PatientZero::Random) => Ok(None),
+        Some(PatientZero::Random | PatientZero::Sweeps(_)) => Ok(None),
         Some(PatientZero::FromFile) => file_patient_zero(input).map(Some),
         None => {
             if let InputGraph::File {
@@ -422,7 +426,8 @@ fn starting_patient_zero(
             {
                 return Err(format!(
                     "`{source}` carries `# patient_zero = {}`, but patient_zero is not set; \
-                     write patient_zero = \"from_file\" to keep that node, or \
+                     write patient_zero = \"from_file\" to keep that node, \
+                     patient_zero = {{ sweeps = N }} to re-choose it over the population, or \
                      patient_zero = \"random\" for a fresh node per epidemic",
                     node_out(node, min_node_index),
                 ));
@@ -549,6 +554,7 @@ impl GraphEvolver {
         config
             .validate()
             .map_err(|err| PyValueError::new_err(format!("failed to load config: {err}")))?;
+        emit_load_warnings(py, "config", &config.load_warnings())?;
         // Loaded here rather than at `run`, so a bad path is an error where the
         // config was named. A later `set_base_graph` call overwrites it: the
         // setter is the more specific instruction and it arrives second.
@@ -567,7 +573,7 @@ impl GraphEvolver {
     /// A field too large for a TOML integer is rejected here, which a
     /// `config.toml` writer never meets.
     #[staticmethod]
-    fn from_config(config: &PyConfig) -> PyResult<Self> {
+    fn from_config(py: Python<'_>, config: &PyConfig) -> PyResult<Self> {
         let text = config.to_toml()?;
 
         let parsed = Config::from_toml_str(&text).map_err(|err| {
@@ -580,6 +586,7 @@ impl GraphEvolver {
         // Rewritten into the Python attribute path that produced the field, for
         // a caller who never saw a TOML document.
         parsed.validate().map_err(|err| config_error_to_py(&err))?;
+        emit_load_warnings(py, "config", &parsed.load_warnings())?;
 
         Ok(Self::starting_from(parsed, text, None, None))
     }
@@ -645,7 +652,7 @@ impl GraphEvolver {
     /// takes it as an argument and `set_base_graph_from_file` does not.
     ///
     /// **Left unset, every run starts from an empty graph.** Several edit
-    /// opcodes need existing structure to walk, so early generations do little
+    /// operations need existing structure to walk, so early generations do little
     /// until `Add` and `Toggle` have built some. That is self-correcting.
     ///
     /// A rejected edge raises `ValueError` naming the index as the caller wrote
@@ -939,6 +946,7 @@ impl GraphEvolver {
         for (run_index, mut outcome) in outcomes.into_iter().enumerate() {
             // The one place a node index goes back to the caller's numbering.
             shift_out(&mut outcome.best_edges, self.min_node_index);
+            shift_sweeps_out(&mut outcome.patient_zero_sweeps, self.min_node_index);
 
             results.push(PyRunResult::from_erased(
                 outcome,
@@ -1040,6 +1048,14 @@ fn shift_out(edges: &mut [(usize, usize, u32)], min_node_index: Option<i64>) {
     }
 }
 
+/// Put the node each patient zero sweep chose back into the caller's own
+/// numbering.
+fn shift_sweeps_out(sweeps: &mut [PatientZeroSweep], min_node_index: Option<i64>) {
+    for sweep in sweeps.iter_mut() {
+        sweep.node = node_out(sweep.node, min_node_index);
+    }
+}
+
 /// Put one engine node index back into the caller's own numbering.
 fn node_out(node: usize, min_node_index: Option<i64>) -> usize {
     // Every index here came from the engine, so it is within
@@ -1049,17 +1065,6 @@ fn node_out(node: usize, min_node_index: Option<i64>) -> usize {
     match min_node_index {
         Some(shift) => (node as i64 + shift) as usize,
         None => node,
-    }
-}
-
-/// The epidemic parameters of an objective that runs epidemics, `None` for
-/// one that runs none.
-fn sir_params(fitness: &FitnessConfig) -> Option<&SirParams> {
-    match fitness {
-        FitnessConfig::EpiSpread { sir }
-        | FitnessConfig::EpiLength { sir }
-        | FitnessConfig::EpiProfMatch { sir, .. } => Some(sir),
-        FitnessConfig::StructMatch { .. } | FitnessConfig::Python => None,
     }
 }
 
@@ -1075,10 +1080,15 @@ pub struct RunSummary {
     /// How many nodes that network has, isolated ones included. Stated rather
     /// than counted from `best_edges`, which cannot see an isolated node.
     pub num_nodes: usize,
-    /// The node every epidemic of this run started from, in the same
-    /// numbering as `best_edges`. `None` when each epidemic drew its own, or
-    /// when the objective runs no epidemic.
+    /// The node this run's epidemics started from when it ended, in the same
+    /// numbering as `best_edges`: the last sweep's choice when the run swept.
+    /// `None` when each epidemic drew its own, or when the objective runs no
+    /// epidemic.
     pub patient_zero: Option<usize>,
+    /// Every patient zero sweep, in order, as `(iteration, evaluations, node)`:
+    /// the mating events and the evaluations before it, and the node it chose,
+    /// numbered like `patient_zero`. Empty when the run made none.
+    pub patient_zero_sweeps: Vec<(usize, usize, usize)>,
     /// The best individual's genome, via `Genome::print`.
     pub best_genome_repr: String,
     /// The convergence log, one row per logged iteration.
@@ -1319,6 +1329,8 @@ pub fn run_many_from_toml(
     config
         .validate()
         .map_err(|err| format!("failed to load config: {err}"))?;
+    emit_load_warnings_maybe(None, "config", &config.load_warnings())
+        .map_err(|err| err.to_string())?;
 
     // `None` for the GIL: this route never acquires one, so a load warning is
     // printed to stderr rather than raised as a `UserWarning`.
@@ -1354,12 +1366,16 @@ pub fn run_many_from_toml(
 
         let mut best_edges = outcome.best_edges;
         shift_out(&mut best_edges, evolver.min_node_index);
+        let mut sweeps = outcome.patient_zero_sweeps;
+        shift_sweeps_out(&mut sweeps, evolver.min_node_index);
+        let (patient_zero, patient_zero_sweeps) = py_result::ended_under(patient_zero, &sweeps);
 
         summaries.push(RunSummary {
             best_fitness: outcome.best_fitness,
             best_edges,
             num_nodes: outcome.num_nodes,
             patient_zero,
+            patient_zero_sweeps,
             best_genome_repr: outcome.best_genome_repr,
             history: outcome.history,
             evaluations: outcome.evaluations,
@@ -1405,6 +1421,7 @@ fn get(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyGenomeConfig>()?;
     m.add_class::<PyFitnessConfig>()?;
     m.add_class::<PySirParams>()?;
+    m.add_class::<PySweeps>()?;
     m.add_class::<PyOperationWeights>()?;
     m.add_class::<PyRunResult>()?;
     m.add_class::<PyGenerationStats>()?;
@@ -1499,6 +1516,7 @@ mod tests {
             best_edges: Vec::new(),
             num_nodes: 0,
             patient_zero: None,
+            patient_zero_sweeps: Vec::new(),
             history: Vec::new(),
             evaluations: 0,
             prior_evaluations: 0,
@@ -1921,6 +1939,71 @@ mod tests {
         assert_eq!(reloaded.prior_evaluations, 7);
     }
 
+    /// A swept run hands on the node it ended under, in the base graph's
+    /// numbering; one that recorded its starting node would start the next
+    /// stage somewhere this run never evolved for. The base graph carries a
+    /// node of its own, which sweeps set aside without a refusal or a warning.
+    #[test]
+    fn a_swept_run_reports_each_sweep_and_hands_on_its_last_node() {
+        let graph = "# nodes = 8\n# min_node_index = 1\n# patient_zero = 5\n1,2,1\n2,3,1\n3,8,1\n";
+        let swept = |stopping: &str| {
+            config_text_with_genome_keys("base_graph = \"base_graph.csv\"")
+                .replace(
+                    "type = \"generational\"\nnum_generations = 5\nelite_count = 1",
+                    &format!("type = \"steady_state\"\n{stopping}"),
+                )
+                .replace(
+                    PYTHON_FITNESS,
+                    &format!("{SIR_FITNESS}patient_zero = {{ sweeps = 2 }}\n"),
+                )
+        };
+        let only = |config: &Path| {
+            let [summary] = <[_; 1]>::try_from(
+                run_many_from_toml(config.to_str().expect("utf-8 path"), 3, 1)
+                    .expect("the run completes"),
+            )
+            .unwrap_or_else(|_| panic!("one run returns one summary"));
+            summary
+        };
+
+        // Ten individuals on eight nodes: a sweep costs 90 evaluations.
+        let counted = folder_holding("swept", &swept("num_mating_events = 20"), Some(graph));
+        let summary = only(&counted);
+        let sweeps = &summary.patient_zero_sweeps;
+        assert_eq!(sweeps.len(), 2, "{sweeps:?}");
+        assert_eq!((sweeps[0].0, sweeps[0].1), (0, 10));
+        assert_eq!((sweeps[1].0, sweeps[1].1), (10, 120));
+        assert_eq!(summary.evaluations, 10 + 2 * 90 + 2 * 20);
+        assert_eq!(summary.patient_zero, Some(sweeps[1].2));
+
+        let saved = counted.with_file_name("best_individual.txt");
+        summary
+            .save_results(saved.to_str().expect("utf-8 path"))
+            .expect("the result saves");
+        let reloaded = graph_io::load_edge_file(&saved, 8, 1)
+            .expect("the saved node is one of the file's own");
+        assert_eq!(reloaded.patient_zero, Some(sweeps[1].2 - 1));
+
+        // The first sweep ends at 100, past the halfway point, and a second
+        // would reach 190: the run ends before it, and loading says so.
+        let budgeted = folder_holding("swept_budget", &swept("max_evaluations = 100"), Some(graph));
+        let summary = only(&budgeted);
+        assert_eq!(summary.patient_zero_sweeps.len(), 1);
+        assert_eq!(summary.evaluations, 100);
+        let messages = Python::attach(|py| {
+            warnings_from(py, || {
+                GraphEvolver::new(py, budgeted.to_string_lossy().into_owned())
+                    .expect("a warned config still loads");
+            })
+        });
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(
+            messages[0].ends_with("after 0 mating events and 100 evaluations"),
+            "{}",
+            messages[0]
+        );
+    }
+
     /// Two stages chained through a result file and nothing else: an SDA run
     /// with a pinned patient zero, then an edge-edit run naming its output as
     /// the base graph under each `patient_zero` form.
@@ -1994,6 +2077,7 @@ mod tests {
         };
         assert!(message.contains("# patient_zero = 3"), "{message}");
         assert!(message.contains("\"from_file\""), "{message}");
+        assert!(message.contains("{ sweeps = N }"), "{message}");
         assert!(message.contains("\"random\""), "{message}");
 
         // A pin naming another node is honoured, and says so.
@@ -2770,6 +2854,7 @@ mod tests {
                 operation_weights: None,
                 mutation: None,
                 seed_base_graph: None,
+                fill_or_clear_probability: None,
             },
             PyFitnessConfig::EpiSpread {
                 sir: PySirParams::new(0.5, 30, None, 3, 5),
@@ -2782,7 +2867,7 @@ mod tests {
 
     #[test]
     fn from_config_builds_an_evolver_and_keeps_the_parsed_config() {
-        let evolver = GraphEvolver::from_config(&a_valid_config())
+        let evolver = Python::attach(|py| GraphEvolver::from_config(py, &a_valid_config()))
             .expect("an ordinary valid config should build");
 
         assert_eq!(evolver.config.population_size, 200);
@@ -2797,7 +2882,7 @@ mod tests {
         let mut config = a_valid_config();
         config.max_edge_multiplicity = 0;
 
-        let message = match GraphEvolver::from_config(&config) {
+        let message = match Python::attach(|py| GraphEvolver::from_config(py, &config)) {
             Err(err) => err.to_string(),
             Ok(_) => panic!("a zero edge multiplicity should have been rejected"),
         };
@@ -2817,8 +2902,8 @@ mod tests {
             let mut config = a_valid_config();
             config.fitness = PyFitnessConfig::Python();
 
-            let mut evolver =
-                GraphEvolver::from_config(&config).expect("a python objective is a valid config");
+            let mut evolver = GraphEvolver::from_config(py, &config)
+                .expect("a python objective is a valid config");
 
             let callable = py
                 .eval(

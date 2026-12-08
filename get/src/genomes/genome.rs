@@ -191,7 +191,8 @@ impl NecroticBounds {
 /// Which mutation an edge-edit genome performs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EdgeEditMutation {
-    /// Reroll one gene, its opcode drawn from the operation mix.
+    /// Reroll one gene, every field redrawn: its operation from the operation
+    /// mix, its vertices and selectors at random, and its fill-or-clear flag.
     #[default]
     RerollGene,
     // ADD A MUTATION STEP 1 (for EdgeEdit) — a variant here, plus any parameters it reads:

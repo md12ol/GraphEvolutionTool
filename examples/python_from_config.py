@@ -47,7 +47,8 @@ N_RUNS = 2
 # starts; results come back in that numbering. `examples/base_graph.csv` is a
 # small ring, numbered from 1. A result file that also carries a
 # `# patient_zero` line is refused under a config that leaves patient_zero
-# unset, as the default one does: set it to "from_file", "random" or a node.
+# unset, as the default one does: set it to "from_file", { sweeps = N },
+# "random" or a node.
 BASE_GRAPH = None  # e.g. os.path.join(os.path.dirname(__file__), "base_graph.csv")
 
 

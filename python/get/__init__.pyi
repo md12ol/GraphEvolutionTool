@@ -7,7 +7,7 @@ else comes from the built module.
 
 from typing import Callable, Literal
 
-__all__ = ['GraphEvolver', 'Config', 'EvolutionConfig', 'ReplacementConfig', 'ScopeConfig', 'SelectionConfig', 'CrossoverConfig', 'EdgeEditMutationConfig', 'SdaMutationConfig', 'GenomeConfig', 'FitnessConfig', 'SirParams', 'OperationWeights', 'RunResult', 'GenerationStats']
+__all__ = ['GraphEvolver', 'Config', 'EvolutionConfig', 'ReplacementConfig', 'ScopeConfig', 'SelectionConfig', 'CrossoverConfig', 'EdgeEditMutationConfig', 'SdaMutationConfig', 'GenomeConfig', 'FitnessConfig', 'SirParams', 'Sweeps', 'OperationWeights', 'RunResult', 'GenerationStats']
 
 class GraphEvolver:
     """Python-facing entry point to the graph-evolution engine.
@@ -101,7 +101,7 @@ class GraphEvolver:
         takes it as an argument and `set_base_graph_from_file` does not.
 
         **Left unset, every run starts from an empty graph.** Several edit
-        opcodes need existing structure to walk, so early generations do little
+        operations need existing structure to walk, so early generations do little
         until `Add` and `Toggle` have built some. That is self-correcting.
 
         A rejected edge raises `ValueError` naming the index as the caller wrote
@@ -370,7 +370,14 @@ class GenomeConfig:
 
     class EdgeEdit(GenomeConfig):
         """A list of edit operations; the graph is what replaying them produces."""
-        def __init__(self, gene_length: int, operation_weights: OperationWeights | None=None, mutation: EdgeEditMutationConfig | None=None, seed_base_graph: bool | None=None) -> None:
+        def __init__(self, gene_length: int, operation_weights: OperationWeights | None=None, mutation: EdgeEditMutationConfig | None=None, seed_base_graph: bool | None=None, fill_or_clear_probability: float | None=None) -> None:
+            ...
+        @property
+        def fill_or_clear_probability(self) -> float | None:
+            """Chance a new gene's `Add` fills its edge to the cap and its
+            `Delete` removes every copy, rather than each changing one;
+            omitted, 0.0.
+            """
             ...
         @property
         def gene_length(self) -> int:
@@ -610,7 +617,7 @@ class SirParams:
     Nothing is range-checked here; every field is checked when the config is
     handed to an evolver.
     """
-    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
+    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | Sweeps | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
         ...
     @property
     def infection_rate(self) -> float:
@@ -629,13 +636,31 @@ class SirParams:
         """Outbreaks averaged per evaluation."""
         ...
     @property
-    def patient_zero(self) -> int | Literal['random', 'from_file'] | None:
+    def patient_zero(self) -> int | Literal['random', 'from_file'] | Sweeps | None:
         """Where each epidemic starts. A node index pins it, in the base graph's
         numbering when the run has one and 0-based otherwise; `"random"` draws
         a fresh node per epidemic; `"from_file"` takes the base-graph file's own
-        `# patient_zero`. Left unset it draws a fresh node, except beside a
+        `# patient_zero`; `Sweeps(n)` has a steady-state run choose it over the
+        population `n` times. Left unset it draws a fresh node, except beside a
         base-graph file carrying `# patient_zero`, which is refused when loaded.
         """
+        ...
+
+class Sweeps:
+    """Patient zero chosen over the population: a steady-state run scores every
+    individual under every node `count` times, evenly spaced from the start
+    (`2` is the start and the halfway point), and evolves under the node with
+    the best total until the next sweep. Each sweep costs
+    `(network_size + 1) * population_size` evaluations.
+
+    Refused at construction when `count` is below 1, and refused when handed to
+    an evolver for a generational run.
+    """
+    def __init__(self, count: int) -> None:
+        ...
+    @property
+    def count(self) -> int:
+        """How many sweeps the run makes, the first at the start."""
         ...
 
 class OperationWeights:
@@ -688,9 +713,17 @@ class RunResult:
         ...
     @property
     def patient_zero(self) -> int | None:
-        """The node every epidemic of this run started from, in the same numbering
-        as `best_edges`. `None` when each epidemic drew its own, or when the
-        objective runs no epidemic.
+        """The node this run's epidemics started from when it ended, in the same
+        numbering as `best_edges`: the last sweep's choice when the run swept.
+        `None` when each epidemic drew its own, or when the objective runs no
+        epidemic.
+        """
+        ...
+    @property
+    def patient_zero_sweeps(self) -> list[tuple[int, int, int]]:
+        """Every patient zero sweep, in order, as `(iteration, evaluations, node)`:
+        the mating events and the evaluations before it, and the node it chose,
+        numbered like `patient_zero`. Empty when the run made none.
         """
         ...
     @property

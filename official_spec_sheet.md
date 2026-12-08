@@ -129,7 +129,7 @@ A `Vec` of genes, each a struct of typed fields, drawn when the gene is made:
 | `op` | the operation weights | every gene |
 | `a`, `b` | two vertices, uniform over `0..n` | `a` by every operation but `Null`; `b` by `Toggle`, `Add`, `Delete` and `Swap` |
 | `i`, `j` | two neighbour indices, uniform over the full 32-bit range, reduced modulo the neighbour count when applied | `Hop`, `Swap` and the three `Local*` |
-| `forward` | a direction bit, uniform over 0 and 1 | `Toggle` and `LocalToggle` |
+| `increase` | a direction flag, uniform over false and true; true adds a copy | `Toggle` and `LocalToggle` |
 | `fill_or_clear` | true with probability `fill_or_clear_probability` (default `0.0`) | `Add` and `Delete` only |
 
 Every field is drawn for every gene, whatever its operation, so changing a gene's operation never
@@ -145,8 +145,8 @@ The nine operations, all no-ops when their preconditions fail:
 | | |
 |---|---|
 | `Add` / `Delete` | add or remove one edge copy between `a, b`. When the gene's `fill_or_clear` is true, `Add` fills the edge to the cap and `Delete` removes every copy |
-| `Toggle` | absent → add; at cap → remove; otherwise `forward` decides |
-| `LocalAdd` / `LocalDelete` / `LocalToggle` | add one copy up to the cap, remove one copy, or toggle by `forward`, but the far endpoint is reached by a **two-hop walk** from `a` (neighbour `i`, then its neighbour `j`), rejecting a walk that returns to the start or passes a node with fewer than 2 neighbours. The endpoint may already be joined to `a`. `fill_or_clear` never applies to them |
+| `Toggle` | absent → add; at cap → remove; otherwise `increase` decides |
+| `LocalAdd` / `LocalDelete` / `LocalToggle` | add one copy up to the cap, remove one copy, or toggle by `increase`, but the far endpoint is reached by a **two-hop walk** from `a` (neighbour `i`, then its neighbour `j`), rejecting a walk that returns to the start or passes a node with fewer than 2 neighbours. The endpoint may already be joined to `a`. `fill_or_clear` never applies to them |
 | `Hop` | move an edge: add one copy of `a` to its two-hop endpoint, which may already be an edge below the cap, then drop one copy of the edge to the intermediate neighbour. Only if the new copy actually took |
 | `Swap` | 2-opt rewire. Given two non-adjacent vertices `a` and `b`, each with at least 3 neighbours, and one neighbour each (`i`, `j`), move one copy of each edge to cross-connect, but only if all four vertices are distinct and neither of the two would-be edges already exists. A third check, `has_edge(first_neighbour, second_neighbour)`, guards a pair the swap never creates: it is an anti-clustering guard, not a would-be edge. Requires ≥ 4 nodes |
 

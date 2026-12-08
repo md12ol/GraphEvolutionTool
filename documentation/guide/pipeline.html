@@ -326,16 +326,32 @@ and mutation. Every one is set from the config and has an
 <h3 id="edge-edit">Edge-edit: A Script Over a Base Graph</h3>
 
 <p>
-  A list of encoded operations, applied in order to a clone of the base graph. <b>It is a script,
+  A list of edits, applied in order to a clone of the base graph. <b>It is a script,
   not a graph</b>: the same genome against a different base graph gives a different result, which
   is what makes it good at refinement.
 </p>
 
 <p>
-  Each gene is one 64-bit integer: an <b>opcode in the low 4 bits</b> and a <b>32-bit payload</b>
-  above it, decoded mixed-radix into four vertex parameters using the node count <code>n</code> as
-  the base: <code>payload % n</code>, <code>/n % n</code>, <code>/n² % n</code>,
-  <code>/n³ % n</code>. Nothing is validated; an impossible edit is a no-op.
+  Each gene is a struct of typed fields, all drawn when the gene is made: an operation
+  <code>op</code> from the operation mix; two vertices <code>a</code> and <code>b</code>, each
+  uniform over the <code>n</code> nodes; two neighbour indices <code>i</code> and <code>j</code>,
+  uniform over the full 32-bit range and reduced modulo the vertex's neighbour count when the gene
+  is applied, so any value names a real neighbour; a direction flag <code>increase</code>; and a
+  <code>fill_or_clear</code> flag, true with probability
+  <a href="configuration.html#genome"><code>fill_or_clear_probability</code></a> (default
+  <code>0.0</code>). Every field is drawn for every gene, whatever its operation reads, so every
+  vertex and every neighbour is reachable on a graph of any size. Nothing is validated; an
+  impossible edit is a no-op.
+</p>
+
+<p>
+  A printed genome carries every field of every gene, one compact token per gene in a fixed order,
+  <code>op:a,b,i,j,increase,fill_or_clear</code>, with the two flags as <code>0</code> or
+  <code>1</code>: <code>Add:0,12,7,3,1,0</code> adds one edge copy between nodes 0 and 12, and its
+  neighbour indices and direction are drawn but unread. Nothing is lost in printing:
+  <code>EdgeEditGenome::parse_genes</code> reads a printed genome, such as a result file's
+  <code># genome = </code> line, back into its genes, and <code>new_with_operators</code> turns
+  them into a genome again, so a winner can seed a later run.
 </p>
 
 <h4 id="operations">The Nine Operations</h4>
@@ -345,21 +361,26 @@ and mutation. Every one is set from the config and has an
   <thead><tr><th>Operation</th><th>Does</th></tr></thead>
   <tbody>
     <tr><td><code>Add</code> / <code>Delete</code></td>
-        <td>Add or remove one edge copy between <code>v1</code> and <code>v2</code>.</td></tr>
+        <td>Add or remove one edge copy between <code>a</code> and <code>b</code>. When the gene's
+            <code>fill_or_clear</code> is set, <code>Add</code> fills the edge to the cap and
+            <code>Delete</code> removes every copy. No other operation reads the flag.</td></tr>
     <tr><td><code>Toggle</code></td>
-        <td>Absent → add. At the cap → remove. Otherwise <code>v3</code>'s parity decides.</td></tr>
+        <td>Absent → add. At the cap → remove. Otherwise <code>increase</code> decides: set, it
+            adds; clear, it removes.</td></tr>
     <tr><td><code>LocalAdd</code> / <code>LocalDelete</code> / <code>LocalToggle</code></td>
         <td>The same three, but the far endpoint is reached by a <b>two-hop walk</b> from
-            <code>v1</code>, to neighbour <code>v2</code>, then to <i>its</i> neighbour
-            <code>v3</code>. A walk that returns to the start or passes a degree-1 node is
-            rejected.</td></tr>
+            <code>a</code>, to its neighbour <code>i</code>, then to <i>that</i> vertex's neighbour
+            <code>j</code>. A walk that returns to the start or passes a degree-1 node is
+            rejected. They always change one copy, whatever the gene's
+            <code>fill_or_clear</code>.</td></tr>
     <tr><td><code>Hop</code></td>
         <td>Move an edge to the two-hop endpoint, dropping the one to the intermediate
             neighbour.</td></tr>
     <tr><td><code>Swap</code></td>
-        <td>A 2-opt rewire. Two non-adjacent vertices of degree &gt; 2 and one neighbour each: cut
-            both edges and cross-connect, provided all four vertices are distinct and neither
-            would-be edge exists. Needs at least 4 nodes.</td></tr>
+        <td>A 2-opt rewire. Two non-adjacent vertices <code>a</code> and <code>b</code> of degree
+            &gt; 2, and one neighbour each, <code>i</code> and <code>j</code>: cut both edges and
+            cross-connect, provided all four vertices are distinct and neither would-be edge
+            exists. Needs at least 4 nodes.</td></tr>
     <tr><td><code>Null</code></td>
         <td>A deliberate no-op. Weight it to <code>0</code> to make every gene do something.</td></tr>
   </tbody>

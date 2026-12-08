@@ -154,7 +154,7 @@ let outcome = evolver.run(&amp;fitness, seed);</code></pre>
     <tr><td><b>Evolver</b></td><td><code>GenerationalEvolver</code></td><td><code>SteadyStateEvolver</code></td></tr>
     <tr><td><b>Context</b></td><td><code>GenerationalContext</code></td><td><code>SteadyStateContext</code></td></tr>
     <tr><td><b>Stops after</b></td><td><code>num_generations</code>, or <code>max_evaluations</code> first</td><td><code>num_mating_events</code>, or <code>max_evaluations</code> first</td></tr>
-    <tr><td><b>Its own knob</b></td><td><code>elite_count</code>, how many survive intact</td><td><code>replacement</code>, who the children overwrite</td></tr>
+    <tr><td><b>Its own knob</b></td><td><code>elite_count</code>, how many survive intact</td><td><code>replacement</code>, who the children overwrite, and <code>patient_zero_updates</code>, how many times patient zero is re-chosen over the population</td></tr>
   </tbody>
 </table>
 </div>

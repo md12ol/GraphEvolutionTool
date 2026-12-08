@@ -183,7 +183,8 @@ best.save_results("best_individual.txt")</code></pre>
     <tr><td><code>best_fitness</code></td><td>The winning score, in the direction the objective asked for.</td></tr>
     <tr><td><code>best_edges</code></td><td><code>(u, v, multiplicity)</code> triples, <code>u &lt; v</code>.</td></tr>
     <tr><td><code>num_nodes</code></td><td>Node count of the winning graph.</td></tr>
-    <tr><td><code>patient_zero</code></td><td>The node every epidemic of the run started from, in the numbering of <code>best_edges</code>. <code>None</code> when each epidemic drew its own, or the objective runs no epidemic.</td></tr>
+    <tr><td><code>patient_zero</code></td><td>The node the run's epidemics started from when it ended, in the numbering of <code>best_edges</code>: the last sweep's choice when the run swept patient zero. <code>None</code> when each epidemic drew its own, or the objective runs no epidemic.</td></tr>
+    <tr><td><code>patient_zero_sweeps</code></td><td>Each patient zero sweep as <code>(iteration, evaluations, node)</code>: the mating events and evaluations before it, and the node it chose. Empty when the run made none.</td></tr>
     <tr><td><code>history</code></td><td>Per logged iteration: <code>iteration</code>, <code>best_fitness</code>, <code>mean_fitness</code>, <code>std_dev</code>, <code>ci_95</code>, <code>evaluations</code>.</td></tr>
     <tr><td><code>evaluations</code></td><td>Individuals scored over the whole run, the starting population included.</td></tr>
     <tr><td><code>prior_evaluations</code></td><td>Individuals scored by the runs before this one, as its base-graph or saved-SDA file recorded them. 0 without one, or one that recorded no run.</td></tr>
@@ -279,7 +280,14 @@ python analyze_output.py output/example_*</code></pre>
   ring outside the graph. A layout that solves for them puts them in the middle, which is the one
   place a disconnected node should never appear, and they get their own legend entry, because grey
   is not a point on the degree scale.
+</p>
 
+<p>
+  A result file carrying a <code># patient_zero</code> line, which a run writes when its
+  <code>patient_zero</code> is pinned or <code>"from_file"</code>, and a sweeping run writes for the
+  node its last sweep chose, has that node drawn larger inside a thick red outline, with a
+  <b>Patient Zero</b> legend entry. It keeps the fill its degree gives it, or the grey of an isolated
+  node, so marking it hides nothing the picture was already showing.
 </p>
 
 <div class="callout">

@@ -186,6 +186,12 @@
         <td>Whether a run given a base graph starts with one individual that leaves it unedited, so
             the first generation holds the graph you supplied. <code>false</code> makes every
             individual a random edit script. With no base graph it has no effect.</td></tr>
+    <tr><td><code>fill_or_clear_probability</code></td><td><code>0.0</code></td>
+        <td>The chance a new gene fills or clears: its <code>add</code> takes the edge to the
+            multiplicity cap and its <code>delete</code> removes every copy, rather than each
+            changing one copy. Only <code>add</code> and <code>delete</code> read it. Must be
+            between <code>0.0</code> and <code>1.0</code>, checked at load; <code>0.5</code> is
+            an even mix of single and maximal edits.</td></tr>
     <tr><td><code>mutation</code></td><td><code>{ type = "reroll_gene" }</code></td>
         <td>Which mutation operator applies. See <a href="new-mutation.html">Add a Mutation
             Operator</a>.</td></tr>
@@ -355,8 +361,17 @@
             it must be less than <code>network_size</code>. <code>"random"</code> draws a fresh node
             per epidemic. <code>"from_file"</code> takes the base-graph or saved-SDA file's own
             <code># patient_zero</code>, and is refused when the file has none, or when an SDA run
-            names no <code>seeded_sda</code>. Left unset it draws
-            a fresh node, except beside a base-graph or saved-SDA file carrying
+            names no <code>seeded_sda</code>. <code>{ sweeps = N }</code> has a steady-state
+            run choose it over its population N times, at least once, evenly spaced from the
+            start: <code>1</code> is the start only, <code>2</code> the start and the halfway
+            point. Spaced along <code>max_evaluations</code> when it is set, and along
+            <code>num_mating_events</code> otherwise. A sweep scores the whole population under
+            every node, keeps the node with the best total and rescores the population under it,
+            so it costs <code>(network_size + 1) &times; population_size</code> evaluations. A
+            sweep that would pass <code>max_evaluations</code> ends the run before it, and loading
+            such a config warns, saying where the run will end. Sweeps are refused under the
+            generational evolver, and a base-graph or saved-SDA file's node is not read. Left unset
+            it draws a fresh node, except beside a base-graph or saved-SDA file carrying
             <code># patient_zero</code>, where it is refused until you choose. A pin naming a
             different node from the file's is used, with a warning.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>

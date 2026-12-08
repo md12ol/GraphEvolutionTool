@@ -11,6 +11,8 @@
 //! a complex enum and serde rejects the tuple variant it would become. It is
 //! also why several variants here carry an empty struct body.
 
+use std::num::NonZeroUsize;
+
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -32,7 +34,8 @@ pub struct PySirParams {
     /// Where each epidemic starts. A node index pins it, in the base graph's
     /// numbering when the run has one and 0-based otherwise; `"random"` draws
     /// a fresh node per epidemic; `"from_file"` takes the base-graph file's own
-    /// `# patient_zero`. Left unset it draws a fresh node, except beside a
+    /// `# patient_zero`; `Sweeps(n)` has a steady-state run choose it over the
+    /// population `n` times. Left unset it draws a fresh node, except beside a
     /// base-graph file carrying `# patient_zero`, which is refused when loaded.
     #[pyo3(get, set)]
     pub patient_zero: Option<PatientZero>,
@@ -74,8 +77,47 @@ impl PySirParams {
     }
 }
 
-// An int or one of two strings, refused here rather than at `from_config`,
-// where a string the parser cannot read would be reported as a bug in GET.
+/// Patient zero chosen over the population: a steady-state run scores every
+/// individual under every node `count` times, evenly spaced from the start
+/// (`2` is the start and the halfway point), and evolves under the node with
+/// the best total until the next sweep. Each sweep costs
+/// `(network_size + 1) * population_size` evaluations.
+///
+/// Refused at construction when `count` is below 1, and refused when handed to
+/// an evolver for a generational run.
+#[pyclass(name = "Sweeps", module = "get", frozen, eq, hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PySweeps {
+    count: NonZeroUsize,
+}
+
+#[pymethods]
+impl PySweeps {
+    #[new]
+    fn new(count: i64) -> PyResult<Self> {
+        match usize::try_from(count).ok().and_then(NonZeroUsize::new) {
+            Some(count) => Ok(Self { count }),
+            None => Err(PyValueError::new_err(format!(
+                "Sweeps({count}) never sweeps; give a count of at least 1, or a node, \"random\" \
+                 or \"from_file\" for a run that never sweeps",
+            ))),
+        }
+    }
+
+    /// How many sweeps the run makes, the first at the start.
+    #[getter]
+    fn count(&self) -> usize {
+        self.count.get()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Sweeps({})", self.count)
+    }
+}
+
+// A node, one of two strings or a `Sweeps`, refused here rather than at
+// `from_config`, where a value the parser cannot read would be reported as a
+// bug in GET.
 impl<'a, 'py> FromPyObject<'a, 'py> for PatientZero {
     type Error = PyErr;
 
@@ -87,13 +129,15 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PatientZero {
             if form == "from_file" {
                 return Ok(PatientZero::FromFile);
             }
+        } else if let Ok(sweeps) = value.extract::<PyRef<'py, PySweeps>>() {
+            return Ok(PatientZero::Sweeps(sweeps.count));
         } else if let Ok(node) = value.extract::<usize>() {
             return Ok(PatientZero::Node(node));
         }
 
         Err(PyValueError::new_err(format!(
-            "patient_zero must be a node index (an int, 0 or more), \"random\" or \
-             \"from_file\"; got {}",
+            "patient_zero must be a node index (an int, 0 or more), \"random\", \
+             \"from_file\" or get.Sweeps(n); got {}",
             value.repr()?,
         )))
     }
@@ -109,6 +153,7 @@ impl<'py> IntoPyObject<'py> for PatientZero {
             PatientZero::Node(node) => node.into_bound_py_any(py),
             PatientZero::Random => "random".into_bound_py_any(py),
             PatientZero::FromFile => "from_file".into_bound_py_any(py),
+            PatientZero::Sweeps(count) => PySweeps { count }.into_bound_py_any(py),
         }
     }
 }
@@ -284,6 +329,7 @@ pub enum PyGenomeConfig {
         operation_weights = None,
         mutation = None,
         seed_base_graph = None,
+        fill_or_clear_probability = None,
     ))]
     EdgeEdit {
         gene_length: usize,
@@ -295,6 +341,10 @@ pub enum PyGenomeConfig {
         /// leaves it unedited; omitted, it does. With no base graph it has no
         /// effect.
         seed_base_graph: Option<bool>,
+        /// Chance a new gene's `Add` fills its edge to the cap and its
+        /// `Delete` removes every copy, rather than each changing one;
+        /// omitted, 0.0.
+        fill_or_clear_probability: Option<f64>,
     },
     /// No `num_chars`: the alphabet is `max_edge_multiplicity + 1`, so every
     /// character is a legal edge weight.
@@ -541,6 +591,7 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "tournament_size" => Some("config.selection.tournament_size"),
         "size" => Some("config.scope.size"),
         "operation_weights" => Some("config.genome.operation_weights"),
+        "fill_or_clear_probability" => Some("config.genome.fill_or_clear_probability"),
         "init_state" => Some("config.genome.init_state"),
         "init_char_mutation_rate" => Some("config.genome.init_char_mutation_rate"),
         "transition_vs_response_rate" => Some("config.genome.transition_vs_response_rate"),
@@ -637,6 +688,11 @@ impl PySirParams {
             Some(PatientZero::Node(node)) => Some(integer("patient_zero", node)?),
             Some(PatientZero::Random) => Some(Value::String("random".to_string())),
             Some(PatientZero::FromFile) => Some(Value::String("from_file".to_string())),
+            Some(PatientZero::Sweeps(count)) => {
+                let mut sweeps = Map::new();
+                sweeps.insert("sweeps".to_string(), integer("patient_zero", count.get())?);
+                Some(Value::Table(sweeps))
+            }
             None => None,
         };
         if let Some(value) = patient_zero {
@@ -907,6 +963,7 @@ impl PyGenomeConfig {
                 operation_weights,
                 mutation,
                 seed_base_graph,
+                fill_or_clear_probability,
             } => {
                 table.insert("type".to_string(), Value::String("edge_edit".to_string()));
                 table.insert(
@@ -917,6 +974,12 @@ impl PyGenomeConfig {
                 // rather than this writing a second copy of them.
                 if let Some(seed) = seed_base_graph {
                     table.insert("seed_base_graph".to_string(), Value::Boolean(*seed));
+                }
+                if let Some(probability) = fill_or_clear_probability {
+                    table.insert(
+                        "fill_or_clear_probability".to_string(),
+                        Value::Float(*probability),
+                    );
                 }
                 if let Some(weights) = operation_weights {
                     table.insert(
@@ -1134,6 +1197,7 @@ mod tests {
                 operation_weights: None,
                 mutation: Some(PyEdgeEditMutationConfig::RerollGene {}),
                 seed_base_graph: Some(false),
+                fill_or_clear_probability: Some(0.5),
             },
             PyFitnessConfig::EpiSpread {
                 sir: PySirParams::new(0.05, 30, None, 3, 5),
@@ -1222,11 +1286,13 @@ mod tests {
             GenomeConfig::EdgeEdit(EdgeEditGenomeConfig {
                 gene_length,
                 operation_weights,
+                fill_or_clear_probability,
                 mutation,
                 base_graph,
                 seed_base_graph,
             }) => {
                 assert_eq!(gene_length, 256);
+                assert_eq!(fill_or_clear_probability, 0.5);
                 // Omitted from the document, so serde's default supplies it.
                 assert_eq!(operation_weights, EdgeEditOperationWeights::default());
                 // Likewise the mutation operator: `mirror()` names it
@@ -1302,10 +1368,23 @@ mod tests {
             max_weight_per_node: Some(16.0),
         };
         config.max_edge_multiplicity = 5;
+        // Sweeps are steady-state only, so this is the fixture that may carry
+        // them: the one form written as a table rather than a value.
+        let two = NonZeroUsize::new(2).expect("2 is not zero");
+        config.fitness = PyFitnessConfig::EpiSpread {
+            sir: PySirParams::new(0.05, 30, Some(PatientZero::Sweeps(two)), 3, 5),
+        };
 
         let parsed = round_trip(&config);
+        parsed.validate().expect("steady-state may sweep");
 
         assert_eq!(parsed.max_edge_multiplicity, 5);
+        match &parsed.fitness {
+            FitnessConfig::EpiSpread { sir } => {
+                assert_sir(sir, 0.05, 30, Some(PatientZero::Sweeps(two)), 3, 5)
+            }
+            other => panic!("expected epi_spread, got {other:?}"),
+        }
         match parsed.evolution {
             EvolutionConfig::SteadyState {
                 num_mating_events,
@@ -1422,6 +1501,7 @@ mod tests {
             )),
             mutation: None,
             seed_base_graph: None,
+            fill_or_clear_probability: None,
         };
 
         let text = config.to_toml().expect("renders");
@@ -1455,12 +1535,18 @@ mod tests {
     #[test]
     fn each_python_patient_zero_form_converts_both_ways_and_anything_else_is_refused() {
         Python::attach(|py| {
-            for (source, form) in [
-                (c"4", PatientZero::Node(4)),
-                (c"'random'", PatientZero::Random),
-                (c"'from_file'", PatientZero::FromFile),
+            let literal = |source| py.eval(source, None, None).expect("the literal evaluates");
+            let two = NonZeroUsize::new(2).expect("2 is not zero");
+            let sweeps = PySweeps::new(2)
+                .expect("2 sweeps")
+                .into_bound_py_any(py)
+                .expect("converts");
+            for (value, form) in [
+                (literal(c"4"), PatientZero::Node(4)),
+                (literal(c"'random'"), PatientZero::Random),
+                (literal(c"'from_file'"), PatientZero::FromFile),
+                (sweeps, PatientZero::Sweeps(two)),
             ] {
-                let value = py.eval(source, None, None).expect("the literal evaluates");
                 let extracted: PatientZero = value.extract().expect("a known form");
                 assert_eq!(extracted, form);
                 let back = form.into_bound_py_any(py).expect("converts back");
@@ -1468,13 +1554,18 @@ mod tests {
             }
 
             for source in [c"'rand'", c"-1", c"1.5"] {
-                let value = py.eval(source, None, None).expect("the literal evaluates");
+                let value = literal(source);
                 let message = value
                     .extract::<PatientZero>()
                     .expect_err("not a form")
                     .to_string();
                 assert!(message.contains("\"from_file\""), "{message}");
                 assert!(message.contains("\"random\""), "{message}");
+                assert!(message.contains("Sweeps(n)"), "{message}");
+            }
+            for count in [0, -1] {
+                let refused = PySweeps::new(count).expect_err("never sweeps");
+                assert!(refused.is_instance_of::<PyValueError>(py), "{refused}");
             }
         });
     }
@@ -1824,10 +1915,11 @@ fn validate(&self) -> Result<(), ConfigError> {
 
     #[test]
     fn every_validation_field_maps_to_a_python_attribute() {
-        // `seed` is raised by `reject_stray_fitness_keys` against raw TOML text and
-        // is unreachable from this front end, which has no seed to write. It is
-        // exempt by name so that adding any OTHER unmapped field still fails.
-        const NOT_REACHABLE_FROM_PYTHON: [&str; 1] = ["seed"];
+        // `seed` and `patient_zero_updates` are raised by
+        // `reject_stray_fitness_keys` against raw TOML text and are unreachable
+        // from this front end, which has neither key to write. They are exempt
+        // by name so that adding any OTHER unmapped field still fails.
+        const NOT_REACHABLE_FROM_PYTHON: [&str; 2] = ["seed", "patient_zero_updates"];
 
         let mut unmapped = Vec::new();
         for field in validation_fields_in_config_rs() {

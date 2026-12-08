@@ -25,10 +25,10 @@ use crate::evolver::replacement::Replacement;
 use crate::evolver::scope::Scope;
 use crate::evolver::{
     EvolutionOutcome, Evolver, GenerationStats, GenerationalContext, GenerationalEvolver,
-    SharedEvolutionContext, SteadyStateContext, SteadyStateEvolver,
+    PatientZeroSweep, SharedEvolutionContext, SteadyStateContext, SteadyStateEvolver,
 };
 use crate::fitness::{EpiLength, EpiProfMatch, EpiSpread, Fitness, StructMatch};
-use crate::genomes::edge_edit::IDENTITY_GENE;
+use crate::genomes::edge_edit::NULL_GENE;
 use crate::genomes::{
     EdgeEditContext, EdgeEditGenome, EdgeEditMutation, EdgeEditOperators, Genome, NecroticBounds,
     SdaContext, SdaDimensions, SdaGenome, SdaMutation,
@@ -60,6 +60,9 @@ pub(crate) struct ErasedOutcome {
     pub history: Vec<GenerationStats>,
     /// Individuals scored over the whole run.
     pub evaluations: usize,
+    /// Every patient zero sweep the run made, in order, its nodes in the
+    /// engine's numbering until the boundary shifts them with `best_edges`.
+    pub patient_zero_sweeps: Vec<PatientZeroSweep>,
 }
 
 /// The node index a reference file may not exceed, whatever the run's own
@@ -312,26 +315,40 @@ impl GraphEvolver {
 /// `base_graph` is what the edit script is applied to: `Some` seeds the run from
 /// a caller-supplied graph, `None` starts from an empty one.
 ///
-/// From an empty base, every opcode that walks existing structure is inert, so
+/// From an empty base, every operation that walks existing structure is inert, so
 /// early generations do nothing until `Add` and `Toggle` have built something.
 ///
-/// Returns `ValueError` if the operation weights are unusable — all zero,
-/// negative, or non-finite. `Config::validate` already rejects those, so this is
-/// a backstop for a `Config` assembled in Rust without validation.
+/// Returns `ValueError` if the operation weights are unusable (all zero,
+/// negative, or non-finite) or `fill_or_clear_probability` is outside 0 to 1.
+/// `Config::validate` already rejects those, so this is a backstop for a
+/// `Config` assembled in Rust without validation.
 pub(crate) fn edge_edit_start<R: Rng + ?Sized>(
     config: &Config,
     edge_edit: &EdgeEditGenomeConfig,
     base_graph: Option<&Graph>,
     rng: &mut R,
 ) -> PyResult<(EdgeEditContext, Vec<EdgeEditGenome>)> {
-    let operators =
-        EdgeEditOperators::new(edge_edit.operation_weights).map_err(PyValueError::new_err)?;
+    let operators = EdgeEditOperators::new(
+        edge_edit.operation_weights,
+        edge_edit.fill_or_clear_probability,
+    )
+    .map_err(PyValueError::new_err)?;
+
+    let starting_graph = match base_graph {
+        Some(graph) => graph.clone(),
+        None => Graph::new(config.network_size, config.max_edge_multiplicity),
+    };
+    let context = EdgeEditContext {
+        base_graph: starting_graph,
+        mutation: edge_edit_mutation(&edge_edit.mutation),
+    };
 
     let mut population = Vec::with_capacity(config.population_size);
     for _ in 0..config.population_size {
         population.push(EdgeEditGenome::random_with_operators(
             edge_edit.gene_length,
             Arc::clone(&operators),
+            &context,
             rng,
         ));
     }
@@ -343,20 +360,11 @@ pub(crate) fn edge_edit_start<R: Rng + ?Sized>(
     // evict this individual on a bad draw.
     if edge_edit.seed_base_graph && base_graph.is_some() && !population.is_empty() {
         population[0] = EdgeEditGenome::new_with_operators(
-            vec![IDENTITY_GENE; edge_edit.gene_length],
+            vec![NULL_GENE; edge_edit.gene_length],
             Arc::clone(&operators),
         );
     }
 
-    let starting_graph = match base_graph {
-        Some(graph) => graph.clone(),
-        None => Graph::new(config.network_size, config.max_edge_multiplicity),
-    };
-
-    let context = EdgeEditContext {
-        base_graph: starting_graph,
-        mutation: edge_edit_mutation(&edge_edit.mutation),
-    };
     Ok((context, population))
 }
 
@@ -704,6 +712,7 @@ fn run_strategy<G: Genome, F: Fitness>(
                 num_mating_events: num_mating_events.unwrap_or(usize::MAX),
                 max_evaluations: *max_evaluations,
                 replacement: replacement(replacement_config),
+                patient_zero_updates: config.fitness.sir().map_or(0, config::SirParams::sweeps),
             };
             let mut evolver = SteadyStateEvolver::new(shared, type_context, population);
             erase(evolver.run(fitness, seed))
@@ -759,6 +768,7 @@ fn erase<G: Genome>(outcome: EvolutionOutcome<G>) -> ErasedOutcome {
         best_genome_repr: outcome.best_genome.print(),
         history,
         evaluations: outcome.evaluations,
+        patient_zero_sweeps: outcome.patient_zero_sweeps,
     }
 }
 
@@ -856,9 +866,16 @@ fn selection(config: &SelectionConfig) -> Selection {
 /// derives from it.
 fn sir_sample_params(params: &config::SirParams) -> SirSampleParams {
     // A file's node is not in the config; `objective` sets it after building.
+    // A swept run is scored under fresh nodes until its opening sweep, which
+    // falls before anything is logged.
     let patient_zero = match params.patient_zero {
         Some(config::PatientZero::Node(node)) => Some(node),
-        Some(config::PatientZero::Random | config::PatientZero::FromFile) | None => None,
+        Some(
+            config::PatientZero::Random
+            | config::PatientZero::FromFile
+            | config::PatientZero::Sweeps(_),
+        )
+        | None => None,
     };
     SirSampleParams {
         epidemic: sir::SirParams {
@@ -1537,7 +1554,7 @@ mod tests {
         let with_unedited = start(&on);
         let all_random = start(&off);
 
-        let unedited = vec![IDENTITY_GENE; 16];
+        let unedited = vec![NULL_GENE; 16];
         assert_eq!(with_unedited[0].genes, unedited);
         assert_ne!(all_random[0].genes, unedited);
         for (left, right) in with_unedited.iter().zip(&all_random).skip(1) {
@@ -1559,10 +1576,7 @@ mod tests {
         )
         .expect("default weights are usable");
 
-        let all_null = population[0]
-            .genes
-            .iter()
-            .all(|gene| *gene == IDENTITY_GENE);
+        let all_null = population[0].genes.iter().all(|gene| *gene == NULL_GENE);
         assert!(!all_null, "an unseeded run has no identity individual");
     }
 

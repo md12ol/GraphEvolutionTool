@@ -74,22 +74,24 @@ fn path(num_nodes: usize) -> Graph {
 fn main() {
     let mut rng = ChaCha8Rng::seed_from_u64(SEED);
 
-    let operators = EdgeEditOperators::new(EdgeEditOperationWeights::default())
+    // 0.0: every `Add` and `Delete` changes one copy, the config default.
+    let operators = EdgeEditOperators::new(EdgeEditOperationWeights::default(), 0.0)
         .expect("the default mix weights every operation equally");
+
+    let genome_context = EdgeEditContext {
+        base_graph: path(NUM_NODES),
+        mutation: EdgeEditMutation::RerollGene,
+    };
 
     let mut population = Vec::with_capacity(POPULATION_SIZE);
     for _ in 0..POPULATION_SIZE {
         population.push(EdgeEditGenome::random_with_operators(
             GENE_LENGTH,
             Arc::clone(&operators),
+            &genome_context,
             &mut rng,
         ));
     }
-
-    let genome_context = EdgeEditContext {
-        base_graph: path(NUM_NODES),
-        mutation: EdgeEditMutation::RerollGene,
-    };
 
     let shared = SharedEvolutionContext {
         genome_context,
@@ -133,6 +135,9 @@ fn main() {
         // scope's best is never among them, the population's best individual
         // is never discarded and no explicit elitism is needed.
         replacement: Replacement::Worst,
+        // Patient zero stays wherever the objective was built to start it.
+        // `2` would re-choose it over the population at the start and halfway.
+        patient_zero_updates: 0,
     };
 
     let mut evolver = SteadyStateEvolver::new(shared, strategy, population);

@@ -159,6 +159,15 @@ EDGE_WIDTH = 1.0
 STRAY_FILL = "#dcdbd7"
 STRAY_EDGE = "#6f6e6a"
 
+# Patient zero keeps the fill its degree, or its isolation, gives it, and is
+# drawn larger inside a thick red outline instead. A solid red fill would hide
+# the degree this figure exists to show, and a text label collides with its
+# neighbours in a dense layout. The red is `graph_to_png.py`'s, so the two
+# pictures of one result mark the node alike.
+PATIENT_ZERO_EDGE = "#d72d28"
+PATIENT_ZERO_SCALE = 2.5  # times the node's ordinary marker area
+PATIENT_ZERO_WIDTH = 2.5  # outline width in points
+
 # What `[fitness] type` means, for the one line of a network's caption that says
 # what the run was actually optimising. An unlisted type falls back to its own
 # name, so a type added to GET reads acceptably here before anyone edits this.
@@ -880,12 +889,13 @@ def networkx():
 
 
 def read_edge_file(path):
-    """`(num_nodes, edges)` from a GET edge file.
+    """`(num_nodes, edges, patient_zero)` from a GET edge file.
 
     Parsed by `graph_to_png.py`, which already reads the format `save_results`
     writes, including the `# nodes = N` header, without which a node that has no
     edges is invisible and the count comes up short by exactly the nodes hardest
-    to notice.
+    to notice. `patient_zero` is 0-based like the edges, or `None` for a file
+    without a `# patient_zero` line.
     """
     # Loaded from its file rather than imported by name, so no other module
     # called `graph_to_png` on the import path can stand in for it, and the
@@ -898,7 +908,7 @@ def read_edge_file(path):
             continue
         graph_to_png = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(graph_to_png)
-        return graph_to_png.read_graph(path)
+        return graph_to_png.read_graph_with_patient_zero(path)
     raise ValueError(
         "graph_to_png.py reads the edge-file format and was not found. The "
         "download ships it beside this script, so unpack the whole bundle rather "
@@ -1031,6 +1041,31 @@ def add_integer_bar(figure, axes, drawn, label, values):
     return bar
 
 
+def ring_patient_zero(nodes, patient_zero, size, edge, width):
+    """`(nodes, sizes, edge_colours, widths)` for one `draw_networkx_nodes` call.
+
+    Every node keeps `size`, `edge` and `width` except patient zero, which is
+    enlarged and outlined in red. It is moved to the end of the list so it is
+    drawn last, and its ring sits on top of any neighbour it overlaps.
+    """
+    ordered = []
+    sizes = []
+    edge_colours = []
+    widths = []
+    for node in nodes:
+        if node != patient_zero:
+            ordered.append(node)
+            sizes.append(size)
+            edge_colours.append(edge)
+            widths.append(width)
+    if patient_zero in nodes:
+        ordered.append(patient_zero)
+        sizes.append(size * PATIENT_ZERO_SCALE)
+        edge_colours.append(PATIENT_ZERO_EDGE)
+        widths.append(PATIENT_ZERO_WIDTH)
+    return ordered, sizes, edge_colours, widths
+
+
 def draw_best_networks(examples, out_dir, directions):
     """Render each folder's best replicate, one PNG per `example_N`.
 
@@ -1048,6 +1083,9 @@ def draw_best_networks(examples, out_dir, directions):
     only a graph that goes past that falls back to a bar. Nothing about the
     edges is drawn at all when every edge is a single copy: under
     `max_edge_multiplicity = 1` a scale saying so is furniture.
+
+    A result file naming a patient zero has that node ringed in red, with a
+    legend entry, whether it sits in the graph or among the isolated nodes.
     """
     plt = pyplot()
     nx = networkx()
@@ -1062,7 +1100,7 @@ def draw_best_networks(examples, out_dir, directions):
             print(f"{example.name}: no {BEST_INDIVIDUAL} in any replicate, nothing to draw")
             continue
 
-        num_nodes, edges = read_edge_file(best_individual_path(best_run))
+        num_nodes, edges, patient_zero = read_edge_file(best_individual_path(best_run))
         graph = nx.Graph()
         graph.add_nodes_from(range(num_nodes))
         for start, end, weight in edges:
@@ -1135,29 +1173,36 @@ def draw_best_networks(examples, out_dir, directions):
             )
         drawn_nodes = None
         if core:
+            # The bright end of `viridis` is a yellow that all but vanishes on
+            # white, and it lands on exactly the hubs worth seeing, hence the
+            # grey outline.
+            ordered, sizes, outlines, widths = ring_patient_zero(
+                core, patient_zero, 90, "0.35", 0.4
+            )
             drawn_nodes = nx.draw_networkx_nodes(
                 graph,
                 positions,
                 ax=axes,
-                nodelist=core,
-                node_size=90,
-                node_color=[graph.degree(node) for node in core],
+                nodelist=ordered,
+                node_size=sizes,
+                node_color=[graph.degree(node) for node in ordered],
                 cmap="viridis",
-                # The bright end of `viridis` is a yellow that all but vanishes
-                # on white, and it lands on exactly the hubs worth seeing.
-                edgecolors="0.35",
-                linewidths=0.4,
+                edgecolors=outlines,
+                linewidths=widths,
             )
         if strays:
+            ordered, sizes, outlines, widths = ring_patient_zero(
+                strays, patient_zero, 60, STRAY_EDGE, 1.2
+            )
             nx.draw_networkx_nodes(
                 graph,
                 positions,
                 ax=axes,
-                nodelist=strays,
-                node_size=60,
+                nodelist=ordered,
+                node_size=sizes,
                 node_color=STRAY_FILL,
-                edgecolors=STRAY_EDGE,
-                linewidths=1.2,
+                edgecolors=outlines,
+                linewidths=widths,
             )
 
         # Degree is genuinely open-ended (a hub in a 100-node graph can reach
@@ -1195,6 +1240,16 @@ def draw_best_networks(examples, out_dir, directions):
                     markerfacecolor=STRAY_FILL, markeredgecolor=STRAY_EDGE,
                     markeredgewidth=1.2,
                     label="Isolated Node",
+                )
+            )
+        # White inside, because the node's own fill is whatever its degree is.
+        if patient_zero is not None:
+            keys.append(
+                plt.Line2D(
+                    [], [], linestyle="none", marker="o", markersize=9,
+                    markerfacecolor="white", markeredgecolor=PATIENT_ZERO_EDGE,
+                    markeredgewidth=PATIENT_ZERO_WIDTH,
+                    label="Patient Zero",
                 )
             )
         if keys:
