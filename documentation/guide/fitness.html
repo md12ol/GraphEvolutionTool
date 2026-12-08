@@ -504,12 +504,13 @@ best.save_config(".")                 # writes one shared config.toml</code></pr
 
 <div class="tip">
   <b><code>save_results</code> writes a loadable edge file, not a report.</b> The fitness, the
-  genome, the node count and the lowest node index the rows are numbered from go in
-  <code>#</code> comment lines above ordinary <code>u,v,weight</code> rows, the same format
-  <code>set_base_graph_from_file</code> reads. So the winner of one run feeds straight into the next
-  as a base graph, which is what makes
+  genome, the node count, the lowest node index the rows are numbered from, the run's
+  <code>evaluations</code> and its <code>prior_evaluations</code> go in <code>#</code> comment lines
+  above ordinary <code>u,v,weight</code> rows, the same format <code>set_base_graph_from_file</code>
+  reads. So the winner of one run feeds straight into the next as a base graph, which is what makes
   <a href="pipeline.html#genomes">stacking SDA into edge-edit</a> a two-line operation, and the
-  loader reads the numbering from the file's own <code># min_node_index = K</code> line.
+  loader reads the numbering from the file's own <code># min_node_index = K</code> line. The next
+  run reports the file's two counts, added, as its <code>prior_evaluations</code>.
 </div>
 
 <h2>Interpreting Runs Scientifically</h2>

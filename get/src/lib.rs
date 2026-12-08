@@ -116,7 +116,7 @@ fn config_base_graph(
     py: Option<Python<'_>>,
     config: &Config,
     config_path: &Path,
-) -> PyResult<Option<(Graph, i64)>> {
+) -> PyResult<Option<BaseGraph>> {
     let GenomeConfig::EdgeEdit(edge_edit) = &config.genome else {
         return Ok(None);
     };
@@ -135,10 +135,28 @@ fn config_base_graph(
 
     emit_load_warnings_maybe(py, &loaded.source, &loaded.warnings)?;
 
-    // The same disagreement `set_base_graph_from_file` rejects: the loader
-    // refuses a header above `network_size`, so below it is what lands here,
-    // and a file the writer believes is 200 nodes but which says 180 would
-    // otherwise load as 200 padded with isolated nodes nobody asked for.
+    Ok(Some(base_graph_from_file(&loaded, config)?))
+}
+
+/// A base graph ready to install, with what its file hands on from the run
+/// that wrote it.
+#[derive(Debug)]
+struct BaseGraph {
+    graph: Graph,
+    /// The numbering the graph arrived in, which results are written back in.
+    min_node_index: i64,
+    /// What the runs before this one spent: the file's own `# evaluations`
+    /// plus its `# prior_evaluations`.
+    prior_evaluations: usize,
+}
+
+/// Build a loaded base-graph file into the graph a run edits, carrying the
+/// evaluation count the file hands on.
+fn base_graph_from_file(loaded: &graph_io::EdgeFile, config: &Config) -> PyResult<BaseGraph> {
+    // The loader refuses a header above `network_size`, so below it is what
+    // lands here, and a file the writer believes is 200 nodes but which says
+    // 180 would otherwise load as 200 padded with isolated nodes nobody asked
+    // for.
     if loaded.num_nodes != config.network_size {
         return Err(PyValueError::new_err(format!(
             "`{}` states `# nodes = {}` but network_size is {}; the graph an \
@@ -147,9 +165,21 @@ fn config_base_graph(
         )));
     }
 
+    let Some(prior_evaluations) = loaded.evaluations.checked_add(loaded.prior_evaluations) else {
+        return Err(PyValueError::new_err(format!(
+            "`{}`: `# evaluations` plus `# prior_evaluations` passes the largest count GET \
+             can hold",
+            loaded.source,
+        )));
+    };
+
     let mut graph = Graph::new(config.network_size, config.max_edge_multiplicity);
     graph.set_edges(&loaded.edges);
-    Ok(Some((graph, loaded.min_node_index)))
+    Ok(BaseGraph {
+        graph,
+        min_node_index: loaded.min_node_index,
+        prior_evaluations,
+    })
 }
 
 /// Python-facing entry point to the graph-evolution engine.
@@ -175,6 +205,9 @@ pub struct GraphEvolver {
     /// base graph, and results are then 0-indexed. Reference graphs play no
     /// part: each file states its own numbering and is only ever read.
     min_node_index: Option<i64>,
+    /// What the runs before this one spent, read from a base-graph file. 0
+    /// with no base graph, or one that came from a list.
+    prior_evaluations: usize,
     /// The TOML document `config` was parsed from — the run's provenance
     /// record, written alongside its results.
     config_toml: String,
@@ -204,19 +237,20 @@ impl GraphEvolver {
         // Loaded here rather than at `run`, so a bad path is an error where the
         // config was named. A later `set_base_graph` call overwrites it: the
         // setter is the more specific instruction and it arrives second.
-        let (base_graph, min_node_index) =
-            match config_base_graph(Some(py), &config, Path::new(&config_path))? {
-                Some((graph, lowest)) => (Some(graph), Some(lowest)),
-                None => (None, None),
-            };
-        Ok(Self {
+        let base = config_base_graph(Some(py), &config, Path::new(&config_path))?;
+        let mut evolver = Self {
             config,
             fitness_function: None,
-            base_graph,
-            min_node_index,
+            base_graph: None,
+            min_node_index: None,
+            prior_evaluations: 0,
             struct_match_reference: OnceLock::new(),
             config_toml: text,
-        })
+        };
+        if let Some(base) = base {
+            evolver.install_base_graph(base);
+        }
+        Ok(evolver)
     }
 
     /// Build from configuration assembled in Python, rather than from a file.
@@ -248,6 +282,7 @@ impl GraphEvolver {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
+            prior_evaluations: 0,
             struct_match_reference: OnceLock::new(),
             config_toml: text,
         })
@@ -321,6 +356,9 @@ impl GraphEvolver {
     /// it, not as it would be after shifting. A pair given more than once is a
     /// `UserWarning` and the **last** occurrence wins, compared canonically, so
     /// `(2, 5)` and `(5, 2)` are one undirected edge.
+    ///
+    /// A list records no earlier run, so it replaces any evaluation count a
+    /// base-graph file handed on: `prior_evaluations` goes back to 0.
     #[pyo3(signature = (num_nodes, edges, min_node_index = 0))]
     fn set_base_graph(
         &mut self,
@@ -412,8 +450,11 @@ impl GraphEvolver {
 
         let mut graph = Graph::new(self.config.network_size, self.config.max_edge_multiplicity);
         graph.set_edges(&deduplicated);
-        self.base_graph = Some(graph);
-        self.min_node_index = Some(min_node_index);
+        self.install_base_graph(BaseGraph {
+            graph,
+            min_node_index,
+            prior_evaluations: 0,
+        });
         Ok(())
     }
 
@@ -432,6 +473,11 @@ impl GraphEvolver {
     /// **Nothing is stored unless the whole file survives**, and a rejection
     /// names the line it came from. A repeated edge, a zero-weight edge and an
     /// empty file are each a `UserWarning` rather than an error.
+    ///
+    /// **A result file hands on its evaluations.** Its `# evaluations` and
+    /// `# prior_evaluations` lines add up to every later run's
+    /// `prior_evaluations`, while `evaluations` stays each run's own count. A
+    /// file without them hands on 0.
     fn set_base_graph_from_file(&mut self, py: Python<'_>, path: String) -> PyResult<()> {
         if !matches!(self.config.genome, GenomeConfig::EdgeEdit(_)) {
             return Err(PyValueError::new_err(
@@ -449,18 +495,8 @@ impl GraphEvolver {
 
         emit_load_warnings(py, &loaded.source, &loaded.warnings)?;
 
-        if loaded.num_nodes != self.config.network_size {
-            return Err(PyValueError::new_err(format!(
-                "`{}` states `# nodes = {}` but [evolution] network_size is {}; \
-                 the graph an edit script is applied to must be the size the run evolves",
-                loaded.source, loaded.num_nodes, self.config.network_size,
-            )));
-        }
-
-        let mut graph = Graph::new(self.config.network_size, self.config.max_edge_multiplicity);
-        graph.set_edges(&loaded.edges);
-        self.base_graph = Some(graph);
-        self.min_node_index = Some(loaded.min_node_index);
+        let base = base_graph_from_file(&loaded, &self.config)?;
+        self.install_base_graph(base);
         Ok(())
     }
 
@@ -599,6 +635,7 @@ impl GraphEvolver {
             results.push(PyRunResult::from_erased(
                 outcome,
                 patient_zero,
+                self.prior_evaluations,
                 seed,
                 run_index,
                 self.config_toml.clone(),
@@ -606,6 +643,16 @@ impl GraphEvolver {
             ));
         }
         Ok(results)
+    }
+}
+
+impl GraphEvolver {
+    /// Make `base` the graph every later run starts from, replacing whatever
+    /// a previous base graph handed on.
+    fn install_base_graph(&mut self, base: BaseGraph) {
+        self.base_graph = Some(base.graph);
+        self.min_node_index = Some(base.min_node_index);
+        self.prior_evaluations = base.prior_evaluations;
     }
 }
 
@@ -665,6 +712,9 @@ pub struct RunSummary {
     pub history: Vec<GenerationStats>,
     /// Individuals scored over the whole run, the starting population included.
     pub evaluations: usize,
+    /// Individuals scored by the runs before this one, as its base-graph file
+    /// recorded them. 0 without a base graph, or one that recorded no run.
+    pub prior_evaluations: usize,
     /// The master seed the run was made with. Private: `save_logs` stamps it
     /// onto every row, which is the only way it is meant to be read.
     seed: u64,
@@ -725,6 +775,8 @@ impl RunSummary {
             &self.best_genome_repr,
             self.num_nodes,
             self.min_node_index,
+            self.evaluations,
+            self.prior_evaluations,
         );
         write!(file, "{header}")?;
         if let Some(node) = self.patient_zero {
@@ -896,22 +948,21 @@ pub fn run_many_from_toml(
 
     // `None` for the GIL: this route never acquires one, so a load warning is
     // printed to stderr rather than raised as a `UserWarning`.
-    let (base_graph, min_node_index) =
-        match config_base_graph(None, &config, Path::new(config_path))
-            .map_err(|err| err.to_string())?
-        {
-            Some((graph, lowest)) => (Some(graph), Some(lowest)),
-            None => (None, None),
-        };
+    let base =
+        config_base_graph(None, &config, Path::new(config_path)).map_err(|err| err.to_string())?;
 
-    let evolver = GraphEvolver {
+    let mut evolver = GraphEvolver {
         config,
         fitness_function: None,
-        base_graph,
-        min_node_index,
+        base_graph: None,
+        min_node_index: None,
+        prior_evaluations: 0,
         struct_match_reference: OnceLock::new(),
         config_toml: text.clone(),
     };
+    if let Some(base) = base {
+        evolver.install_base_graph(base);
+    }
 
     let seeds = dispatch::replicate_seeds(seed, n_runs);
 
@@ -944,6 +995,7 @@ pub fn run_many_from_toml(
             best_genome_repr: outcome.best_genome_repr,
             history: outcome.history,
             evaluations: outcome.evaluations,
+            prior_evaluations: evolver.prior_evaluations,
             seed,
             run_index,
             config_toml: text.clone(),
@@ -1079,6 +1131,7 @@ mod tests {
             patient_zero: None,
             history: Vec::new(),
             evaluations: 0,
+            prior_evaluations: 0,
             seed: 7,
             run_index: 0,
             config_toml: config_toml.to_string(),
@@ -1147,6 +1200,7 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
+            prior_evaluations: 0,
             struct_match_reference: OnceLock::new(),
             config_toml: String::new(),
         }
@@ -1331,12 +1385,12 @@ mod tests {
         )
         .expect("the fixture parses");
 
-        let (graph, lowest) = config_base_graph(None, &config, &config_path)
+        let base = config_base_graph(None, &config, &config_path)
             .expect("the file is there and agrees with the run")
             .expect("a base graph was named, so one comes back");
 
-        assert_eq!(graph.get_edge_list(), vec![(0, 1, 1), (1, 2, 1)]);
-        assert_eq!(lowest, 0);
+        assert_eq!(base.graph.get_edge_list(), vec![(0, 1, 1), (1, 2, 1)]);
+        assert_eq!(base.min_node_index, 0);
     }
 
     #[test]
@@ -1431,10 +1485,10 @@ mod tests {
         )
         .expect("the fixture parses");
 
-        let (graph, _) = config_base_graph(None, &config, &config_path)
+        let base = config_base_graph(None, &config, &config_path)
             .expect("an absolute path needs no resolving")
             .expect("a base graph was named");
-        assert_eq!(graph.get_edge_list(), vec![(0, 1, 1)]);
+        assert_eq!(base.graph.get_edge_list(), vec![(0, 1, 1)]);
     }
 
     /// The config route has no argument to carry a numbering, so it is the one
@@ -1447,7 +1501,7 @@ mod tests {
             "cli_one_indexed",
             &config_text_with_genome_keys("base_graph = \"base_graph.csv\"")
                 .replace(PYTHON_FITNESS, &format!("{SIR_FITNESS}patient_zero = 0\n")),
-            Some("# nodes = 8\n# min_node_index = 1\n1,2,1\n2,3,1\n3,8,1\n"),
+            Some("# nodes = 8\n# min_node_index = 1\n# evaluations = 7\n1,2,1\n2,3,1\n3,8,1\n"),
         );
 
         let [summary] = <[_; 1]>::try_from(
@@ -1471,6 +1525,11 @@ mod tests {
             .expect("the saved winner reloads under its own numbering line");
         assert_eq!(reloaded.min_node_index, 1);
         assert_eq!(reloaded.patient_zero, Some(0));
+        // The run's own count is written as its own, and the file's count is
+        // carried as the prior one, so the next stage can add them.
+        assert_eq!(summary.prior_evaluations, 7);
+        assert_eq!(reloaded.evaluations, summary.evaluations);
+        assert_eq!(reloaded.prior_evaluations, 7);
     }
 
     #[test]
@@ -1554,17 +1613,27 @@ mod tests {
     fn a_second_base_graph_brings_its_own_numbering() {
         Python::attach(|py| {
             let mut evolver = evolver_with(PYTHON_FITNESS);
-            let path = file_holding("replaced", "1,2,1\n# min_node_index = 1\n");
+            let path = file_holding(
+                "replaced",
+                "1,2,1\n# min_node_index = 1\n# evaluations = 40\n# prior_evaluations = 2\n",
+            );
 
             evolver
                 .set_base_graph_from_file(py, path.display().to_string())
                 .expect("a 1-indexed file");
             assert_eq!(evolver.min_node_index, Some(1));
+            assert_eq!(
+                evolver.prior_evaluations, 42,
+                "the file's run and its priors"
+            );
 
+            // A list records no run, so a count left behind would credit this
+            // run's chain with evaluations it never followed.
             evolver
                 .set_base_graph(py, 8, vec![(0, 1, 1)], 0)
                 .expect("a 0-indexed list replaces it");
             assert_eq!(evolver.min_node_index, Some(0));
+            assert_eq!(evolver.prior_evaluations, 0);
 
             std::fs::remove_file(&path).expect("cleanup");
         });

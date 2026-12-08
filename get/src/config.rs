@@ -188,7 +188,8 @@ pub struct EdgeEditGenomeConfig {
     ///
     /// Numbered however its own `# min_node_index = N` line says, and the run's
     /// results are written back out in that numbering, so a graph this route
-    /// produced reloads unchanged.
+    /// produced reloads unchanged. A result file's evaluation counts become
+    /// the run's prior evaluations.
     ///
     /// Nested under `[genome]` because it is edge-edit's alone — SDA generates
     /// its graph rather than editing one, and naming this under an SDA

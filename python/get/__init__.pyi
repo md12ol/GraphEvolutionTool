@@ -108,6 +108,9 @@ class GraphEvolver:
         it, not as it would be after shifting. A pair given more than once is a
         `UserWarning` and the **last** occurrence wins, compared canonically, so
         `(2, 5)` and `(5, 2)` are one undirected edge.
+
+        A list records no earlier run, so it replaces any evaluation count a
+        base-graph file handed on: `prior_evaluations` goes back to 0.
         """
         ...
     def set_base_graph_from_file(self, path: str) -> None:
@@ -126,6 +129,11 @@ class GraphEvolver:
         **Nothing is stored unless the whole file survives**, and a rejection
         names the line it came from. A repeated edge, a zero-weight edge and an
         empty file are each a `UserWarning` rather than an error.
+
+        **A result file hands on its evaluations.** Its `# evaluations` and
+        `# prior_evaluations` lines add up to every later run's
+        `prior_evaluations`, while `evaluations` stays each run's own count. A
+        file without them hands on 0.
         """
         ...
     def set_fitness_function(self, callable: Callable[..., float], direction: str) -> None:
@@ -672,6 +680,12 @@ class RunResult:
         """The node every epidemic of this run started from, in the same numbering
         as `best_edges`. `None` when each epidemic drew its own, or when the
         objective runs no epidemic.
+        """
+        ...
+    @property
+    def prior_evaluations(self) -> int:
+        """Individuals scored by the runs before this one, as its base-graph file
+        recorded them. 0 without a base graph, or one that recorded no run.
         """
         ...
     @property

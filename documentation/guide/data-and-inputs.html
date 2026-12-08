@@ -65,6 +65,11 @@ and includes exactly one node-count header and one numbering line. Lines beginni
     best individual, and <code>result.patient_zero</code> holds the same node; a run that draws a fresh
     node per epidemic writes none. A malformed or repeated one, or one outside the file's own nodes, is
     an error.</li>
+  <li>A result file GET writes also carries <code># evaluations = N</code>, what its run scored, and
+    <code># prior_evaluations = N</code>, what the runs before it scored. Loaded as a base graph, the
+    two add up to the new run's <code>prior_evaluations</code>, while its <code>evaluations</code>
+    stays its own count. A file without them hands on 0, and a malformed or repeated one is an
+    error.</li>
 </ul>
 
 <pre><code class="language-python">evolver.set_base_graph_from_file("base_graph.csv")</code></pre>

@@ -80,6 +80,22 @@ cargo build --release -p graph-evolution-tool --features cli --bin get-run
   one is drawn at random, which is fine for a look around and useless for anything you want to repeat.
 </p>
 
+<p>
+  For each replicate it prints a summary, then the convergence log:
+</p>
+
+<pre><code class="language-text">best_fitness = 31.4
+edges = 112
+genome = ...
+evaluations = 100200
+prior_evaluations = 50100</code></pre>
+
+<p>
+  <code>evaluations</code> is what this run scored. <code>prior_evaluations</code> appears only for
+  a run started from a result file that recorded earlier runs, and is the count that file handed
+  on.
+</p>
+
 <div class="table-wrap">
 <table>
   <thead><tr><th>Argument</th><th>Meaning</th></tr></thead>

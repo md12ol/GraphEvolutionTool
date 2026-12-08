@@ -151,11 +151,15 @@ fn main() -> ExitCode {
         }
 
         println!(
-            "\nbest_fitness = {}\nedges = {}\ngenome = {}",
+            "\nbest_fitness = {}\nedges = {}\ngenome = {}\nevaluations = {}",
             summary.best_fitness,
             summary.best_edges.len(),
             summary.best_genome_repr,
+            summary.evaluations,
         );
+        if summary.prior_evaluations > 0 {
+            println!("prior_evaluations = {}", summary.prior_evaluations);
+        }
 
         println!("\nconvergence log ({} rows):", summary.history.len());
         println!(

@@ -889,6 +889,7 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
+            prior_evaluations: 0,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         }
@@ -1348,6 +1349,7 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
+            prior_evaluations: 0,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         }
@@ -2203,6 +2205,7 @@ mod tests {
                 fitness_function: None,
                 base_graph: None,
                 min_node_index: None,
+                prior_evaluations: 0,
                 struct_match_reference: Default::default(),
                 config_toml: String::new(),
             };
@@ -2495,6 +2498,7 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
+            prior_evaluations: 0,
             struct_match_reference: Default::default(),
             config_toml: config_toml.clone(),
         };
@@ -2533,6 +2537,7 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
+            prior_evaluations: 0,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         }
@@ -2640,6 +2645,7 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
+            prior_evaluations: 0,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         };
@@ -2686,6 +2692,7 @@ mod tests {
                 fitness_function: None,
                 base_graph: None,
                 min_node_index: None,
+                prior_evaluations: 0,
                 struct_match_reference: Default::default(),
                 config_toml: String::new(),
             };
@@ -2763,6 +2770,7 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
+            prior_evaluations: 0,
             struct_match_reference: Default::default(),
             config_toml: config_toml.clone(),
         };

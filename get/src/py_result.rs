@@ -38,16 +38,23 @@ pub(crate) fn as_comment(label: &str, value: &str) -> String {
 /// `min_node_index` is the lowest node index the rows are numbered from: a
 /// run shifts its winner back into the caller's numbering, so without this
 /// line a 0-indexed and a 1-indexed file read the same.
+///
+/// The counts come after `# nodes` because a reader takes everything from
+/// `# genome =` up to `# nodes` as the genome.
 pub(crate) fn result_header(
     best_fitness: f64,
     genome: &str,
     num_nodes: usize,
     min_node_index: i64,
+    evaluations: usize,
+    prior_evaluations: usize,
 ) -> String {
     let mut out = as_comment("best_fitness", &best_fitness.to_string());
     out.push_str(&as_comment("genome", genome));
     out.push_str(&format!("# nodes = {num_nodes}\n"));
     out.push_str(&format!("# min_node_index = {min_node_index}\n"));
+    out.push_str(&format!("# evaluations = {evaluations}\n"));
+    out.push_str(&format!("# prior_evaluations = {prior_evaluations}\n"));
     out
 }
 
@@ -122,6 +129,10 @@ pub struct PyRunResult {
     /// Individuals scored over the whole run, the starting population included.
     #[pyo3(get)]
     pub evaluations: usize,
+    /// Individuals scored by the runs before this one, as its base-graph file
+    /// recorded them. 0 without a base graph, or one that recorded no run.
+    #[pyo3(get)]
+    pub prior_evaluations: usize,
     /// The seed `run` was called with.
     #[pyo3(get)]
     pub seed: u64,
@@ -198,6 +209,8 @@ impl PyRunResult {
             &self.best_genome_repr,
             self.num_nodes,
             self.min_node_index,
+            self.evaluations,
+            self.prior_evaluations,
         );
         write!(file, "{header}")
             .map_err(|err| PyIOError::new_err(format!("could not write to {filename}: {err}")))?;
@@ -240,6 +253,7 @@ impl PyRunResult {
     pub(crate) fn from_erased(
         outcome: ErasedOutcome,
         patient_zero: Option<usize>,
+        prior_evaluations: usize,
         seed: u64,
         run_index: usize,
         config_toml: String,
@@ -265,6 +279,7 @@ impl PyRunResult {
             best_genome_repr: outcome.best_genome_repr,
             history,
             evaluations: outcome.evaluations,
+            prior_evaluations,
             seed,
             run_index,
             config_toml,
@@ -305,8 +320,8 @@ mod tests {
     /// one — that is what lets a run's winner go straight back in as the next
     /// run's base graph or into a reference folder with no editing step. Only
     /// `as_comment` was covered, so nothing checked the claim itself: the
-    /// header, the `# nodes` and `# patient_zero` lines and the rows all have
-    /// to survive the parser that will actually read them.
+    /// header, the `# nodes`, count and `# patient_zero` lines and the rows
+    /// all have to survive the parser that will actually read them.
     #[test]
     fn a_saved_result_loads_back_through_the_edge_list_parser() {
         let result = super::PyRunResult {
@@ -319,7 +334,8 @@ mod tests {
             patient_zero: Some(3),
             best_genome_repr: "init_char: 0\n0 + 0 -> 1 [ 1 1 1 ]".to_string(),
             history: Vec::new(),
-            evaluations: 0,
+            evaluations: 1200,
+            prior_evaluations: 300,
             seed: 7,
             run_index: 0,
             config_toml: "population_size = 10\n".to_string(),
@@ -347,6 +363,12 @@ mod tests {
         assert_eq!(loaded.num_nodes, 5, "the isolated node must survive");
         assert_eq!(loaded.edges, vec![(0, 1, 2), (1, 3, 1)]);
         assert_eq!(loaded.patient_zero, Some(3));
+        assert_eq!((loaded.evaluations, loaded.prior_evaluations), (1200, 300));
+        assert_eq!(
+            loaded.genome.as_deref(),
+            Some(as_comment("genome", &result.best_genome_repr).as_str()),
+            "the genome block reads back as written, and stops before the counts"
+        );
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 
         // The same network written 1-indexed: nothing but this line tells the
@@ -358,6 +380,7 @@ mod tests {
             best_genome_repr: result.best_genome_repr.clone(),
             history: Vec::new(),
             evaluations: 0,
+            prior_evaluations: 0,
             seed: result.seed,
             run_index: result.run_index,
             config_toml: String::new(),
@@ -419,6 +442,7 @@ mod tests {
                 },
             ],
             evaluations: 30,
+            prior_evaluations: 0,
             seed: 99,
             run_index: 0,
             config_toml: String::new(),
