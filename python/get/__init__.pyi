@@ -101,7 +101,7 @@ class GraphEvolver:
         takes it as an argument and `set_base_graph_from_file` does not.
 
         **Left unset, every run starts from an empty graph.** Several edit
-        opcodes need existing structure to walk, so early generations do little
+        operations need existing structure to walk, so early generations do little
         until `Add` and `Toggle` have built some. That is self-correcting.
 
         A rejected edge raises `ValueError` naming the index as the caller wrote

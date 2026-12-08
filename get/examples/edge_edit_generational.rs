@@ -42,7 +42,7 @@
 //! | `[selection] type`, `tournament_size` | `Selection::Tournament { tournament_size }` |
 //! | `[crossover] type` | `SharedEvolutionContext::crossover`, a `Crossover` variant |
 //! | `[genome] type` | the genome type you populate the `Vec` with |
-//! | `[genome] gene_length` | the length passed to `EdgeEditGenome::random_with_operators`, or the length of the `Vec<u64>` passed to `new_with_operators` |
+//! | `[genome] gene_length` | the length passed to `EdgeEditGenome::random_with_operators`, or the length of the `Vec<EdgeEditGene>` passed to `new_with_operators` |
 //! | `[genome] operation_weights` | `EdgeEditOperationWeights`, compiled by `EdgeEditOperators::new` |
 //! | `[genome] mutation` | `EdgeEditContext::mutation` or `SdaContext::mutation` |
 //! | `[genome] num_states`, `max_resp_len` | arguments to `SdaGenome::random_with_edge_multiplicity_cap` |
@@ -97,12 +97,12 @@ use get::evolver::common::{Crossover, Selection};
 use get::evolver::scope::Scope;
 use get::evolver::{Evolver, GenerationalContext, GenerationalEvolver, SharedEvolutionContext};
 use get::fitness::EpiSpread;
-use get::genomes::edge_edit::IDENTITY_GENE;
+use get::genomes::edge_edit::NULL_GENE;
 // `Genome` is imported for its `print` method at the end — a trait's methods
 // are only callable where the trait is in scope.
 use get::genomes::{
-    EdgeEditContext, EdgeEditGenome, EdgeEditMutation, EdgeEditOperationWeights, EdgeEditOperators,
-    Genome,
+    EdgeEditContext, EdgeEditGene, EdgeEditGenome, EdgeEditMutation, EdgeEditOperation,
+    EdgeEditOperationWeights, EdgeEditOperators, Genome,
 };
 use get::graph::Graph;
 use get::sir::{SirParams, SirSampleParams};
@@ -148,41 +148,48 @@ fn main() {
     };
     let operators = EdgeEditOperators::new(weights).expect("the weights sum to 1");
 
-    // 2. A starting population. Random individuals, then one *chosen* one.
+    // 2. How a genome becomes a graph: the base graph its edits apply to, and
+    //    which mutation the run uses. Run configuration, not evolved state.
+    //    Built before the population, because a random gene draws its vertices
+    //    from this base graph's node count.
+    let genome_context = EdgeEditContext {
+        base_graph: ring(NUM_NODES),
+        mutation: EdgeEditMutation::RerollGene,
+    };
+
+    // 3. A starting population. Random individuals, then one *chosen* one.
     let mut population = Vec::with_capacity(POPULATION_SIZE);
     for _ in 0..POPULATION_SIZE {
         population.push(EdgeEditGenome::random_with_operators(
             GENE_LENGTH,
             Arc::clone(&operators),
+            &genome_context,
             &mut rng,
         ));
     }
 
-    // The do-nothing individual: opcode 8 is `Null`, which expression skips, so
-    // this genome expresses to exactly the base graph. Keeping one means
-    // generation 0 contains the graph you supplied rather than only random
-    // departures from it, so the run cannot return something worse than its own
-    // input without having been beaten fairly.
-    population[0] = EdgeEditGenome::new_with_operators(
-        vec![IDENTITY_GENE; GENE_LENGTH],
-        Arc::clone(&operators),
-    );
+    // The do-nothing individual: every gene is `NULL_GENE`, whose `Null`
+    // operation edits nothing, so this genome expresses to exactly the base
+    // graph. Keeping one means generation 0 contains the graph you supplied
+    // rather than only random departures from it, so the run cannot return
+    // something worse than its own input without having been beaten fairly.
+    population[0] =
+        EdgeEditGenome::new_with_operators(vec![NULL_GENE; GENE_LENGTH], Arc::clone(&operators));
 
     // Genes are readable and writable, which is what makes a chosen population
     // possible at all: read a script off one genome, change it, hand it back.
     // Here the second individual is the first's script with its opening edit
-    // replaced by a real one, so it starts one edit away from the base graph.
+    // replaced by one written out by hand, so it starts one edit away from the
+    // base graph: a chord across the ring. Fields the operation does not read
+    // keep the null gene's values.
     let mut seeded_genes = population[0].genes.clone();
-    seeded_genes[0] = population[1].genes[0];
-    population[1] = EdgeEditGenome::new_with_operators(seeded_genes, Arc::clone(&operators));
-
-    // 3. How a genome becomes a graph: the base graph its edits apply to, and
-    //    which mutation the run uses. Run configuration, not evolved state —
-    //    `mutate` and `crossover` never see the base graph.
-    let genome_context = EdgeEditContext {
-        base_graph: ring(NUM_NODES),
-        mutation: EdgeEditMutation::RerollGene,
+    seeded_genes[0] = EdgeEditGene {
+        op: EdgeEditOperation::Add,
+        a: 0,
+        b: NUM_NODES / 2,
+        ..NULL_GENE
     };
+    population[1] = EdgeEditGenome::new_with_operators(seeded_genes, Arc::clone(&operators));
 
     // 4. What the engine owns: the two variation dice rolls, how a pair
     //    recombines, which slice of the population an event draws from, and

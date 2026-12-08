@@ -77,19 +77,20 @@ fn main() {
     let operators = EdgeEditOperators::new(EdgeEditOperationWeights::default())
         .expect("the default mix weights every operation equally");
 
+    let genome_context = EdgeEditContext {
+        base_graph: path(NUM_NODES),
+        mutation: EdgeEditMutation::RerollGene,
+    };
+
     let mut population = Vec::with_capacity(POPULATION_SIZE);
     for _ in 0..POPULATION_SIZE {
         population.push(EdgeEditGenome::random_with_operators(
             GENE_LENGTH,
             Arc::clone(&operators),
+            &genome_context,
             &mut rng,
         ));
     }
-
-    let genome_context = EdgeEditContext {
-        base_graph: path(NUM_NODES),
-        mutation: EdgeEditMutation::RerollGene,
-    };
 
     let shared = SharedEvolutionContext {
         genome_context,

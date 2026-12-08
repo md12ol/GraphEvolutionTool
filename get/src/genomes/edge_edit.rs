@@ -1,14 +1,15 @@
-//! The edge-edit representation: the genome, the operation mix it draws from,
-//! and the identity gene.
+//! The edge-edit representation: the genome, its gene, the operation mix it
+//! draws from, and the null gene.
 
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::OnceLock;
 
 use rand::Rng;
-use rand::distr::Distribution;
 use rand::distr::weighted::WeightedIndex;
+use rand::distr::{Distribution, Uniform};
 use serde::Deserialize;
 
 use super::genome::{EdgeEditContext, EdgeEditMutation, Genome};
@@ -16,17 +17,76 @@ use crate::graph::Graph;
 
 mod operations;
 
-use operations::GraphOperation;
+pub use operations::EdgeEditOperation;
 
 const OPERATION_COUNT: usize = 9;
-const OPCODE_MASK: u64 = 0xF;
 
-/// A gene that edits nothing: opcode 8 is `Null` and its payload is unread.
-/// When a run has a base graph and `seed_base_graph` is on (the default), one
-/// individual is built entirely from these: a soft floor keeping the caller's
-/// own graph in generation 0, not a guarantee, since every other individual is
-/// still random and this one can still be evicted on a bad draw.
-pub const IDENTITY_GENE: u64 = 8;
+/// The operation each entry of `EdgeEditOperationWeights::values` weights, in
+/// the same order, so a sampled index names its operation.
+const OPERATIONS: [EdgeEditOperation; OPERATION_COUNT] = [
+    EdgeEditOperation::Toggle,
+    EdgeEditOperation::Hop,
+    EdgeEditOperation::Add,
+    EdgeEditOperation::Delete,
+    EdgeEditOperation::Swap,
+    EdgeEditOperation::LocalToggle,
+    EdgeEditOperation::LocalAdd,
+    EdgeEditOperation::LocalDelete,
+    EdgeEditOperation::Null,
+];
+
+/// One edit in an edge-edit script.
+///
+/// Every field is drawn for every gene, whatever its operation reads, so
+/// changing `op` never leaves a field undrawn. A vertex outside the graph makes
+/// the edit a no-op rather than an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeEditGene {
+    pub op: EdgeEditOperation,
+    /// Read by every operation but `Null`.
+    pub a: usize,
+    /// Read by `Toggle`, `Add`, `Delete` and `Swap`.
+    pub b: usize,
+    /// Neighbour indices, reduced modulo the neighbour count when the gene is
+    /// applied, so any value names a real neighbour. Read by `Hop`, `Swap` and
+    /// the three `Local` operations.
+    pub i: u32,
+    pub j: u32,
+    /// Whether `Toggle` and `LocalToggle` add, when the edge is neither absent
+    /// nor at the cap and so could go either way.
+    pub forward: bool,
+}
+
+/// A gene that edits nothing. When a run has a base graph and
+/// `seed_base_graph` is on (the default), one individual is built entirely from
+/// these: a soft floor keeping the caller's own graph in generation 0, not a
+/// guarantee, since every other individual is still random and this one can
+/// still be evicted on a bad draw.
+pub const NULL_GENE: EdgeEditGene = EdgeEditGene {
+    op: EdgeEditOperation::Null,
+    a: 0,
+    b: 0,
+    i: 0,
+    j: 0,
+    forward: false,
+};
+
+/// One compact token, every field in declaration order:
+/// `op:a,b,i,j,forward` with `forward` as `0` or `1`.
+impl fmt::Display for EdgeEditGene {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}:{},{},{},{},{}",
+            self.op.name(),
+            self.a,
+            self.b,
+            self.i,
+            self.j,
+            u8::from(self.forward),
+        )
+    }
+}
 
 /// How far the nine probabilities may sum from 1 and still count as summing to
 /// it. Loose enough for decimal rounding (`0.7 + 0.2 + 0.1` is
@@ -158,56 +218,64 @@ impl EdgeEditOperators {
 }
 
 /// A fixed-length script of graph edits, applied in order to a base graph.
-///
-/// A gene is an opcode in its low four bits and a 32-bit payload above them;
-/// the payload decodes into four vertex indices in base `num_nodes` when the
-/// genome is expressed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EdgeEditGenome {
-    pub genes: Vec<u64>,
+    pub genes: Vec<EdgeEditGene>,
     operators: Arc<EdgeEditOperators>,
 }
 
 impl EdgeEditGenome {
     /// Construct a genome from chosen genes and a shared operation mix.
     ///
-    /// Nothing here rejects a gene: one whose low four bits name no operation
-    /// is skipped when the genome is expressed, so a mistyped opcode is a
-    /// silently inert gene rather than an error.
-    pub fn new_with_operators(genes: Vec<u64>, operators: Arc<EdgeEditOperators>) -> Self {
+    /// Nothing here rejects a gene: one naming a vertex outside the graph it
+    /// is expressed against makes no edit, rather than an error.
+    pub fn new_with_operators(genes: Vec<EdgeEditGene>, operators: Arc<EdgeEditOperators>) -> Self {
         Self { genes, operators }
     }
 
-    /// Generate a random genome drawing opcodes from a shared operation mix.
+    /// Generate a random genome drawing operations from a shared operation
+    /// mix, and vertices from the base graph `context` carries.
     pub fn random_with_operators<R: Rng + ?Sized>(
         length: usize,
         operators: Arc<EdgeEditOperators>,
+        context: &EdgeEditContext,
         rng: &mut R,
     ) -> Self {
-        let genes = (0..length)
-            .map(|_| Self::generate_gene(rng, &operators.distribution))
-            .collect();
+        let num_nodes = context.base_graph.num_nodes;
+        let mut genes = Vec::with_capacity(length);
+        for _ in 0..length {
+            genes.push(Self::generate_gene(rng, &operators, num_nodes));
+        }
         Self { genes, operators }
     }
 
-    fn generate_gene<R: Rng + ?Sized>(rng: &mut R, distribution: &WeightedIndex<f64>) -> u64 {
-        let opcode = distribution.sample(rng) as u64;
-        let payload = rng.random::<u32>() as u64;
-        (payload << 4) | opcode
-    }
-
-    /// `num_nodes` must be nonzero: this divides by it.
-    fn decode_vertices(gene: u64, num_nodes: usize) -> [usize; 4] {
-        let mut vertices = [0; 4];
-        let mut payload = gene >> 4;
-        let radix = num_nodes as u64;
-
-        for vertex in &mut vertices {
-            *vertex = (payload % radix) as usize;
-            payload /= radix;
+    fn generate_gene<R: Rng + ?Sized>(
+        rng: &mut R,
+        operators: &EdgeEditOperators,
+        num_nodes: usize,
+    ) -> EdgeEditGene {
+        let op = OPERATIONS[operators.distribution.sample(rng)];
+        let a = random_vertex(rng, num_nodes);
+        let b = random_vertex(rng, num_nodes);
+        EdgeEditGene {
+            op,
+            a,
+            b,
+            i: rng.random(),
+            j: rng.random(),
+            forward: rng.random(),
         }
+    }
+}
 
-        vertices
+/// Uniform over `0..num_nodes`. Through `Uniform` rather than `random_range`,
+/// whose single-draw method rand documents as slightly biased, because a
+/// gene's vertex is meant to be exactly uniform. A graph with no nodes is legal
+/// and has no vertex to name, so 0 stands in; no edit can apply there anyway.
+fn random_vertex<R: Rng + ?Sized>(rng: &mut R, num_nodes: usize) -> usize {
+    match Uniform::new(0, num_nodes) {
+        Ok(vertices) => vertices.sample(rng),
+        Err(_) => 0,
     }
 }
 
@@ -216,19 +284,9 @@ impl Genome for EdgeEditGenome {
 
     fn express(&self, context: &Self::Context) -> Graph {
         let mut graph = context.base_graph.clone();
-        if graph.num_nodes == 0 {
-            return graph;
+        for gene in &self.genes {
+            gene.apply(&mut graph);
         }
-
-        for &gene in &self.genes {
-            // Opcodes 9-15 fit the four-bit field but name no operation.
-            let Some(operation) = GraphOperation::from_opcode((gene & OPCODE_MASK) as u8) else {
-                continue;
-            };
-            let [v1, v2, v3, v4] = Self::decode_vertices(gene, graph.num_nodes);
-            operation.apply(&mut graph, v1, v2, v3, v4);
-        }
-
         graph
     }
 
@@ -251,9 +309,10 @@ impl Genome for EdgeEditGenome {
         }
     }
 
-    /// Reroll one gene, its opcode drawn from the operation mix.
+    /// Reroll one whole gene, its operation drawn from the operation mix and
+    /// every other field redrawn with it.
     ///
-    /// *One mutation* is one whole gene, whatever it decodes to — replacing a
+    /// *One mutation* is one whole gene, whatever it does: replacing a
     /// `null` with a `swap` counts the same as replacing one `toggle` with
     /// another.
     fn mutate<R: Rng + ?Sized>(&mut self, context: &Self::Context, rng: &mut R) {
@@ -266,7 +325,8 @@ impl Genome for EdgeEditGenome {
                 }
 
                 let gene_index = rng.random_range(0..self.genes.len());
-                self.genes[gene_index] = Self::generate_gene(rng, &self.operators.distribution);
+                self.genes[gene_index] =
+                    Self::generate_gene(rng, &self.operators, context.base_graph.num_nodes);
             } // ADD A MUTATION STEP 2 (for EdgeEdit) — the arm performing your variant,
               // changing exactly one gene:
               //
@@ -274,8 +334,18 @@ impl Genome for EdgeEditGenome {
         }
     }
 
+    /// Every gene as its token, space-separated on one line, so the printed
+    /// genome carries every field of every gene.
     fn print(&self) -> String {
-        format!("EdgeEditGenome({} ops): {:?}", self.genes.len(), self.genes)
+        let mut out = format!("EdgeEditGenome({} ops): [", self.genes.len());
+        for (index, gene) in self.genes.iter().enumerate() {
+            if index > 0 {
+                out.push(' ');
+            }
+            out.push_str(&gene.to_string());
+        }
+        out.push(']');
+        out
     }
 }
 
@@ -286,33 +356,35 @@ mod tests {
 
     use super::*;
 
-    /// `mutate` ignores its context — edge-edit keeps its operation mix on the
-    /// genome — so the mutation tests just need something of the right type.
-    fn mutation_context() -> EdgeEditContext {
+    fn context_on(base_graph: Graph) -> EdgeEditContext {
         EdgeEditContext {
-            base_graph: Graph::new(1, 1),
+            base_graph,
             mutation: Default::default(),
         }
     }
 
-    fn encode_gene(opcode: u8, vertices: [usize; 4], num_nodes: usize) -> u64 {
-        let radix = num_nodes as u64;
-        let mut payload = 0;
-        for vertex in vertices.into_iter().rev() {
-            payload = payload * radix + vertex as u64;
-        }
-        (payload << 4) | opcode as u64
+    /// `mutate` reads only the base graph's node count from its context;
+    /// edge-edit keeps its operation mix on the genome.
+    fn mutation_context() -> EdgeEditContext {
+        context_on(Graph::new(4, 1))
     }
 
-    fn decode_vertices_like_graph_refiner(gene: u64, num_nodes: usize) -> [usize; 4] {
-        let payload = gene >> 4;
-        let radix = num_nodes as u64;
-        [
-            (payload % radix) as usize,
-            ((payload / radix) % radix) as usize,
-            ((payload / radix.pow(2)) % radix) as usize,
-            ((payload / radix.pow(3)) % radix) as usize,
-        ]
+    fn on_pair(op: EdgeEditOperation, a: usize, b: usize) -> EdgeEditGene {
+        EdgeEditGene {
+            op,
+            a,
+            b,
+            ..NULL_GENE
+        }
+    }
+
+    /// A `Null` gene told apart from others by its `a`, for tests that track
+    /// where genes move rather than what they do.
+    fn marked(mark: usize) -> EdgeEditGene {
+        EdgeEditGene {
+            a: mark,
+            ..NULL_GENE
+        }
     }
 
     fn weights_for_add() -> EdgeEditOperationWeights {
@@ -363,47 +435,70 @@ mod tests {
     }
 
     #[test]
-    fn weighted_random_generation_can_force_an_opcode() {
+    fn weighted_random_generation_can_force_an_operation() {
         let mut rng = StdRng::seed_from_u64(7);
         let operators = EdgeEditOperators::new(weights_for_add()).unwrap();
-        let genome = EdgeEditGenome::random_with_operators(32, operators, &mut rng);
+        let genome =
+            EdgeEditGenome::random_with_operators(32, operators, &mutation_context(), &mut rng);
 
-        assert!(genome.genes.iter().all(|gene| gene & OPCODE_MASK == 2));
+        assert!(
+            genome
+                .genes
+                .iter()
+                .all(|gene| gene.op == EdgeEditOperation::Add)
+        );
         assert_eq!(genome.operators.weights, weights_for_add());
     }
 
+    // Above 256 nodes four vertex-sized fields no longer fit in one 32-bit
+    // draw, so this pins that each field is drawn on its own: the top vertices
+    // must appear, and a neighbour index must land past 3 on a vertex with 16
+    // neighbours, which is how far Swap's second neighbour has to reach.
     #[test]
-    fn random_gene_packing_matches_graph_refiner_exactly() {
-        let operators = EdgeEditOperators::uniform();
-        let distribution = &operators.distribution;
-        let mut actual_rng = StdRng::seed_from_u64(29);
-        let mut reference_rng = StdRng::seed_from_u64(29);
+    fn every_vertex_and_far_neighbours_are_reachable_above_256_nodes() {
+        const NODES: usize = 1024;
+        let mut rng = StdRng::seed_from_u64(13);
+        let genome = EdgeEditGenome::random_with_operators(
+            4096,
+            EdgeEditOperators::uniform(),
+            &context_on(Graph::new(NODES, 1)),
+            &mut rng,
+        );
 
-        for _ in 0..64 {
-            let actual = EdgeEditGenome::generate_gene(&mut actual_rng, distribution);
-            let opcode = distribution.sample(&mut reference_rng) as u64;
-            let payload = reference_rng.random::<u32>() as u64;
-            let expected = (payload << 4) | opcode;
-
-            assert_eq!(actual, expected);
+        let mut highest_a = 0;
+        let mut highest_b = 0;
+        let mut far_second_neighbour = false;
+        for gene in &genome.genes {
+            assert!(gene.a < NODES && gene.b < NODES, "{gene} names no vertex");
+            highest_a = highest_a.max(gene.a);
+            highest_b = highest_b.max(gene.b);
+            if gene.j % 16 > 3 {
+                far_second_neighbour = true;
+            }
         }
+        assert!(
+            highest_a >= NODES - 4,
+            "a never reached the top: {highest_a}"
+        );
+        assert!(
+            highest_b >= NODES - 4,
+            "b never reached the top: {highest_b}"
+        );
+        assert!(far_second_neighbour);
     }
 
     #[test]
-    fn express_decodes_and_applies_genes_in_order_without_changing_base() {
+    fn express_applies_genes_in_order_without_changing_base() {
         let mut base_graph = Graph::new(4, 5);
         base_graph.set_edge(0, 1, 2);
         let original = base_graph.clone();
-        let context = EdgeEditContext {
-            base_graph,
-            mutation: Default::default(),
-        };
+        let context = context_on(base_graph);
         let genome = EdgeEditGenome::new_with_operators(
             vec![
-                encode_gene(3, [0, 1, 0, 0], 4),
-                encode_gene(2, [1, 2, 0, 0], 4),
-                encode_gene(0, [0, 2, 0, 0], 4),
-                encode_gene(8, [0, 0, 0, 0], 4),
+                on_pair(EdgeEditOperation::Delete, 0, 1),
+                on_pair(EdgeEditOperation::Add, 1, 2),
+                on_pair(EdgeEditOperation::Toggle, 0, 2),
+                NULL_GENE,
             ],
             EdgeEditOperators::uniform(),
         );
@@ -418,15 +513,11 @@ mod tests {
 
     #[test]
     fn express_preserves_an_unweighted_base_graph_cap() {
-        let base_graph = Graph::new(3, 1);
-        let context = EdgeEditContext {
-            base_graph,
-            mutation: Default::default(),
-        };
+        let context = context_on(Graph::new(3, 1));
         let genome = EdgeEditGenome::new_with_operators(
             vec![
-                encode_gene(2, [0, 1, 0, 0], 3),
-                encode_gene(2, [0, 1, 0, 0], 3),
+                on_pair(EdgeEditOperation::Add, 0, 1),
+                on_pair(EdgeEditOperation::Add, 0, 1),
             ],
             EdgeEditOperators::uniform(),
         );
@@ -438,91 +529,37 @@ mod tests {
         assert!(context.base_graph.get_edge_list().is_empty());
     }
 
+    // A zero-node graph is a legal config, and there is no vertex to draw for
+    // it: building, mutating or expressing a genome there must not panic.
     #[test]
-    fn mixed_radix_decode_uses_all_four_vertices() {
-        let gene = encode_gene(4, [4, 3, 2, 1], 5);
-        assert_eq!(EdgeEditGenome::decode_vertices(gene, 5), [4, 3, 2, 1]);
-    }
+    fn zero_and_one_node_graphs_build_mutate_and_express_without_edits() {
+        let empty_context = context_on(Graph::new(0, 5));
+        let mut rng = StdRng::seed_from_u64(3);
+        let mut on_nothing = EdgeEditGenome::random_with_operators(
+            8,
+            EdgeEditOperators::uniform(),
+            &empty_context,
+            &mut rng,
+        );
+        on_nothing.mutate(&empty_context, &mut rng);
+        assert_eq!(on_nothing.express(&empty_context), Graph::new(0, 5));
 
-    #[test]
-    fn mixed_radix_decode_matches_graph_refiner_exactly() {
-        for num_nodes in [2, 3, 5, 17, 257] {
-            for gene in [0, 8, 0x1234_5678, 0x000f_ffff_ffff_fff4] {
-                assert_eq!(
-                    EdgeEditGenome::decode_vertices(gene, num_nodes),
-                    decode_vertices_like_graph_refiner(gene, num_nodes)
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn empty_one_node_and_invalid_opcode_expressions_are_noops() {
-        let empty_context = EdgeEditContext {
-            base_graph: Graph::new(0, 5),
-            mutation: Default::default(),
-        };
-        let invalid = EdgeEditGenome::new_with_operators(vec![15], EdgeEditOperators::uniform());
-        assert_eq!(invalid.express(&empty_context), Graph::new(0, 5));
-
-        let one_node_context = EdgeEditContext {
-            base_graph: Graph::new(1, 5),
-            mutation: Default::default(),
-        };
+        let one_node_context = context_on(Graph::new(1, 5));
         let add_self = EdgeEditGenome::new_with_operators(
-            vec![encode_gene(2, [0, 0, 0, 0], 1)],
+            vec![on_pair(EdgeEditOperation::Add, 0, 0)],
             EdgeEditOperators::uniform(),
         );
         assert_eq!(add_self.express(&one_node_context), Graph::new(1, 5));
-
-        let mut base_graph = Graph::new(2, 5);
-        base_graph.add_edge(0, 1);
-        let context = EdgeEditContext {
-            base_graph: base_graph.clone(),
-            mutation: Default::default(),
-        };
-        let invalid = EdgeEditGenome::new_with_operators(
-            vec![encode_gene(15, [0, 1, 0, 0], 2)],
-            EdgeEditOperators::uniform(),
-        );
-        assert_eq!(invalid.express(&context), base_graph);
-    }
-
-    #[test]
-    fn an_unrecognized_opcode_skips_its_own_gene_and_leaves_the_rest_to_apply() {
-        // The opcode field is 4 bits, spanning 0..=15, and only 0..=8 name an
-        // operation — so a genome arriving from outside can carry one. The
-        // invalid-opcode case above uses it as the only gene, where skipping it
-        // and abandoning the whole genome look exactly alike. Here it sits
-        // between two genes that must both still apply.
-        let context = EdgeEditContext {
-            base_graph: Graph::new(4, 5),
-            mutation: Default::default(),
-        };
-        let genome = EdgeEditGenome::new_with_operators(
-            vec![
-                encode_gene(2, [0, 1, 0, 0], 4),
-                encode_gene(11, [0, 0, 0, 0], 4),
-                encode_gene(2, [0, 2, 0, 0], 4),
-            ],
-            EdgeEditOperators::uniform(),
-        );
-
-        let graph = genome.express(&context);
-
-        assert_eq!(
-            graph.get_edge_list(),
-            vec![(0, 1, 1), (0, 2, 1)],
-            "the gene after the unrecognized one must still have applied"
-        );
     }
 
     #[test]
     fn crossover_swaps_only_a_nonempty_shared_segment() {
-        let mut left =
-            EdgeEditGenome::new_with_operators(vec![0, 1, 2, 3, 4], EdgeEditOperators::uniform());
+        let mut left = EdgeEditGenome::new_with_operators(
+            (0..5).map(marked).collect(),
+            EdgeEditOperators::uniform(),
+        );
         let mut right = EdgeEditGenome::new_with_operators(
-            vec![10, 11, 12],
+            (10..13).map(marked).collect(),
             EdgeEditOperators::new(weights_for_add()).unwrap(),
         );
         let left_tail = left.genes[3..].to_vec();
@@ -536,14 +573,14 @@ mod tests {
         assert_eq!(right.genes.len(), 3);
         assert_eq!(&left.genes[3..], left_tail.as_slice());
         assert!(
-            (0..3).any(|index| left.genes[index] >= 10),
+            (0..3).any(|index| left.genes[index].a >= 10),
             "a nonempty segment should be exchanged"
         );
         for index in 0..3 {
             assert!(
-                (left.genes[index] == index as u64 && right.genes[index] == index as u64 + 10)
-                    || (left.genes[index] == index as u64 + 10
-                        && right.genes[index] == index as u64)
+                (left.genes[index] == marked(index) && right.genes[index] == marked(index + 10))
+                    || (left.genes[index] == marked(index + 10)
+                        && right.genes[index] == marked(index))
             );
         }
         assert_eq!(left.operators.weights, left_weights);
@@ -553,26 +590,31 @@ mod tests {
     #[test]
     fn mutation_replaces_exactly_one_gene_using_the_shared_mix() {
         // Swept over seeds rather than run once: a single seed cannot tell
-        // "always one" from "one this time". The genes are sentinel value 8
-        // (opcode 8) and `weights_for_delete` forces every generated gene to
-        // opcode 3, so a reroll can never coincidentally reproduce the sentinel
-        // and read as unchanged.
+        // "always one" from "one this time". The genes are all `NULL_GENE` and
+        // `weights_for_delete` forces every generated gene to `Delete`, so a
+        // reroll can never coincidentally reproduce a null gene and read as
+        // unchanged.
         for seed in 0..64 {
             let mut genome = EdgeEditGenome::new_with_operators(
-                vec![8; 10],
+                vec![NULL_GENE; 10],
                 EdgeEditOperators::new(weights_for_delete()).unwrap(),
             );
             let mut rng = StdRng::seed_from_u64(seed);
 
             genome.mutate(&mutation_context(), &mut rng);
 
-            let changed: Vec<_> = genome.genes.iter().filter(|gene| **gene != 8).collect();
+            let mut changed = Vec::new();
+            for gene in &genome.genes {
+                if *gene != NULL_GENE {
+                    changed.push(*gene);
+                }
+            }
             assert_eq!(
                 changed.len(),
                 1,
                 "one call to mutate must change exactly one gene, seed {seed}",
             );
-            assert!(changed.iter().all(|gene| **gene & OPCODE_MASK == 3));
+            assert_eq!(changed[0].op, EdgeEditOperation::Delete);
         }
     }
 
@@ -582,9 +624,11 @@ mod tests {
         // so the segment is forced rather than chosen and the exchange carries
         // nothing a plain gene swap would not. SdaGenome deliberately does
         // cross at this length, because its state 0 takes init_char with it.
-        let mut left = EdgeEditGenome::new_with_operators(vec![1], EdgeEditOperators::uniform());
+        let mut left =
+            EdgeEditGenome::new_with_operators(vec![marked(1)], EdgeEditOperators::uniform());
+        let right_genes = vec![marked(91), marked(92), marked(93)];
         let mut right =
-            EdgeEditGenome::new_with_operators(vec![91, 92, 93], EdgeEditOperators::uniform());
+            EdgeEditGenome::new_with_operators(right_genes.clone(), EdgeEditOperators::uniform());
         let mut rng = StdRng::seed_from_u64(5);
 
         // Checked after every call, not just at the end: declining is a claim
@@ -593,8 +637,8 @@ mod tests {
         for attempt in 0..50 {
             left.crossover(&mut right, &mut rng);
 
-            assert_eq!(left.genes, vec![1], "attempt {attempt}");
-            assert_eq!(right.genes, vec![91, 92, 93], "attempt {attempt}");
+            assert_eq!(left.genes, vec![marked(1)], "attempt {attempt}");
+            assert_eq!(right.genes, right_genes, "attempt {attempt}");
         }
     }
 
@@ -689,26 +733,42 @@ mod tests {
         ));
 
         let mut rng = StdRng::seed_from_u64(31);
-        let first =
-            EdgeEditGenome::random_with_operators(4, EdgeEditOperators::uniform(), &mut rng);
-        let second =
-            EdgeEditGenome::random_with_operators(4, EdgeEditOperators::uniform(), &mut rng);
+        let context = mutation_context();
+        let first = EdgeEditGenome::random_with_operators(
+            4,
+            EdgeEditOperators::uniform(),
+            &context,
+            &mut rng,
+        );
+        let second = EdgeEditGenome::random_with_operators(
+            4,
+            EdgeEditOperators::uniform(),
+            &context,
+            &mut rng,
+        );
         assert!(Arc::ptr_eq(&first.operators, &second.operators));
     }
 
     #[test]
     fn a_zero_weighted_operation_is_never_generated_or_mutated_in() {
-        // `weights_for_delete` leaves only opcode 3 with a positive weight.
+        // `weights_for_delete` leaves only `Delete` with a positive weight.
         let operators = EdgeEditOperators::new(weights_for_delete()).unwrap();
         let mut rng = StdRng::seed_from_u64(37);
+        let context = mutation_context();
+        let only_delete = |genome: &EdgeEditGenome| {
+            genome
+                .genes
+                .iter()
+                .all(|gene| gene.op == EdgeEditOperation::Delete)
+        };
 
-        let mut genome = EdgeEditGenome::random_with_operators(64, operators, &mut rng);
-        assert!(genome.genes.iter().all(|gene| gene & OPCODE_MASK == 3));
+        let mut genome = EdgeEditGenome::random_with_operators(64, operators, &context, &mut rng);
+        assert!(only_delete(&genome));
 
         for _ in 0..200 {
-            genome.mutate(&mutation_context(), &mut rng);
+            genome.mutate(&context, &mut rng);
         }
-        assert!(genome.genes.iter().all(|gene| gene & OPCODE_MASK == 3));
+        assert!(only_delete(&genome));
     }
 
     #[test]
@@ -721,8 +781,25 @@ mod tests {
 
     #[test]
     fn print_includes_the_complete_genome() {
-        let genome =
-            EdgeEditGenome::new_with_operators(vec![1, 2, 3], EdgeEditOperators::uniform());
-        assert_eq!(genome.print(), "EdgeEditGenome(3 ops): [1, 2, 3]");
+        let swap = EdgeEditGene {
+            op: EdgeEditOperation::Swap,
+            a: 1023,
+            b: 7,
+            i: u32::MAX,
+            j: 5,
+            forward: true,
+        };
+        let genome = EdgeEditGenome::new_with_operators(
+            vec![
+                swap,
+                NULL_GENE,
+                on_pair(EdgeEditOperation::LocalToggle, 2, 3),
+            ],
+            EdgeEditOperators::uniform(),
+        );
+        assert_eq!(
+            genome.print(),
+            "EdgeEditGenome(3 ops): [Swap:1023,7,4294967295,5,1 Null:0,0,0,0,0 LocalToggle:2,3,0,0,0]"
+        );
     }
 }

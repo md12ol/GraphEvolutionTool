@@ -28,7 +28,7 @@ use crate::evolver::{
     SharedEvolutionContext, SteadyStateContext, SteadyStateEvolver,
 };
 use crate::fitness::{EpiLength, EpiProfMatch, EpiSpread, Fitness, StructMatch};
-use crate::genomes::edge_edit::IDENTITY_GENE;
+use crate::genomes::edge_edit::NULL_GENE;
 use crate::genomes::{
     EdgeEditContext, EdgeEditGenome, EdgeEditMutation, EdgeEditOperators, Genome, NecroticBounds,
     SdaContext, SdaDimensions, SdaGenome, SdaMutation,
@@ -294,7 +294,7 @@ impl GraphEvolver {
 /// `base_graph` is what the edit script is applied to: `Some` seeds the run from
 /// a caller-supplied graph, `None` starts from an empty one.
 ///
-/// From an empty base, every opcode that walks existing structure is inert, so
+/// From an empty base, every operation that walks existing structure is inert, so
 /// early generations do nothing until `Add` and `Toggle` have built something.
 ///
 /// Returns `ValueError` if the operation weights are unusable — all zero,
@@ -309,11 +309,21 @@ pub(crate) fn edge_edit_start<R: Rng + ?Sized>(
     let operators =
         EdgeEditOperators::new(edge_edit.operation_weights).map_err(PyValueError::new_err)?;
 
+    let starting_graph = match base_graph {
+        Some(graph) => graph.clone(),
+        None => Graph::new(config.network_size, config.max_edge_multiplicity),
+    };
+    let context = EdgeEditContext {
+        base_graph: starting_graph,
+        mutation: edge_edit_mutation(&edge_edit.mutation),
+    };
+
     let mut population = Vec::with_capacity(config.population_size);
     for _ in 0..config.population_size {
         population.push(EdgeEditGenome::random_with_operators(
             edge_edit.gene_length,
             Arc::clone(&operators),
+            &context,
             rng,
         ));
     }
@@ -325,20 +335,11 @@ pub(crate) fn edge_edit_start<R: Rng + ?Sized>(
     // evict this individual on a bad draw.
     if edge_edit.seed_base_graph && base_graph.is_some() && !population.is_empty() {
         population[0] = EdgeEditGenome::new_with_operators(
-            vec![IDENTITY_GENE; edge_edit.gene_length],
+            vec![NULL_GENE; edge_edit.gene_length],
             Arc::clone(&operators),
         );
     }
 
-    let starting_graph = match base_graph {
-        Some(graph) => graph.clone(),
-        None => Graph::new(config.network_size, config.max_edge_multiplicity),
-    };
-
-    let context = EdgeEditContext {
-        base_graph: starting_graph,
-        mutation: edge_edit_mutation(&edge_edit.mutation),
-    };
     Ok((context, population))
 }
 
@@ -1470,7 +1471,7 @@ mod tests {
         let with_unedited = start(&on);
         let all_random = start(&off);
 
-        let unedited = vec![IDENTITY_GENE; 16];
+        let unedited = vec![NULL_GENE; 16];
         assert_eq!(with_unedited[0].genes, unedited);
         assert_ne!(all_random[0].genes, unedited);
         for (left, right) in with_unedited.iter().zip(&all_random).skip(1) {
@@ -1492,10 +1493,7 @@ mod tests {
         )
         .expect("default weights are usable");
 
-        let all_null = population[0]
-            .genes
-            .iter()
-            .all(|gene| *gene == IDENTITY_GENE);
+        let all_null = population[0].genes.iter().all(|gene| *gene == NULL_GENE);
         assert!(!all_null, "an unseeded run has no identity individual");
     }
 

@@ -216,8 +216,8 @@ mod tests {
     fn set_edge_ignores_self_loops_and_out_of_range_vertices() {
         let mut graph = Graph::new(3, 5);
 
-        // Genome expression decodes arbitrary payloads into vertex pairs and
-        // never validates them before use, so each of these has to be a
+        // A hand-built or read-back edge-edit gene can name any vertex, and
+        // expression never validates one before use, so each of these has to be a
         // silent no-op rather than a panic or a stored edge.
         graph.set_edge(1, 1, 4);
         graph.set_edge(0, 3, 4);
@@ -274,7 +274,8 @@ mod tests {
         assert_eq!(graph.get_neighbour_at_index(7, 0), None);
 
         // A node with any neighbour at all answers for every index, however
-        // large — that is what lets an arbitrary payload name a real neighbour.
+        // large, which is what lets a gene's full-range 32-bit neighbour index
+        // name a real neighbour.
         assert_eq!(graph.get_neighbour_at_index(0, 0), Some(1));
         assert_eq!(graph.get_neighbour_at_index(0, usize::MAX), Some(1));
     }

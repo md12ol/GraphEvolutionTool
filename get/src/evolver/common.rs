@@ -597,16 +597,25 @@ mod tests {
     fn two_point_recombine_is_exactly_the_genomes_own_crossover() {
         use std::sync::Arc;
 
-        use crate::genomes::{EdgeEditGenome, EdgeEditOperationWeights, EdgeEditOperators};
+        use crate::genomes::{
+            EdgeEditContext, EdgeEditGenome, EdgeEditOperationWeights, EdgeEditOperators,
+        };
+        use crate::graph::Graph;
 
         let operators = EdgeEditOperators::new(EdgeEditOperationWeights::default())
             .expect("an all-default operation mix is valid");
+        let context = EdgeEditContext {
+            base_graph: Graph::new(8, 1),
+            mutation: Default::default(),
+        };
 
         // Two pairs built from one seed, so both paths start from identical
         // parents rather than merely similar ones.
         let mut build = StdRng::seed_from_u64(7);
-        let first = EdgeEditGenome::random_with_operators(32, Arc::clone(&operators), &mut build);
-        let second = EdgeEditGenome::random_with_operators(32, Arc::clone(&operators), &mut build);
+        let first =
+            EdgeEditGenome::random_with_operators(32, Arc::clone(&operators), &context, &mut build);
+        let second =
+            EdgeEditGenome::random_with_operators(32, Arc::clone(&operators), &context, &mut build);
 
         let (mut direct_a, mut direct_b) = (first.clone(), second.clone());
         let mut direct_rng = StdRng::seed_from_u64(99);

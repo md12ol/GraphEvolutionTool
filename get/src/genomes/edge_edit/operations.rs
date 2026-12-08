@@ -1,5 +1,6 @@
-//! What each edge-edit opcode does to the graph.
+//! What each edge-edit operation does to the graph.
 
+use super::EdgeEditGene;
 use crate::graph::Graph;
 
 /// A two-hop walk's middle vertex needs a neighbour besides the start, or the
@@ -11,9 +12,9 @@ const MIN_WALK_MIDDLE_NEIGHBOURS: usize = 2;
 /// representation was published with used it.
 const MIN_SWAP_NEIGHBOURS: usize = 3;
 
-/// The operations encoded by an edge-edit gene.
+/// The edit an edge-edit gene makes. `Null` makes none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum GraphOperation {
+pub enum EdgeEditOperation {
     Toggle,
     Hop,
     Add,
@@ -25,202 +26,208 @@ pub(super) enum GraphOperation {
     Null,
 }
 
-impl GraphOperation {
-    /// These numbers are gene data, not an ordering: renumbering one silently
-    /// redecodes every existing genome, saved result and `IDENTITY_GENE`.
-    pub(super) fn from_opcode(opcode: u8) -> Option<Self> {
-        match opcode {
-            0 => Some(Self::Toggle),
-            1 => Some(Self::Hop),
-            2 => Some(Self::Add),
-            3 => Some(Self::Delete),
-            4 => Some(Self::Swap),
-            5 => Some(Self::LocalToggle),
-            6 => Some(Self::LocalAdd),
-            7 => Some(Self::LocalDelete),
-            8 => Some(Self::Null),
-            _ => None,
-        }
-    }
-
-    pub(super) fn apply(self, graph: &mut Graph, v1: usize, v2: usize, v3: usize, v4: usize) {
+impl EdgeEditOperation {
+    /// The name a printed gene carries, and the one its parser reads back.
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Toggle => Self::toggle(graph, v1, v2, v3),
-            Self::Hop => Self::hop(graph, v1, v2, v3),
-            Self::Add => Self::add(graph, v1, v2),
-            Self::Delete => Self::delete(graph, v1, v2),
-            Self::Swap => Self::swap(graph, v1, v2, v3, v4),
-            Self::LocalToggle => Self::local_toggle(graph, v1, v2, v3, v4),
-            Self::LocalAdd => Self::local_add(graph, v1, v2, v3),
-            Self::LocalDelete => Self::local_delete(graph, v1, v2, v3),
-            Self::Null => {}
+            Self::Toggle => "Toggle",
+            Self::Hop => "Hop",
+            Self::Add => "Add",
+            Self::Delete => "Delete",
+            Self::Swap => "Swap",
+            Self::LocalToggle => "LocalToggle",
+            Self::LocalAdd => "LocalAdd",
+            Self::LocalDelete => "LocalDelete",
+            Self::Null => "Null",
         }
     }
+}
 
-    fn valid_pair(graph: &Graph, u: usize, v: usize) -> bool {
-        u < graph.num_nodes && v < graph.num_nodes && u != v
-    }
-
-    fn toggle(graph: &mut Graph, u: usize, v: usize, direction: usize) {
-        if !Self::valid_pair(graph, u, v) {
-            return;
-        }
-
-        match graph.weight(u, v) {
-            0 => _ = graph.add_edge(u, v),
-            weight if weight == graph.max_edge_multiplicity => graph.remove_edge(u, v),
-            _ if direction.is_multiple_of(2) => graph.remove_edge(u, v),
-            _ => _ = graph.add_edge(u, v),
-        }
-    }
-
-    fn add(graph: &mut Graph, u: usize, v: usize) {
-        if Self::valid_pair(graph, u, v) {
-            graph.add_edge(u, v);
+impl EdgeEditGene {
+    /// Make this gene's edit to `graph`, or nothing when its preconditions fail.
+    pub(super) fn apply(&self, graph: &mut Graph) {
+        let i = self.i as usize;
+        let j = self.j as usize;
+        match self.op {
+            EdgeEditOperation::Toggle => toggle(graph, self.a, self.b, self.forward),
+            EdgeEditOperation::Hop => hop(graph, self.a, i, j),
+            EdgeEditOperation::Add => add(graph, self.a, self.b),
+            EdgeEditOperation::Delete => delete(graph, self.a, self.b),
+            EdgeEditOperation::Swap => swap(graph, self.a, self.b, i, j),
+            EdgeEditOperation::LocalToggle => local_toggle(graph, self.a, i, j, self.forward),
+            EdgeEditOperation::LocalAdd => local_add(graph, self.a, i, j),
+            EdgeEditOperation::LocalDelete => local_delete(graph, self.a, i, j),
+            EdgeEditOperation::Null => {}
         }
     }
+}
 
-    fn delete(graph: &mut Graph, u: usize, v: usize) {
-        if Self::valid_pair(graph, u, v) {
-            graph.remove_edge(u, v);
-        }
+fn valid_pair(graph: &Graph, u: usize, v: usize) -> bool {
+    u < graph.num_nodes && v < graph.num_nodes && u != v
+}
+
+fn toggle(graph: &mut Graph, u: usize, v: usize, forward: bool) {
+    if !valid_pair(graph, u, v) {
+        return;
     }
 
-    fn two_hop_endpoint(
-        graph: &Graph,
-        start: usize,
-        first_neighbour_index: usize,
-        second_neighbour_index: usize,
-    ) -> Option<(usize, usize)> {
-        let first_neighbour = graph.get_neighbour_at_index(start, first_neighbour_index)?;
-        if graph.neighbour_count(first_neighbour) < MIN_WALK_MIDDLE_NEIGHBOURS {
-            return None;
-        }
-        let endpoint = graph.get_neighbour_at_index(first_neighbour, second_neighbour_index)?;
-        if endpoint == start {
-            return None;
-        }
-        Some((first_neighbour, endpoint))
+    match graph.weight(u, v) {
+        0 => _ = graph.add_edge(u, v),
+        weight if weight == graph.max_edge_multiplicity => graph.remove_edge(u, v),
+        _ if forward => _ = graph.add_edge(u, v),
+        _ => graph.remove_edge(u, v),
+    }
+}
+
+fn add(graph: &mut Graph, u: usize, v: usize) {
+    if valid_pair(graph, u, v) {
+        graph.add_edge(u, v);
+    }
+}
+
+fn delete(graph: &mut Graph, u: usize, v: usize) {
+    if valid_pair(graph, u, v) {
+        graph.remove_edge(u, v);
+    }
+}
+
+fn two_hop_endpoint(
+    graph: &Graph,
+    start: usize,
+    first_neighbour_index: usize,
+    second_neighbour_index: usize,
+) -> Option<(usize, usize)> {
+    let first_neighbour = graph.get_neighbour_at_index(start, first_neighbour_index)?;
+    if graph.neighbour_count(first_neighbour) < MIN_WALK_MIDDLE_NEIGHBOURS {
+        return None;
+    }
+    let endpoint = graph.get_neighbour_at_index(first_neighbour, second_neighbour_index)?;
+    if endpoint == start {
+        return None;
+    }
+    Some((first_neighbour, endpoint))
+}
+
+fn local_toggle(
+    graph: &mut Graph,
+    start: usize,
+    first_neighbour_index: usize,
+    second_neighbour_index: usize,
+    forward: bool,
+) {
+    let Some((_, endpoint)) =
+        two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
+    else {
+        return;
+    };
+    toggle(graph, start, endpoint, forward);
+}
+
+fn local_add(
+    graph: &mut Graph,
+    start: usize,
+    first_neighbour_index: usize,
+    second_neighbour_index: usize,
+) {
+    let Some((_, endpoint)) =
+        two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
+    else {
+        return;
+    };
+    add(graph, start, endpoint);
+}
+
+fn local_delete(
+    graph: &mut Graph,
+    start: usize,
+    first_neighbour_index: usize,
+    second_neighbour_index: usize,
+) {
+    let Some((_, endpoint)) =
+        two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
+    else {
+        return;
+    };
+    delete(graph, start, endpoint);
+}
+
+fn hop(
+    graph: &mut Graph,
+    start: usize,
+    first_neighbour_index: usize,
+    second_neighbour_index: usize,
+) {
+    let Some((first_neighbour, endpoint)) =
+        two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
+    else {
+        return;
+    };
+
+    // `add_edge` fails at the multiplicity cap; removing the old edge
+    // anyway would lose an edge copy.
+    if !graph.add_edge(start, endpoint) {
+        return;
+    }
+    graph.remove_edge(start, first_neighbour);
+}
+
+fn swap(
+    graph: &mut Graph,
+    first_vertex: usize,
+    second_vertex: usize,
+    first_neighbour_index: usize,
+    second_neighbour_index: usize,
+) {
+    if graph.num_nodes < 4
+        || first_vertex >= graph.num_nodes
+        || second_vertex >= graph.num_nodes
+        || first_vertex == second_vertex
+        || graph.neighbour_count(first_vertex) < MIN_SWAP_NEIGHBOURS
+        || graph.neighbour_count(second_vertex) < MIN_SWAP_NEIGHBOURS
+        || graph.has_edge(first_vertex, second_vertex)
+    {
+        return;
     }
 
-    fn local_toggle(
-        graph: &mut Graph,
-        start: usize,
-        first_neighbour_index: usize,
-        second_neighbour_index: usize,
-        direction: usize,
-    ) {
-        let Some((_, endpoint)) =
-            Self::two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
-        else {
-            return;
-        };
-        Self::toggle(graph, start, endpoint, direction);
+    let Some(first_neighbour) = graph.get_neighbour_at_index(first_vertex, first_neighbour_index)
+    else {
+        return;
+    };
+    let Some(second_neighbour) =
+        graph.get_neighbour_at_index(second_vertex, second_neighbour_index)
+    else {
+        return;
+    };
+
+    // `has_edge(first_neighbour, second_neighbour)` below is an anti-clustering
+    // guard, not a would-be edge: the swap never creates that pair.
+    let mut quartet = [
+        first_vertex,
+        first_neighbour,
+        second_vertex,
+        second_neighbour,
+    ];
+    quartet.sort_unstable();
+    if quartet.windows(2).any(|pair| pair[0] == pair[1])
+        || graph.has_edge(first_vertex, second_neighbour)
+        || graph.has_edge(second_vertex, first_neighbour)
+        || graph.has_edge(first_neighbour, second_neighbour)
+    {
+        return;
     }
 
-    fn local_add(
-        graph: &mut Graph,
-        start: usize,
-        first_neighbour_index: usize,
-        second_neighbour_index: usize,
-    ) {
-        let Some((_, endpoint)) =
-            Self::two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
-        else {
-            return;
-        };
-        Self::add(graph, start, endpoint);
-    }
-
-    fn local_delete(
-        graph: &mut Graph,
-        start: usize,
-        first_neighbour_index: usize,
-        second_neighbour_index: usize,
-    ) {
-        let Some((_, endpoint)) =
-            Self::two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
-        else {
-            return;
-        };
-        Self::delete(graph, start, endpoint);
-    }
-
-    fn hop(
-        graph: &mut Graph,
-        start: usize,
-        first_neighbour_index: usize,
-        second_neighbour_index: usize,
-    ) {
-        let Some((first_neighbour, endpoint)) =
-            Self::two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
-        else {
-            return;
-        };
-
-        // `add_edge` fails at the multiplicity cap; removing the old edge
-        // anyway would lose an edge copy.
-        if !graph.add_edge(start, endpoint) {
-            return;
-        }
-        graph.remove_edge(start, first_neighbour);
-    }
-
-    fn swap(
-        graph: &mut Graph,
-        first_vertex: usize,
-        second_vertex: usize,
-        first_neighbour_index: usize,
-        second_neighbour_index: usize,
-    ) {
-        if graph.num_nodes < 4
-            || first_vertex >= graph.num_nodes
-            || second_vertex >= graph.num_nodes
-            || first_vertex == second_vertex
-            || graph.neighbour_count(first_vertex) < MIN_SWAP_NEIGHBOURS
-            || graph.neighbour_count(second_vertex) < MIN_SWAP_NEIGHBOURS
-            || graph.has_edge(first_vertex, second_vertex)
-        {
-            return;
-        }
-
-        let Some(first_neighbour) =
-            graph.get_neighbour_at_index(first_vertex, first_neighbour_index)
-        else {
-            return;
-        };
-        let Some(second_neighbour) =
-            graph.get_neighbour_at_index(second_vertex, second_neighbour_index)
-        else {
-            return;
-        };
-
-        // `has_edge(first_neighbour, second_neighbour)` below is an anti-clustering
-        // guard, not a would-be edge: the swap never creates that pair.
-        let mut quartet = [
-            first_vertex,
-            first_neighbour,
-            second_vertex,
-            second_neighbour,
-        ];
-        quartet.sort_unstable();
-        if quartet.windows(2).any(|pair| pair[0] == pair[1])
-            || graph.has_edge(first_vertex, second_neighbour)
-            || graph.has_edge(second_vertex, first_neighbour)
-            || graph.has_edge(first_neighbour, second_neighbour)
-        {
-            return;
-        }
-
-        graph.remove_edge(first_vertex, first_neighbour);
-        graph.remove_edge(second_vertex, second_neighbour);
-        graph.add_edge(first_vertex, second_neighbour);
-        graph.add_edge(second_vertex, first_neighbour);
-    }
+    graph.remove_edge(first_vertex, first_neighbour);
+    graph.remove_edge(second_vertex, second_neighbour);
+    graph.add_edge(first_vertex, second_neighbour);
+    graph.add_edge(second_vertex, first_neighbour);
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::NULL_GENE;
+    use super::EdgeEditOperation::{
+        Add, Delete, Hop, LocalAdd, LocalDelete, LocalToggle, Null, Swap, Toggle,
+    };
     use super::*;
 
     fn graph_with_edges(num_nodes: usize, edges: &[(usize, usize, u32)]) -> Graph {
@@ -243,24 +250,64 @@ mod tests {
             .sum()
     }
 
+    /// A gene naming the pair `a`, `b`, as the direct operations read it.
+    fn on_pair(op: EdgeEditOperation, a: usize, b: usize) -> EdgeEditGene {
+        EdgeEditGene {
+            op,
+            a,
+            b,
+            ..NULL_GENE
+        }
+    }
+
+    /// A gene walking from `a` by neighbour indices `i` then `j`, as the
+    /// two-hop operations read it.
+    fn walk(op: EdgeEditOperation, a: usize, i: u32, j: u32) -> EdgeEditGene {
+        EdgeEditGene {
+            op,
+            a,
+            i,
+            j,
+            ..NULL_GENE
+        }
+    }
+
+    fn forward(gene: EdgeEditGene) -> EdgeEditGene {
+        EdgeEditGene {
+            forward: true,
+            ..gene
+        }
+    }
+
+    fn swap_gene(a: usize, b: usize, i: u32, j: u32) -> EdgeEditGene {
+        EdgeEditGene {
+            op: Swap,
+            a,
+            b,
+            i,
+            j,
+            ..NULL_GENE
+        }
+    }
+
     #[test]
     fn direct_operations_change_one_edge_copy_and_reject_self_loops() {
         let mut graph = graph_with_edges(3, &[(0, 1, 3)]);
 
-        GraphOperation::Add.apply(&mut graph, 0, 1, 0, 0);
+        on_pair(Add, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 4);
 
-        GraphOperation::Delete.apply(&mut graph, 0, 1, 0, 0);
+        on_pair(Delete, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 3);
 
-        GraphOperation::Toggle.apply(&mut graph, 0, 1, 0, 0);
+        on_pair(Toggle, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 2);
-        GraphOperation::Toggle.apply(&mut graph, 0, 2, 0, 0);
+        on_pair(Toggle, 0, 2).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 1);
 
         let before = graph.clone();
-        GraphOperation::Add.apply(&mut graph, 1, 1, 0, 0);
-        GraphOperation::Delete.apply(&mut graph, 3, 0, 0, 0);
+        on_pair(Add, 1, 1).apply(&mut graph);
+        on_pair(Delete, 3, 0).apply(&mut graph);
         assert_eq!(graph, before);
     }
 
@@ -268,13 +315,13 @@ mod tests {
     fn direct_operations_preserve_unweighted_graph_semantics() {
         let mut graph = unweighted_graph_with_edges(3, &[(0, 1, 1)]);
 
-        GraphOperation::Add.apply(&mut graph, 0, 1, 0, 0);
+        on_pair(Add, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 1);
 
-        GraphOperation::Toggle.apply(&mut graph, 0, 1, 1, 0);
+        forward(on_pair(Toggle, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 0);
 
-        GraphOperation::Toggle.apply(&mut graph, 0, 2, 0, 0);
+        on_pair(Toggle, 0, 2).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 1);
         assert!(
             graph
@@ -288,33 +335,19 @@ mod tests {
     fn toggle_uses_direction_between_forced_boundary_moves() {
         let mut graph = graph_with_edges(2, &[(0, 1, 2)]);
 
-        GraphOperation::Toggle.apply(&mut graph, 0, 1, 1, 0);
+        forward(on_pair(Toggle, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 3);
 
-        GraphOperation::Toggle.apply(&mut graph, 0, 1, 0, 0);
+        on_pair(Toggle, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 2);
 
         graph.set_edge(0, 1, 5);
-        GraphOperation::Toggle.apply(&mut graph, 0, 1, 1, 0);
+        forward(on_pair(Toggle, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 4);
 
         graph.set_edge(0, 1, 0);
-        GraphOperation::Toggle.apply(&mut graph, 0, 1, 0, 0);
+        on_pair(Toggle, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 1);
-
-        // `direction` is a decoded gene field, not a flag, and only its parity
-        // is read. Exercised at 0 and 1 alone, any rule agreeing with parity on
-        // those two passes — so the values above pin nothing about parity, and
-        // these do.
-        graph.set_edge(0, 1, 2);
-        GraphOperation::Toggle.apply(&mut graph, 0, 1, 2, 0);
-        assert_eq!(graph.weight(0, 1), 1, "2 is even, so it removes");
-
-        GraphOperation::Toggle.apply(&mut graph, 0, 1, 7, 0);
-        assert_eq!(graph.weight(0, 1), 2, "7 is odd, so it adds");
-
-        GraphOperation::Toggle.apply(&mut graph, 0, 1, 12, 0);
-        assert_eq!(graph.weight(0, 1), 1, "12 is even, so it removes");
     }
 
     #[test]
@@ -328,10 +361,10 @@ mod tests {
         // Both have degree 3, so nothing else in the guard declines for them,
         // and indices 1 and 1 name neighbours 2 and 4 — a quartet that is
         // otherwise perfectly swappable.
-        for direction in 0..4 {
+        for second_index in 0..4 {
             let mut candidate = graph.clone();
-            GraphOperation::Swap.apply(&mut candidate, 0, 1, 1, direction);
-            assert_eq!(candidate.get_edge_list(), before, "direction {direction}");
+            swap_gene(0, 1, 1, second_index).apply(&mut candidate);
+            assert_eq!(candidate.get_edge_list(), before, "index {second_index}");
         }
     }
 
@@ -339,18 +372,18 @@ mod tests {
     fn local_operations_follow_a_two_hop_path() {
         let mut graph = graph_with_edges(4, &[(0, 1, 1), (1, 2, 1)]);
 
-        GraphOperation::LocalAdd.apply(&mut graph, 0, 0, 1, 0);
-        GraphOperation::LocalAdd.apply(&mut graph, 0, 0, 1, 0);
+        walk(LocalAdd, 0, 0, 1).apply(&mut graph);
+        walk(LocalAdd, 0, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 2);
 
-        GraphOperation::LocalToggle.apply(&mut graph, 0, 0, 1, 1);
+        forward(walk(LocalToggle, 0, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 3);
 
-        GraphOperation::LocalToggle.apply(&mut graph, 0, 0, 1, 0);
+        walk(LocalToggle, 0, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 2);
 
-        GraphOperation::LocalDelete.apply(&mut graph, 0, 0, 1, 0);
-        GraphOperation::LocalDelete.apply(&mut graph, 0, 0, 1, 0);
+        walk(LocalDelete, 0, 0, 1).apply(&mut graph);
+        walk(LocalDelete, 0, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 0);
     }
 
@@ -359,9 +392,9 @@ mod tests {
         let mut graph = graph_with_edges(3, &[(0, 1, 1)]);
         let before = graph.clone();
 
-        GraphOperation::LocalAdd.apply(&mut graph, 0, 0, 0, 0);
-        GraphOperation::LocalDelete.apply(&mut graph, 2, 0, 0, 0);
-        GraphOperation::LocalToggle.apply(&mut graph, 0, 0, 0, 0);
+        walk(LocalAdd, 0, 0, 0).apply(&mut graph);
+        walk(LocalDelete, 2, 0, 0).apply(&mut graph);
+        walk(LocalToggle, 0, 0, 0).apply(&mut graph);
 
         assert_eq!(graph, before);
     }
@@ -370,7 +403,7 @@ mod tests {
     fn hop_moves_one_copy_and_can_increase_target_multiplicity() {
         let mut graph = graph_with_edges(3, &[(0, 1, 2), (1, 2, 1), (0, 2, 2)]);
 
-        GraphOperation::Hop.apply(&mut graph, 0, 0, 1, 0);
+        walk(Hop, 0, 0, 1).apply(&mut graph);
 
         assert_eq!(graph.weight(0, 1), 1);
         assert_eq!(graph.weight(0, 2), 3);
@@ -380,7 +413,7 @@ mod tests {
     fn hop_respects_an_unweighted_graph_cap() {
         let mut graph = unweighted_graph_with_edges(3, &[(0, 1, 1), (1, 2, 1)]);
 
-        GraphOperation::Hop.apply(&mut graph, 0, 0, 1, 0);
+        walk(Hop, 0, 0, 1).apply(&mut graph);
 
         assert_eq!(graph.weight(0, 1), 0);
         assert_eq!(graph.weight(0, 2), 1);
@@ -393,7 +426,7 @@ mod tests {
 
         let mut saturated = unweighted_graph_with_edges(3, &[(0, 1, 1), (1, 2, 1), (0, 2, 1)]);
         let before = saturated.clone();
-        GraphOperation::Hop.apply(&mut saturated, 0, 0, 1, 0);
+        walk(Hop, 0, 0, 1).apply(&mut saturated);
         assert_eq!(saturated, before);
     }
 
@@ -402,7 +435,7 @@ mod tests {
         let mut graph = graph_with_edges(3, &[(0, 1, 2), (1, 2, 1), (0, 2, 5)]);
         let before = graph.clone();
 
-        GraphOperation::Hop.apply(&mut graph, 0, 0, 1, 0);
+        walk(Hop, 0, 0, 1).apply(&mut graph);
 
         assert_eq!(graph, before);
     }
@@ -422,7 +455,7 @@ mod tests {
         );
         let before_total = total_edge_multiplicity(&graph);
 
-        GraphOperation::Swap.apply(&mut graph, 0, 2, 0, 0);
+        swap_gene(0, 2, 0, 0).apply(&mut graph);
 
         assert_eq!(graph.weight(0, 1), 1);
         assert_eq!(graph.weight(2, 3), 0);
@@ -435,7 +468,7 @@ mod tests {
     fn swap_rejects_low_degree_and_conflicting_quartets() {
         let mut low_degree = graph_with_edges(5, &[(0, 1, 1), (0, 4, 1), (2, 3, 1), (2, 4, 1)]);
         let before = low_degree.clone();
-        GraphOperation::Swap.apply(&mut low_degree, 0, 2, 0, 0);
+        swap_gene(0, 2, 0, 0).apply(&mut low_degree);
         assert_eq!(low_degree, before);
 
         let mut conflict = graph_with_edges(
@@ -451,7 +484,7 @@ mod tests {
             ],
         );
         let before = conflict.clone();
-        GraphOperation::Swap.apply(&mut conflict, 0, 2, 0, 0);
+        swap_gene(0, 2, 0, 0).apply(&mut conflict);
         assert_eq!(conflict, before);
     }
 
@@ -477,20 +510,18 @@ mod tests {
         assert_eq!(clustered.weight(2, 1), 0);
 
         let before = clustered.clone();
-        GraphOperation::Swap.apply(&mut clustered, 0, 2, 0, 0);
+        swap_gene(0, 2, 0, 0).apply(&mut clustered);
 
         assert_eq!(clustered, before);
     }
 
     #[test]
-    fn null_and_unknown_opcodes_are_noops() {
+    fn null_is_a_noop() {
         let mut graph = graph_with_edges(2, &[(0, 1, 1)]);
         let before = graph.clone();
 
-        GraphOperation::Null.apply(&mut graph, 0, 1, 0, 0);
+        on_pair(Null, 0, 1).apply(&mut graph);
 
         assert_eq!(graph, before);
-        assert_eq!(GraphOperation::from_opcode(9), None);
-        assert_eq!(GraphOperation::from_opcode(15), None);
     }
 }

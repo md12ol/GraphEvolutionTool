@@ -126,7 +126,7 @@ some_dimension = 256</code></pre>
     <tr><td>5</td><td><code>get/src/dispatch.rs:269</code></td>
         <td>A start builder beside <code>sda_start</code>: validate the dimensions once, mint
             <code>population_size</code> individuals, build the context.</td></tr>
-    <tr><td>6</td><td><code>get/src/dispatch.rs:516</code></td>
+    <tr><td>6</td><td><code>get/src/dispatch.rs:517</code></td>
         <td>One arm in the genome match, calling your step-5 builder. The <b>strategy</b> match is
             not touched; it is generic over the genome.</td></tr>
     <tr><td>7</td><td><code>get/src/py_config.rs:292</code>, <code>:506</code> and
@@ -205,7 +205,7 @@ pub(crate) fn my_genome_start&lt;R: Rng + ?Sized&gt;(
     rng: &amp;mut R,
 ) -&gt; PyResult&lt;(MyContext, Vec&lt;MyGenome&gt;)&gt; { ... }
 
-// step 6: dispatch.rs:516
+// step 6: dispatch.rs:517
 GenomeConfig::MyGenome(mine) =&gt; {
     let (genome_context, population) = my_genome_start(config, mine, &amp;mut rng)?;
     ...
