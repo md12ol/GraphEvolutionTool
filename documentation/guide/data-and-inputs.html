@@ -98,6 +98,34 @@ base_graph = "base_graph.csv"</code></pre>
   rather than a file, hands on neither a node nor a count.
 </p>
 
+<h2 id="saved-sda">Start an SDA Run from a Saved SDA</h2>
+
+<p>
+  An SDA run's result file records its best genome in a <code># genome</code> block above
+  <code># nodes</code>. Name that file under an SDA genome and the genome takes one slot of the first
+  generation, while every other slot is a fresh random SDA. Like <code>base_graph</code>, a relative
+  path resolves from the TOML file's directory, and there is no setter for a configuration assembled
+  as Python objects.
+</p>
+
+<pre><code class="language-toml">[genome]
+type = "sda"
+num_states = 12
+max_resp_len = 4
+seeded_sda = "best_individual.txt"</code></pre>
+
+<ul>
+  <li>The printed genome does not record <code>init_state</code>, so the run proves the genome
+    instead: expressed under this config, it must give back the file's own edge rows. A file from a
+    run with a different <code>num_states</code>, <code>max_edge_multiplicity</code>,
+    <code>network_size</code> or <code>init_state</code> is refused, as is one holding a response
+    longer than <code>max_resp_len</code>.</li>
+  <li>A saved SDA that is dead under this run's network limits is refused, naming the limit, because
+    every member of the first generation must be alive and a saved SDA cannot be redrawn.</li>
+  <li>A value that is not an existing file, or a file with no <code># genome</code> block, is an
+    error. Left out or set to <code>""</code>, every slot is random.</li>
+</ul>
+
 <h2>Preserve Biological Identifiers</h2>
 
 <p>GET returns results in the base graph's numbering, but it does not store gene or

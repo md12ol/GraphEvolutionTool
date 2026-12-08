@@ -228,14 +228,15 @@ def check_toml():
 
             # A `run failed:` past this point means the document parsed and
             # validated — this function's actual job — and only then hit a
-            # limit of the harness rather than of the block. Two are expected
+            # limit of the harness rather than of the block. These are expected
             # and not a doc defect: `type = "python"` correctly refuses to run
             # without a registered callable, which the page itself explains;
-            # and a spliced `base_graph` fragment names a file this harness
-            # never had to copy alongside it.
+            # and a spliced `base_graph` or `seeded_sda` fragment names a file
+            # this harness never had to copy alongside it.
             expected_runtime_stop = (
                 "no fitness function has been registered" in combined
-                or "could not read" in combined and "base_graph" in body)
+                or "could not read" in combined and "base_graph" in body
+                or "not an existing file" in combined and "seeded_sda" in body)
             if "run failed:" in combined and expected_runtime_stop:
                 continue
 

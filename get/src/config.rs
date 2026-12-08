@@ -245,6 +245,17 @@ pub struct SdaGenomeConfig {
     /// character is uniform over the whole alphabet. Mutation is never biased.
     #[serde(default)]
     pub zero_probability: Option<f64>,
+    /// A result file an SDA run wrote, whose genome takes one slot of the
+    /// starting population; every other slot is a fresh random SDA. Left out
+    /// or `""`, every slot is random.
+    ///
+    /// Resolved relative to the config file's own directory, like edge-edit's
+    /// `base_graph`, so a config assembled in Python has no such key. The run
+    /// is refused unless the genome, expressed under this config, gives back
+    /// the file's own edge rows, and unless it is alive under the necrotic
+    /// bounds below.
+    #[serde(default)]
+    pub seeded_sda: Option<String>,
     /// With any of these four set, an SDA whose network falls outside them is
     /// dead. Each undirected edge counts once.
     #[serde(default)]
@@ -1855,6 +1866,7 @@ num_epidemics  = 30
             init_char_mutation_rate: default_init_char_mutation_rate(),
             transition_vs_response_rate: default_transition_vs_response_rate(),
             zero_probability: None,
+            seeded_sda: None,
             min_edges_per_node: None,
             max_edges_per_node: None,
             min_weight_per_node: None,

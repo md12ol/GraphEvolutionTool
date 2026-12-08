@@ -109,9 +109,15 @@ pub struct NecroticBounds {
 
 impl NecroticBounds {
     pub(super) fn admits(&self, graph: &Graph) -> bool {
+        self.violation(graph).is_none()
+    }
+
+    /// The first bound `graph` falls outside, as that bound's config key, its
+    /// value and the graph's own figure per node. `None` when it is alive.
+    pub(crate) fn violation(&self, graph: &Graph) -> Option<(&'static str, f64, f64)> {
         // An unfiltered run should not pay to list every graph's edges.
         if *self == Self::default() {
-            return true;
+            return None;
         }
 
         let edges = graph.get_edge_list();
@@ -126,30 +132,48 @@ impl NecroticBounds {
         let edges_per_node = edges.len() as f64 / num_nodes;
         let weight_per_node = total_weight / num_nodes;
 
-        within(
-            edges_per_node,
-            self.min_edges_per_node,
-            self.max_edges_per_node,
-        ) && within(
-            weight_per_node,
-            self.min_weight_per_node,
-            self.max_weight_per_node,
-        )
+        // The last field says whether the bound is a minimum.
+        let checks = [
+            (
+                "min_edges_per_node",
+                self.min_edges_per_node,
+                edges_per_node,
+                true,
+            ),
+            (
+                "max_edges_per_node",
+                self.max_edges_per_node,
+                edges_per_node,
+                false,
+            ),
+            (
+                "min_weight_per_node",
+                self.min_weight_per_node,
+                weight_per_node,
+                true,
+            ),
+            (
+                "max_weight_per_node",
+                self.max_weight_per_node,
+                weight_per_node,
+                false,
+            ),
+        ];
+        for (key, bound, measured, is_minimum) in checks {
+            let Some(bound) = bound else {
+                continue;
+            };
+            let outside = if is_minimum {
+                measured < bound
+            } else {
+                measured > bound
+            };
+            if outside {
+                return Some((key, bound, measured));
+            }
+        }
+        None
     }
-}
-
-fn within(value: f64, min: Option<f64>, max: Option<f64>) -> bool {
-    if let Some(min) = min
-        && value < min
-    {
-        return false;
-    }
-    if let Some(max) = max
-        && value > max
-    {
-        return false;
-    }
-    true
 }
 
 // ADD A GENOME STEP 2 — declare the mutation kind your context carries, beside
@@ -207,8 +231,14 @@ mod tests {
         graph
     }
 
+    /// The key of the bound `bounds` says `graph` falls outside.
+    fn violated(bounds: &NecroticBounds, graph: &Graph) -> Option<&'static str> {
+        bounds.violation(graph).map(|(key, _, _)| key)
+    }
+
     /// Ten edges of weight 3 over 10 nodes sit exactly on all four bounds, so
-    /// one step past any of them must be what kills.
+    /// one step past any of them must be what kills, and a refused seed names
+    /// that bound.
     #[test]
     fn each_bound_kills_past_itself_and_admits_a_graph_exactly_on_it() {
         let edges = NecroticBounds {
@@ -217,8 +247,14 @@ mod tests {
             ..Default::default()
         };
         assert!(edges.admits(&graph(10, 10, 3)));
-        assert!(!edges.admits(&graph(10, 9, 3)), "too few edges");
-        assert!(!edges.admits(&graph(10, 11, 3)), "too many edges");
+        assert_eq!(
+            violated(&edges, &graph(10, 9, 3)),
+            Some("min_edges_per_node")
+        );
+        assert_eq!(
+            violated(&edges, &graph(10, 11, 3)),
+            Some("max_edges_per_node")
+        );
 
         let weight = NecroticBounds {
             min_weight_per_node: Some(3.0),
@@ -226,8 +262,14 @@ mod tests {
             ..Default::default()
         };
         assert!(weight.admits(&graph(10, 10, 3)));
-        assert!(!weight.admits(&graph(10, 10, 2)), "too little weight");
-        assert!(!weight.admits(&graph(10, 10, 4)), "too much weight");
+        assert_eq!(
+            violated(&weight, &graph(10, 10, 2)),
+            Some("min_weight_per_node")
+        );
+        assert_eq!(
+            violated(&weight, &graph(10, 10, 4)),
+            Some("max_weight_per_node")
+        );
     }
 
     /// `0.07 * 100.0` is above 7 and `0.29 * 100.0` is below 29.

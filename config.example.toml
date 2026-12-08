@@ -157,6 +157,13 @@ num_epidemics  = 30
 # # this chance, otherwise uniform over 1..=max_edge_multiplicity. Unset, the
 # # draw is uniform over the whole alphabet; mutation is never biased.
 # # zero_probability          = 0.9
+# # Optional: an earlier SDA run's best_individual.txt, read from beside THIS
+# # file. Its genome takes one slot of the first generation and every other
+# # slot is random. The run is refused unless the genome, expressed under this
+# # config, gives back that file's edges, so num_states, init_state,
+# # network_size and max_edge_multiplicity must match the run that wrote it,
+# # and unless it is alive under the bounds below. Unset or "", none.
+# # seeded_sda                = "best_individual.txt"
 # # Optional: a network outside these bounds is dead, and ranks behind every
 # # living one. Each is per node, counting every edge once, and may be set alone.
 # # min_edges_per_node        = 1

@@ -169,7 +169,9 @@ best.save_results("best_individual.txt")</code></pre>
   <code># min_node_index = N</code> line says where its numbering starts, which is the numbering
   results come back in. Use <code>evolver.set_base_graph_from_file("base_graph.csv")</code> after
   construction instead when the file is selected dynamically. See
-  <a href="data-and-inputs.html">Data &amp; Inputs</a>.
+  <a href="data-and-inputs.html">Data &amp; Inputs</a>. An SDA <code>[genome]</code> can likewise
+  name an earlier SDA run's result file with <code>seeded_sda</code>, which has no setter; see
+  <a href="data-and-inputs.html#saved-sda">Start an SDA Run from a Saved SDA</a>.
 </div>
 
 <h2>Reading a Result</h2>

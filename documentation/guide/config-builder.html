@@ -233,6 +233,14 @@ applies, so a file this page hands you loads.</p>
           <code>max_edge_multiplicity + 1</code><span id="alphabet-note"></span>, so every character
           is a legal edge weight.</p>
 
+          <div class="cb-field">
+            <label class="cb-label" for="seeded_sda">Saved SDA <span class="key">seeded_sda</span></label>
+            <input type="text" id="seeded_sda" placeholder="left out: every individual is random">
+            <p class="cb-hint" data-hint="seeded_sda">An earlier SDA run's result file, resolved relative
+            to the config file's own directory. Its genome takes one slot of the first generation, and
+            must express to that file's edges under this config.</p>
+          </div>
+
           <details class="cb-adv">
             <summary>Start state, mutation rates and zero bias <span class="sum-note">all default, omitted unless changed</span></summary>
             <div class="cb-adv-body">
@@ -426,8 +434,9 @@ applies, so a file this page hands you loads.</p>
 <p class="footnote">Every constraint enforced here is one <code>Config::validate</code>
 applies, and the wording of each failure is the parser's own. What this page cannot check is
 what the parser also cannot: whether <code>reference_folder</code> exists, and whether a
-target profile is the right shape for your network, and whether <code>base_graph</code> names a file
-that exists and states its own numbering.</p>
+target profile is the right shape for your network, whether <code>base_graph</code> names a file
+that exists and states its own numbering, and whether <code>seeded_sda</code> names a result file
+whose genome expresses to its own edges under this config.</p>
 
 
 </main>
@@ -861,6 +870,8 @@ that exists and states its own numbering.</p>
                                                minMsg: "must be between 0.0 and 1.0",
                                                maxMsg: "must be between 0.0 and 1.0" });
         if (zp !== null) { kv(L, "zero_probability", zp); }
+        var seededSda = raw("seeded_sda");
+        if (seededSda !== "") { kvs(L, "seeded_sda", path(seededSda)); }
         necroticBounds(L, net, mem);
       }
     }

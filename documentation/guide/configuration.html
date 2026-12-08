@@ -246,6 +246,14 @@
             it is uniform over <code>1..=max_edge_multiplicity</code>. Unset, every character is
             uniform over the whole alphabet. Creation only: mutation and <code>init_char</code>
             stay uniform. In <code>[0, 1]</code>.</td></tr>
+    <tr><td><code>seeded_sda</code></td><td>unset</td>
+        <td>A result file an earlier SDA run wrote, such as its <code>best_individual.txt</code>. A
+            <b>relative path from the location of the <code>.toml</code> file</b>. Its genome takes
+            one slot of the first generation and every other slot is random; unset or
+            <code>""</code>, every slot is random. A value that is not an existing file is an
+            error. The run is refused unless the genome, expressed under this config, gives back
+            the file's own edges, and unless it is alive under the bounds below. See
+            <a href="data-and-inputs.html#saved-sda">Data &amp; Inputs</a>.</td></tr>
     <tr><td><code>min_edges_per_node</code></td><td>unset</td>
         <td>Fewest edges, per node, a network may have and still compete. See below for all
             four bounds.</td></tr>
@@ -410,6 +418,10 @@
         <td><code>[genome] base_graph</code> resolves against the config file, so a config
             assembled as objects in Python uses <code>set_base_graph_from_file</code>. See
             <a href="route-python-objects.html">Python: Config Objects</a>.</td></tr>
+    <tr><td>A saved SDA supplied <b>without a config file</b></td>
+        <td><code>[genome] seeded_sda</code> resolves against the config file and has no setter, so
+            seed an SDA run from a TOML file: <code>GraphEvolver(path)</code> or
+            <code>get-run</code>.</td></tr>
     <tr><td>Replicate count, output folder</td>
         <td>Arguments to the run, not the configuration. See the route pages.</td></tr>
     <tr><td><code>num_chars</code> for SDA</td>
