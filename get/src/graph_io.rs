@@ -77,6 +77,28 @@ impl EdgeFile {
         graph.set_edges(&self.edges);
         graph
     }
+
+    /// The `# genome` block with its comment marks taken off: the text the
+    /// run's `Genome::print` returned, one line per line. `None` when the file
+    /// has no such block.
+    pub fn genome_text(&self) -> Option<String> {
+        let block = self.genome.as_ref()?;
+        let mut text = String::new();
+        let mut first = true;
+        for line in block.lines() {
+            let comment = line.trim_start().strip_prefix('#').unwrap_or(line);
+            let value = if first {
+                header_value(comment, "genome").unwrap_or(comment)
+            } else {
+                comment
+            };
+            first = false;
+            // The writer puts one space after `#` and after `=`.
+            text.push_str(value.strip_prefix(' ').unwrap_or(value));
+            text.push('\n');
+        }
+        Some(text)
+    }
 }
 
 /// Why one row was rejected, apart from the wording used to report it.
@@ -984,6 +1006,11 @@ mod tests {
         assert_eq!(
             loaded.genome.as_deref(),
             Some("# genome = init_char: 0\n# 0 + 0 -> 1 [ 1 1 1 ]\n# 0 + 1 -> 1 [ 0 1 ]\n")
+        );
+        // What a seeded SDA run parses: the genome's own text, marks removed.
+        assert_eq!(
+            loaded.genome_text().as_deref(),
+            Some("init_char: 0\n0 + 0 -> 1 [ 1 1 1 ]\n0 + 1 -> 1 [ 0 1 ]\n")
         );
         assert_eq!((loaded.evaluations, loaded.prior_evaluations), (1200, 300));
         assert_eq!(loaded.num_nodes, 5);

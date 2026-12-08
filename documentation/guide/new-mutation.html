@@ -134,7 +134,7 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
   <tbody>
     <tr><td>1</td><td><code>get/src/genomes/genome.rs:186</code></td>
         <td>A variant on <code>enum SdaMutation</code>, plus any parameters it reads.</td></tr>
-    <tr><td>2</td><td><code>get/src/genomes/sda.rs:446</code></td>
+    <tr><td>2</td><td><code>get/src/genomes/sda.rs:527</code></td>
         <td>The arm in <code>SdaGenome::mutate</code> that performs it.</td></tr>
     <tr><td>3</td><td><code>get/src/config.rs:273</code> and
         <code>get/src/dispatch.rs:755</code></td>
@@ -151,7 +151,7 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
 <pre><code class="language-rust">// step 1: genomes/genome.rs:186
 MyMutation { some_param: f64 },
 
-// step 2: genomes/sda.rs:446
+// step 2: genomes/sda.rs:527
 SdaMutation::MyMutation { some_param } =&gt; self.my_mutation(context, rng),
 
 // step 3a: config.rs:273
