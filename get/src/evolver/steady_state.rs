@@ -48,6 +48,64 @@ pub(crate) fn sweep_mark(sweep: usize, updates: usize, span: usize) -> usize {
     (sweep as u128 * span as u128 / updates as u128) as usize
 }
 
+/// Where a budgeted run ends when its patient zero sweeps reach the budget.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SweepsReachBudget {
+    /// Sweeps the run makes before it ends.
+    pub(crate) sweeps_run: usize,
+    /// Mating events it runs.
+    pub(crate) mating_events: usize,
+    /// Evaluations it spends.
+    pub(crate) evaluations: usize,
+}
+
+/// Replay the schedule a run budgeted at `budget` follows, which is exact
+/// because every mating event costs the same.
+///
+/// `Some` when the run ends at a sweep: one would take the count past the
+/// budget, or the last leaves too little of it for a mating event.
+pub(crate) fn budget_ends_at_sweep(
+    population_size: usize,
+    network_size: usize,
+    updates: usize,
+    budget: usize,
+) -> Option<SweepsReachBudget> {
+    if updates == 0 {
+        return None;
+    }
+    let cost = sweep_cost(network_size, population_size);
+    let mut evaluations = population_size;
+    let mut mating_events = 0;
+
+    for sweep in 0..updates {
+        // Mating events fill the gap: a mark is below the budget, so every
+        // one of them fits.
+        let mark = sweep_mark(sweep, updates, budget);
+        if evaluations < mark {
+            let needed = (mark - evaluations).div_ceil(REPLACED_PER_EVENT);
+            mating_events += needed;
+            evaluations += needed * REPLACED_PER_EVENT;
+        }
+        if evaluations.saturating_add(cost) > budget {
+            return Some(SweepsReachBudget {
+                sweeps_run: sweep,
+                mating_events,
+                evaluations,
+            });
+        }
+        evaluations += cost;
+    }
+
+    if evaluations + REPLACED_PER_EVENT > budget {
+        return Some(SweepsReachBudget {
+            sweeps_run: updates,
+            mating_events,
+            evaluations,
+        });
+    }
+    None
+}
+
 /// Evolves a population one mate-and-replace event at a time, for a fixed
 /// number of mating events.
 pub struct SteadyStateEvolver<G: Genome> {
@@ -319,8 +377,8 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
 mod tests {
     use super::*;
 
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
-    use std::sync::{Arc, Mutex};
 
     use rand::SeedableRng;
     use rand::rngs::StdRng;
@@ -691,8 +749,8 @@ mod tests {
         }
     }
 
-    /// Through a `Box<dyn Fitness>`, so a box that dropped the node would leave
-    /// every batch on the starting one.
+    /// Every batch is checked for the node it ran under, so a sweep that left
+    /// a candidate's node in place, or never set the winner, fails here.
     #[test]
     fn two_sweeps_choose_at_the_start_and_halfway_and_every_later_batch_uses_the_choice() {
         // Walk(20) is the first individual, so a sweep tries nodes 0..21 and
@@ -733,15 +791,14 @@ mod tests {
             let mut evolver = walk_evolver(8, events);
             evolver.context.max_evaluations = budget;
             evolver.context.patient_zero_updates = 2;
-            let batches = Arc::new(Mutex::new(Vec::new()));
-            let fitness: Box<dyn Fitness> = Box::new(FavouriteNode {
+            let fitness = FavouriteNode {
                 before: 3,
                 after: 7,
                 // An event batch between the two sweeps.
                 switch_at: 28,
                 node: AtomicUsize::new(usize::MAX),
-                batches: Arc::clone(&batches),
-            });
+                batches: Mutex::new(Vec::new()),
+            };
 
             let outcome = evolver.run(&fitness, 11);
 
@@ -751,7 +808,7 @@ mod tests {
                 expected_batches.extend(std::iter::repeat_n(node, events_under_it + 1));
             }
             assert_eq!(
-                *batches.lock().unwrap(),
+                *fitness.batches.lock().unwrap(),
                 expected_batches,
                 "budget {budget:?}"
             );
@@ -771,6 +828,42 @@ mod tests {
                 expected_evaluations,
                 "budget {budget:?}"
             );
+        }
+    }
+
+    /// The load-time warning reports where a run ends from this replay, so a
+    /// replay that drifts from the evolver tells the user the wrong place.
+    #[test]
+    fn the_budget_replay_ends_where_a_swept_run_ends() {
+        // A sweep of the 21-node Walk population costs 176 evaluations.
+        for (updates, budget, ends_at_a_sweep) in [
+            (2, 300, true),
+            (2, 448, false),
+            (1, 184, true),
+            (1, 186, false),
+            (3, 500, true),
+            (3, 1000, false),
+        ] {
+            let mut evolver = walk_evolver(8, usize::MAX);
+            evolver.context.max_evaluations = Some(budget);
+            evolver.context.patient_zero_updates = updates;
+            let outcome = evolver.run(&NodeCount, 4);
+            let events_run = outcome.history.last().unwrap().iteration;
+
+            let replay = budget_ends_at_sweep(8, 21, updates, budget);
+            assert_eq!(replay.is_some(), ends_at_a_sweep, "{updates}, {budget}");
+            match replay {
+                Some(end) => {
+                    assert_eq!(end.sweeps_run, outcome.patient_zero_sweeps.len());
+                    assert_eq!(end.mating_events, events_run, "{updates}, {budget}");
+                    assert_eq!(end.evaluations, outcome.evaluations, "{updates}, {budget}");
+                }
+                None => {
+                    let last = outcome.patient_zero_sweeps.last().unwrap();
+                    assert_eq!(outcome.patient_zero_sweeps.len(), updates);
+                    assert!(last.iteration < events_run, "{updates}, {budget}");
+                }
+            }
         }
     }
 

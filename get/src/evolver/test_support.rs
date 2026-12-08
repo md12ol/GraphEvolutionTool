@@ -5,8 +5,8 @@
 //! could drift apart without either being wrong. This module is `cfg(test)`, so
 //! nothing here reaches the lib target.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use rand::Rng;
 
@@ -171,7 +171,7 @@ pub(crate) struct FavouriteNode {
     pub(crate) after: usize,
     pub(crate) switch_at: usize,
     pub(crate) node: AtomicUsize,
-    pub(crate) batches: Arc<Mutex<Vec<usize>>>,
+    pub(crate) batches: Mutex<Vec<usize>>,
 }
 
 impl Fitness for FavouriteNode {

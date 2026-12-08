@@ -316,6 +316,11 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
         <td>Re-roll threshold; <code>1</code> disables.</td></tr>
     <tr><td><code>max_epidemic_retries</code></td><td><code>5</code></td>
         <td>Attempts before keeping whatever came out.</td></tr>
+    <tr><td><code>patient_zero_updates</code></td><td><code>0</code></td>
+        <td>Steady-state only: how many times the run re-chooses patient zero, evenly spaced from
+            the start. Each sweep scores the population under every node, one ordinary batch per
+            node, and keeps the node with the best total; every later epidemic starts there, until
+            the next sweep.</td></tr>
   </tbody>
 </table>
 </div>

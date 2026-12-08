@@ -98,6 +98,7 @@ num_epidemics  = 30
                               # with a base graph, in that graph's numbering
 # min_epidemic_length  = 3    # outbreaks shorter than this are re-simulated,
 # max_epidemic_retries = 5    # up to this many times. Set length 1 to disable.
+# patient_zero_updates = 0    # steady-state only; see setup B
 
 # ADD AN OBJECTIVE STEP 5 — an example block for your objective, commented out
 # beneath this one. This file is what a user copies from, so an objective
@@ -171,6 +172,12 @@ num_epidemics  = 30
 # infection_rate = 0.05
 # num_epidemics  = 30
 # target_profile = [1, 3, 8, 17, 24, 19, 11, 5, 2, 1]
+# # Optional: re-choose patient zero over the population this many times,
+# # evenly spaced from the start along the budget, or along the mating events
+# # without one: 2 is the start and halfway. Each sweep scores the population
+# # under every node, (network_size + 1) * population_size evaluations, and a
+# # sweep that would pass max_evaluations ends the run before it. Default 0.
+# # patient_zero_updates = 2
 
 
 # =============================================================================

@@ -120,7 +120,7 @@ some_dimension = 256</code></pre>
             config; a genome that always varies itself the same way needs none.</td></tr>
     <tr><td>3</td><td><code>get/src/genomes.rs:10</code></td>
         <td><code>pub mod</code> your module, then extend both re-export lists.</td></tr>
-    <tr><td>4</td><td><code>get/src/config.rs:153</code> and <code>:809</code></td>
+    <tr><td>4</td><td><code>get/src/config.rs:155</code> and <code>:865</code></td>
         <td>A <code>GenomeConfig</code> variant plus the struct it carries, <i>and</i> its arm in
             <code>validate_genome</code>.</td></tr>
     <tr><td>5</td><td><code>get/src/dispatch.rs:289</code></td>
@@ -129,8 +129,8 @@ some_dimension = 256</code></pre>
     <tr><td>6</td><td><code>get/src/dispatch.rs:536</code></td>
         <td>One arm in the genome match, calling your step-5 builder. The <b>strategy</b> match is
             not touched; it is generic over the genome.</td></tr>
-    <tr><td>7</td><td><code>get/src/py_config.rs:293</code>, <code>:507</code> and
-        <code>config.example.toml:208</code></td>
+    <tr><td>7</td><td><code>get/src/py_config.rs:301</code>, <code>:515</code> and
+        <code>config.example.toml:215</code></td>
         <td><b>Optional.</b> The Python-side variant and its <code>to_toml_value</code> arm, plus
             one line in <code>python_attribute_path</code> per field step 4 validates by name, plus
             a commented-out <code>[genome]</code> block in the example config.</td></tr>
@@ -188,10 +188,10 @@ pub use genome::{MyContext, MyMutation};</code></pre>
 
 <h2>Steps 4 to 6: Config and Dispatch</h2>
 
-<pre><code class="language-rust">// step 4a: config.rs:153
+<pre><code class="language-rust">// step 4a: config.rs:155
 MyGenome(MyGenomeConfig),
 
-// step 4b: config.rs:809
+// step 4b: config.rs:865
 GenomeConfig::MyGenome(mine) =&gt; {
     if mine.some_dimension == 0 {
         return Err(invalid("some_dimension", "must be at least 1"));
@@ -215,8 +215,8 @@ GenomeConfig::MyGenome(mine) =&gt; {
 
 <p>
   Leaving it out costs nothing elsewhere; the genome is then configurable from a TOML file but
-  absent from the Python API. The variant goes at <code>get/src/py_config.rs:507</code>, and the
-  <code>python_attribute_path</code> lines at <code>:507</code>.
+  absent from the Python API. The variant goes at <code>get/src/py_config.rs:515</code>, and the
+  <code>python_attribute_path</code> lines at <code>:515</code>.
 </p>
 
 <div class="callout">

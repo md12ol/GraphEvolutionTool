@@ -335,6 +335,11 @@ applies, so a file this page hands you loads.</p>
                 <input type="number" id="patient_zero" min="0" step="1" placeholder="left out: fresh random node each epidemic">
                 <p class="cb-hint" data-hint="patient_zero">A node index, so below <code>network_size</code>, or in the base graph's own numbering when one is named. Leave blank to draw fresh, or to start from a base-graph file's own patient zero.</p>
               </div>
+              <div class="cb-field" style="max-width:20rem">
+                <label class="cb-label" for="patient_zero_updates">Patient zero sweeps <span class="key">patient_zero_updates</span></label>
+                <input type="number" id="patient_zero_updates" min="0" step="1" value="0">
+                <p class="cb-hint" data-hint="patient_zero_updates">Steady-state only. Re-chooses patient zero over the population this many times, evenly spaced from the start: 2 is the start and halfway. Each sweep costs (network_size + 1) &times; population_size evaluations.</p>
+              </div>
               <div class="cb-grid2">
                 <div class="cb-field">
                   <label class="cb-label" for="min_epidemic_length">Minimum length <span class="key">min_epidemic_length</span></label>
@@ -486,7 +491,7 @@ that exists and states its own numbering.</p>
     max_edge_multiplicity: 1, max_mutations: 1, elite_count: 1,
     replacement: "worst", crossover: "two_point", seed_base_graph: "true",
     init_state: 0, init_char_mutation_rate: 0.04, transition_vs_response_rate: 0.5,
-    min_epidemic_length: 3, max_epidemic_retries: 5,
+    min_epidemic_length: 3, max_epidemic_retries: 5, patient_zero_updates: 0,
     density_weight: 1
   };
   STRUCT_FAMILIES.forEach(function (f) {
@@ -899,6 +904,14 @@ that exists and states its own numbering.</p>
           int: true, min: 1, optional: true,
           minMsg: "must be at least 1, or no epidemic is ever run"
         }));
+        var sweeps = num("patient_zero_updates", "", { int: true, min: 0, optional: true });
+        if (sweeps !== null && sweeps > 0 && state.evolution === "generational") {
+          note("patient_zero_updates",
+               "applies to the steady-state evolver only, and this run is generational",
+               "patient_zero_updates");
+        } else {
+          opt(L, "patient_zero_updates", sweeps);
+        }
 
         if (state.fitness === "epi_prof_match") {
           var text = raw("target_profile");

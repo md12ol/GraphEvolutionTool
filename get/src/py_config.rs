@@ -39,6 +39,11 @@ pub struct PySirParams {
     /// Attempts before keeping whatever came out.
     #[pyo3(get, set)]
     pub max_epidemic_retries: usize,
+    /// How many times a steady-state run re-chooses patient zero over the
+    /// population, evenly spaced from the start: `2` is the start and the
+    /// halfway point. `0` never sweeps.
+    #[pyo3(get, set)]
+    pub patient_zero_updates: usize,
 }
 
 #[pymethods]
@@ -50,6 +55,7 @@ impl PySirParams {
         patient_zero = None,
         min_epidemic_length = 3,
         max_epidemic_retries = 5,
+        patient_zero_updates = 0,
     ))]
     pub fn new(
         infection_rate: f64,
@@ -57,6 +63,7 @@ impl PySirParams {
         patient_zero: Option<usize>,
         min_epidemic_length: usize,
         max_epidemic_retries: usize,
+        patient_zero_updates: usize,
     ) -> Self {
         Self {
             infection_rate,
@@ -64,6 +71,7 @@ impl PySirParams {
             num_epidemics,
             min_epidemic_length,
             max_epidemic_retries,
+            patient_zero_updates,
         }
     }
 }
@@ -515,6 +523,7 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "min_epidemic_length" => Some("config.fitness.sir.min_epidemic_length"),
         "max_epidemic_retries" => Some("config.fitness.sir.max_epidemic_retries"),
         "patient_zero" => Some("config.fitness.sir.patient_zero"),
+        "patient_zero_updates" => Some("config.fitness.sir.patient_zero_updates"),
         "target_profile" => Some("config.fitness.target_profile"),
         "reference_folder" => Some("config.fitness.reference_folder"),
         "degree_bins" => Some("config.fitness.degree_bins"),
@@ -586,6 +595,14 @@ impl PySirParams {
             "max_epidemic_retries".to_string(),
             integer("max_epidemic_retries", self.max_epidemic_retries)?,
         );
+        // Left out at 0, which serde fills back in, so the provenance record of
+        // a run that never sweeps names no sweep.
+        if self.patient_zero_updates > 0 {
+            table.insert(
+                "patient_zero_updates".to_string(),
+                integer("patient_zero_updates", self.patient_zero_updates)?,
+            );
+        }
         // Omitted when unset: a null would not parse, and a sentinel would pin
         // patient zero to a node the user never chose.
         if let Some(node) = self.patient_zero {
@@ -1085,7 +1102,7 @@ mod tests {
                 seed_base_graph: Some(false),
             },
             PyFitnessConfig::EpiSpread {
-                sir: PySirParams::new(0.05, 30, None, 3, 5),
+                sir: PySirParams::new(0.05, 30, None, 3, 5, 0),
             },
             1,
             1,
@@ -1197,7 +1214,7 @@ mod tests {
         }
 
         match fitness {
-            FitnessConfig::EpiSpread { sir } => assert_sir(&sir, 0.05, 30, None, 3, 5),
+            FitnessConfig::EpiSpread { sir } => assert_sir(&sir, 0.05, 30, None, 3, 5, 0),
             other => panic!("expected epi_spread, got {other:?}"),
         }
     }
@@ -1211,6 +1228,7 @@ mod tests {
         patient_zero: Option<usize>,
         min_epidemic_length: usize,
         max_epidemic_retries: usize,
+        patient_zero_updates: usize,
     ) {
         let SirParams {
             infection_rate: parsed_rate,
@@ -1218,6 +1236,7 @@ mod tests {
             num_epidemics: parsed_epidemics,
             min_epidemic_length: parsed_min,
             max_epidemic_retries: parsed_retries,
+            patient_zero_updates: parsed_updates,
         } = sir;
 
         assert_eq!(*parsed_rate, infection_rate);
@@ -1225,6 +1244,7 @@ mod tests {
         assert_eq!(*parsed_epidemics, num_epidemics);
         assert_eq!(*parsed_min, min_epidemic_length);
         assert_eq!(*parsed_retries, max_epidemic_retries);
+        assert_eq!(*parsed_updates, patient_zero_updates);
     }
 
     #[test]
@@ -1307,12 +1327,12 @@ mod tests {
 
     #[test]
     fn all_four_fitness_variants_survive_the_round_trip() {
-        let sir = PySirParams::new(0.05, 30, Some(7), 1, 9);
+        let sir = PySirParams::new(0.05, 30, Some(7), 1, 9, 2);
 
         let mut config = mirror();
         config.fitness = PyFitnessConfig::EpiLength { sir: sir.clone() };
         match round_trip(&config).fitness {
-            FitnessConfig::EpiLength { sir } => assert_sir(&sir, 0.05, 30, Some(7), 1, 9),
+            FitnessConfig::EpiLength { sir } => assert_sir(&sir, 0.05, 30, Some(7), 1, 9, 2),
             other => panic!("expected epi_length, got {other:?}"),
         }
 
@@ -1325,7 +1345,7 @@ mod tests {
                 sir,
                 target_profile,
             } => {
-                assert_sir(&sir, 0.05, 30, Some(7), 1, 9);
+                assert_sir(&sir, 0.05, 30, Some(7), 1, 9, 2);
                 assert_eq!(target_profile, vec![0.0, 2.5, 7.0, 1.25]);
             }
             other => panic!("expected epi_prof_match, got {other:?}"),
@@ -1750,7 +1770,7 @@ fn validate(&self) -> Result<(), ConfigError> {
     fn a_nested_field_is_reported_by_its_full_python_path() {
         let mut config = mirror();
         config.fitness = PyFitnessConfig::EpiSpread {
-            sir: PySirParams::new(0.05, 0, None, 3, 5),
+            sir: PySirParams::new(0.05, 0, None, 3, 5, 0),
         };
 
         let parsed = Config::from_toml_str(&config.to_toml().expect("renders")).expect("parses");

@@ -7,7 +7,9 @@
 
 use serde::Deserialize;
 
-use crate::evolver::steady_state::{MIN_SCOPE_SIZE, PARENTS_PER_EVENT, REPLACED_PER_EVENT};
+use crate::evolver::steady_state::{
+    MIN_SCOPE_SIZE, PARENTS_PER_EVENT, REPLACED_PER_EVENT, budget_ends_at_sweep, sweep_cost,
+};
 use crate::genomes::EdgeEditOperationWeights;
 
 /// Everything the genetic algorithm needs for a run.
@@ -376,6 +378,17 @@ impl FitnessConfig {
             FitnessConfig::Python => "python",
         }
     }
+
+    /// The epidemic parameters of an objective that runs epidemics, `None` for
+    /// one that runs none.
+    pub fn sir(&self) -> Option<&SirParams> {
+        match self {
+            FitnessConfig::EpiSpread { sir }
+            | FitnessConfig::EpiLength { sir }
+            | FitnessConfig::EpiProfMatch { sir, .. } => Some(sir),
+            FitnessConfig::StructMatch { .. } | FitnessConfig::Python => None,
+        }
+    }
 }
 
 /// Epidemic sampling parameters, shared by the SIR objectives.
@@ -401,6 +414,11 @@ pub struct SirParams {
     /// Attempts before keeping whatever came out.
     #[serde(default = "default_max_epidemic_retries")]
     pub max_epidemic_retries: usize,
+    /// How many times a steady-state run re-chooses patient zero over the
+    /// population, evenly spaced from the start: `2` is the start and the
+    /// halfway point. `0` never sweeps.
+    #[serde(default)]
+    pub patient_zero_updates: usize,
 }
 
 fn default_max_edge_multiplicity() -> u32 {
@@ -587,6 +605,44 @@ impl Config {
         self.validate_genome()?;
         self.validate_fitness()?;
         Ok(())
+    }
+
+    /// What a valid config is warned about when it is loaded. A warning names
+    /// the key it concerns and never stops the run.
+    pub fn load_warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+
+        let updates = self.fitness.sir().map_or(0, |sir| sir.patient_zero_updates);
+        if let EvolutionConfig::SteadyState {
+            max_evaluations: Some(budget),
+            ..
+        } = self.evolution
+            && let Some(end) =
+                budget_ends_at_sweep(self.population_size, self.network_size, updates, budget)
+        {
+            let cost = sweep_cost(self.network_size, self.population_size);
+            let reason = if end.sweeps_run < updates {
+                format!(
+                    "sweep {} of {updates} costs {cost} evaluations, (network_size + 1) times \
+                     population_size, and would take the count past max_evaluations = \
+                     {budget}, so every run ends before it",
+                    end.sweeps_run + 1,
+                )
+            } else {
+                format!(
+                    "the sweeps, {cost} evaluations each, leave too little of max_evaluations \
+                     = {budget} for a mating event after the last of them, so every run ends \
+                     with it"
+                )
+            };
+            warnings.push(format!(
+                "patient_zero_updates = {updates}: {reason}, after {} mating events and {} \
+                 evaluations",
+                end.mating_events, end.evaluations,
+            ));
+        }
+
+        warnings
     }
 
     /// Constraints on the fields that apply to every run.
@@ -1057,6 +1113,18 @@ impl Config {
             return Err(invalid(
                 "max_epidemic_retries",
                 "must be at least 1, or no epidemic is ever run",
+            ));
+        }
+
+        // Sweeps fall between steady-state mating events, and a generational
+        // run has no point to put them, so it would ignore the key in silence.
+        if sir.patient_zero_updates > 0
+            && let EvolutionConfig::Generational { .. } = self.evolution
+        {
+            return Err(invalid(
+                "patient_zero_updates",
+                "applies to the steady-state evolver only, and this run is generational: \
+                 set `[evolution] type = \"steady_state\"` or leave patient_zero_updates at 0",
             ));
         }
 
@@ -2079,6 +2147,44 @@ num_epidemics  = 30
         let config = config_with_fitness(&format!("{SIR_BASE}max_epidemic_retries = 0\n"));
 
         assert_eq!(validation_field(&config), "max_epidemic_retries");
+    }
+
+    /// A generational run would ignore the key without a word, and the warning
+    /// is all that tells a budgeted run its sweeps take the budget.
+    #[test]
+    fn patient_zero_updates_are_refused_under_generational_and_warn_at_the_budget() {
+        let swept = format!("{SIR_BASE}patient_zero_updates = 2\n");
+        assert_eq!(
+            validation_field(&config_with_fitness(&swept)),
+            "patient_zero_updates"
+        );
+
+        // 200 individuals on 100 nodes: a sweep costs 20200 evaluations, and
+        // the first ends at 20400, past the halfway point of 40000.
+        for (budget, warned) in [(40_000, true), (100_000, false)] {
+            let mut config = config_with_fitness(&swept);
+            config.evolution = EvolutionConfig::SteadyState {
+                num_mating_events: None,
+                max_evaluations: Some(budget),
+                replacement: ReplacementConfig::Worst,
+            };
+            config.validate().expect("steady-state may sweep");
+
+            let warnings = config.load_warnings();
+            assert_eq!(
+                warnings.len(),
+                usize::from(warned),
+                "{budget}: {warnings:?}"
+            );
+            if warned {
+                assert!(warnings[0].starts_with("patient_zero_updates = 2"));
+                assert!(
+                    warnings[0].ends_with("after 0 mating events and 20400 evaluations"),
+                    "{}",
+                    warnings[0]
+                );
+            }
+        }
     }
 
     #[test]

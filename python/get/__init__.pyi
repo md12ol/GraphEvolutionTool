@@ -608,7 +608,7 @@ class SirParams:
     Nothing is range-checked here; every field is checked when the config is
     handed to an evolver.
     """
-    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
+    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5, patient_zero_updates: int=0) -> None:
         ...
     @property
     def infection_rate(self) -> float:
@@ -630,6 +630,13 @@ class SirParams:
     def patient_zero(self) -> int | None:
         """Pinned patient zero; left unset, a fresh node is drawn per epidemic. In
         the base graph's numbering when the run has one, 0-based otherwise.
+        """
+        ...
+    @property
+    def patient_zero_updates(self) -> int:
+        """How many times a steady-state run re-chooses patient zero over the
+        population, evenly spaced from the start: `2` is the start and the
+        halfway point. `0` never sweeps.
         """
         ...
 
