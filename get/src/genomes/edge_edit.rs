@@ -321,7 +321,9 @@ impl EdgeEditGenome {
             return Err(malformed());
         };
 
-        let mut genes = Vec::with_capacity(count);
+        // Not preallocated from `count`: it comes from the input, and a huge
+        // one must reach the mismatch error below rather than abort the process.
+        let mut genes = Vec::new();
         for token in tokens.split_whitespace() {
             genes.push(token.parse()?);
         }
@@ -971,6 +973,10 @@ mod tests {
             (
                 "EdgeEditGenome(2 ops): [Add:0,1,0,0,0,0]",
                 "says 2 genes but lists 1",
+            ),
+            (
+                "EdgeEditGenome(18446744073709551615 ops): []",
+                "but lists 0",
             ),
             (
                 "EdgeEditGenome(1 ops): [Grow:0,1,0,0,0,0]",

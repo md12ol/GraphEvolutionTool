@@ -90,7 +90,7 @@ mutation    = { type = "my_mutation", some_param = 0.5 }</code></pre>
   <tbody>
     <tr><td>1</td><td><code>get/src/genomes/genome.rs:173</code></td>
         <td>A variant on <code>enum EdgeEditMutation</code>, plus any parameters it reads.</td></tr>
-    <tr><td>2</td><td><code>get/src/genomes/edge_edit.rs:432</code></td>
+    <tr><td>2</td><td><code>get/src/genomes/edge_edit.rs:434</code></td>
         <td>The arm in <code>EdgeEditGenome::mutate</code> that performs it.</td></tr>
     <tr><td>3</td><td><code>get/src/config.rs:219</code> and
         <code>get/src/dispatch.rs:729</code></td>
@@ -107,7 +107,7 @@ mutation    = { type = "my_mutation", some_param = 0.5 }</code></pre>
 <pre><code class="language-rust">// step 1: genomes/genome.rs:173
 MyMutation { some_param: f64 },
 
-// step 2: genomes/edge_edit.rs:432
+// step 2: genomes/edge_edit.rs:434
 EdgeEditMutation::MyMutation { some_param } =&gt; {
     // exactly one change to `self.genes`
 }
