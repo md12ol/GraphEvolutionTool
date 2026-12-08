@@ -120,8 +120,9 @@ const N_RUNS: usize = 2;
 /// GET writes these files for you on the config-driven routes; a library caller
 /// has an `EvolutionOutcome` and decides for itself what to keep, which is what
 /// this function is. The formats are the ones GET reads back: the log has the
-/// same columns `save_logs` emits, and the edge list carries
-/// `# nodes = N`, so the winner here is a loadable base graph for the next run.
+/// same columns `save_logs` emits, and the edge list carries `# nodes = N` and
+/// `# min_node_index = 0` (the graph's own indices count from 0 and are written
+/// as is), so the winner here is a loadable base graph for the next run.
 /// The winning automaton goes into the same file as `#` lines, since it is what
 /// generated the graph and the part worth reusing.
 ///
@@ -173,6 +174,7 @@ fn write_results(
         }
     }
     writeln!(best, "# nodes = {NUM_NODES}")?;
+    writeln!(best, "# min_node_index = 0")?;
     for (u, v, weight) in outcome.best_graph.get_edge_list() {
         writeln!(best, "{u},{v},{weight}")?;
     }
