@@ -252,7 +252,10 @@
             one slot of the first generation and every other slot is random; unset or
             <code>""</code>, every slot is random. A value that is not an existing file is an
             error. The run is refused unless the genome, expressed under this config, gives back
-            the file's own edges, and unless it is alive under the bounds below. See
+            the file's own edges, and unless it is alive under the bounds below. As with
+            <code>base_graph</code>, the file's evaluation counts become the run's
+            <code>prior_evaluations</code>, and its <code># patient_zero</code> the node the run
+            starts under; results are still written 0-indexed. See
             <a href="data-and-inputs.html#saved-sda">Data &amp; Inputs</a>.</td></tr>
     <tr><td><code>min_edges_per_node</code></td><td>unset</td>
         <td>Fewest edges, per node, a network may have and still compete. See below for all
@@ -346,11 +349,11 @@
     <tr><td><code>num_epidemics</code></td><td>required</td>
         <td>Epidemics averaged per evaluation. At least 1, since fitness is their mean.</td></tr>
     <tr><td><code>patient_zero</code></td><td>random each epidemic</td>
-        <td>Fix the seed node instead. With a base graph it is read in that graph's own numbering
-            and must be one of its nodes; with none it must be less than
-            <code>network_size</code>. A base-graph file carrying <code># patient_zero</code>
-            starts the run under that node when this is unset, and a different node here is
-            refused.</td></tr>
+        <td>Fix the seed node instead. With a base graph or a saved SDA it is read in that file's
+            own numbering and must be one of its nodes; with neither it must be less than
+            <code>network_size</code>. A base-graph or saved-SDA file carrying
+            <code># patient_zero</code> starts the run under that node when this is unset, and a
+            different node here is refused.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Outbreaks shorter than this are re-simulated. Set to 1 to disable the re-roll.</td></tr>
     <tr><td><code>max_epidemic_retries</code></td><td><code>5</code></td>

@@ -238,7 +238,8 @@ applies, so a file this page hands you loads.</p>
             <input type="text" id="seeded_sda" placeholder="left out: every individual is random">
             <p class="cb-hint" data-hint="seeded_sda">An earlier SDA run's result file, resolved relative
             to the config file's own directory. Its genome takes one slot of the first generation, and
-            must express to that file's edges under this config.</p>
+            must express to that file's edges under this config. The run starts under the file's
+            patient zero and reports its evaluation counts as <code>prior_evaluations</code>.</p>
           </div>
 
           <details class="cb-adv">
@@ -341,7 +342,7 @@ applies, so a file this page hands you loads.</p>
               <div class="cb-field" style="max-width:20rem">
                 <label class="cb-label" for="patient_zero">Pinned patient zero <span class="key">patient_zero</span></label>
                 <input type="number" id="patient_zero" min="0" step="1" placeholder="left out: fresh random node each epidemic">
-                <p class="cb-hint" data-hint="patient_zero">A node index, so below <code>network_size</code>, or in the base graph's own numbering when one is named. Leave blank to draw fresh, or to start from a base-graph file's own patient zero.</p>
+                <p class="cb-hint" data-hint="patient_zero">A node index, so below <code>network_size</code>, or in the file's own numbering when a base graph or saved SDA is named. Leave blank to draw fresh, or to start from that file's own patient zero.</p>
               </div>
               <div class="cb-grid2">
                 <div class="cb-field">
@@ -579,6 +580,15 @@ whose genome expresses to its own edges under this config.</p>
   function raw(id) {
     var el = $(id);
     return el ? el.value.trim() : "";
+  }
+
+  /**
+   * Whether a pinned patient_zero is read in a named file's own numbering,
+   * which only the run can see: a base graph's, or a saved SDA's.
+   */
+  function pinNumberedByFile() {
+    return (state.genome === "edge_edit" && raw("base_graph") !== "") ||
+           (state.genome === "sda" && raw("seeded_sda") !== "");
   }
 
   /**
@@ -892,11 +902,8 @@ whose genome expresses to its own edges under this config.</p>
         if (ir !== null) { kv(L, "infection_rate", ir); }
         if (ne !== null) { kv(L, "num_epidemics", ne); }
 
-        // With a base graph named, the pin is read in that file's numbering,
-        // which only the run can see.
-        var pzNumberedByFile = state.genome === "edge_edit" && raw("base_graph") !== "";
         var pz = num("patient_zero", "", { int: true, min: 0, optional: true });
-        if (pz !== null && net !== null && pz >= net && !pzNumberedByFile) {
+        if (pz !== null && net !== null && pz >= net && !pinNumberedByFile()) {
           note("patient_zero",
                "must be less than network_size (" + net + "), since it is a node index",
                "patient_zero");
@@ -1042,8 +1049,9 @@ whose genome expresses to its own edges under this config.</p>
     limit("init_state", 0, states === null ? null : states - 1,
           states === null ? "" : "At most " + (states - 1) + ", one below num_states.");
 
-    if (state.genome === "edge_edit" && raw("base_graph") !== "") {
-      limit("patient_zero", 0, null, "A node of the base graph, in that file's own numbering.");
+    if (pinNumberedByFile()) {
+      limit("patient_zero", 0, null,
+            "A node of the base graph or saved SDA, in that file's own numbering.");
     } else {
       limit("patient_zero", 0, net === null ? null : net - 1,
             net === null ? "" : "A node index, so at most " + (net - 1) + ".");

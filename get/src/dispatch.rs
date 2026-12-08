@@ -88,8 +88,9 @@ impl GraphEvolver {
     ) -> PyResult<Box<dyn Fitness>> {
         let objective = self.configured_objective(run_seed, py)?;
 
-        // Set after building: a pinned node in the config is in the base
-        // graph's numbering, and a base-graph file's node is not in the config.
+        // Set after building: a pinned node in the config is in the numbering
+        // of the file the run starts from, and that file's node is not in the
+        // config.
         if let Some(node) = self.starting_patient_zero()? {
             objective.set_patient_zero(node);
         }
@@ -946,9 +947,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
             seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         }
@@ -1408,9 +1408,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
             seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         }
@@ -2267,9 +2266,8 @@ mod tests {
                 fitness_function: None,
                 base_graph: None,
                 min_node_index: None,
-                prior_evaluations: 0,
-                base_patient_zero: None,
                 seeded_sda: None,
+                hand_off: None,
                 struct_match_reference: Default::default(),
                 config_toml: String::new(),
             };
@@ -2562,9 +2560,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
             seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: config_toml.clone(),
         };
@@ -2603,9 +2600,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
             seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         }
@@ -2713,9 +2709,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
             seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         };
@@ -2762,9 +2757,8 @@ mod tests {
                 fitness_function: None,
                 base_graph: None,
                 min_node_index: None,
-                prior_evaluations: 0,
-                base_patient_zero: None,
                 seeded_sda: None,
+                hand_off: None,
                 struct_match_reference: Default::default(),
                 config_toml: String::new(),
             };
@@ -2842,9 +2836,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
             seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: config_toml.clone(),
         };

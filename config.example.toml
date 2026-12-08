@@ -162,7 +162,9 @@ num_epidemics  = 30
 # # slot is random. The run is refused unless the genome, expressed under this
 # # config, gives back that file's edges, so num_states, init_state,
 # # network_size and max_edge_multiplicity must match the run that wrote it,
-# # and unless it is alive under the bounds below. Unset or "", none.
+# # and unless it is alive under the bounds below. Like a base graph, the run
+# # starts under the file's `# patient_zero` and reports its two evaluation
+# # counts, added, as its prior_evaluations. Unset or "", none.
 # # seeded_sda                = "best_individual.txt"
 # # Optional: a network outside these bounds is dead, and ranks behind every
 # # living one. Each is per node, counting every edge once, and may be set alone.

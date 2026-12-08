@@ -254,6 +254,11 @@ pub struct SdaGenomeConfig {
     /// is refused unless the genome, expressed under this config, gives back
     /// the file's own edge rows, and unless it is alive under the necrotic
     /// bounds below.
+    ///
+    /// The file's evaluation counts become the run's prior evaluations, and
+    /// its patient zero the node the run starts under; a pinned
+    /// `patient_zero` is read in the file's numbering. Results are still
+    /// written 0-indexed.
     #[serde(default)]
     pub seeded_sda: Option<String>,
     /// With any of these four set, an SDA whose network falls outside them is
@@ -401,7 +406,8 @@ pub struct SirParams {
     /// Per-edge transmission probability per timestep.
     pub infection_rate: f64,
     /// Pinned patient zero; omitted draws a fresh node per epidemic. In the
-    /// base graph's numbering when the run has one, 0-based otherwise.
+    /// numbering of the base graph or saved SDA the run starts from when it
+    /// has one, 0-based otherwise.
     #[serde(default)]
     pub patient_zero: Option<usize>,
     /// Outbreaks averaged per evaluation.

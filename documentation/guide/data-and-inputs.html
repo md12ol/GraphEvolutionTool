@@ -64,13 +64,14 @@ and includes exactly one node-count header and one numbering line. Lines beginni
     in the same numbering as the rows. A run with a pinned <code>patient_zero</code> writes one with its
     best individual, and <code>result.patient_zero</code> holds the same node; a run that draws a fresh
     node per epidemic writes none. A malformed or repeated one, or one outside the file's own nodes, is
-    an error. Loaded as a base graph, the file's node is the one the new run's epidemics start from;
-    a config that pins a different <code>patient_zero</code> is refused, naming both. A pinned
-    <code>patient_zero</code> is always read in the base graph's numbering, as results are
-    written.</li>
+    an error. Loaded as a base graph or a <a href="#saved-sda">saved SDA</a>, the file's node is the
+    one the new run's epidemics start from; a config that pins a different <code>patient_zero</code>
+    is refused, naming both. A pinned <code>patient_zero</code> is always read in that file's own
+    numbering.</li>
   <li>A result file GET writes also carries <code># evaluations = N</code>, what its run scored, and
-    <code># prior_evaluations = N</code>, what the runs before it scored. Loaded as a base graph, the
-    two add up to the new run's <code>prior_evaluations</code>, while its <code>evaluations</code>
+    <code># prior_evaluations = N</code>, what the runs before it scored. Loaded as a base graph or a
+    saved SDA, the two add up to the new run's <code>prior_evaluations</code>, while its
+    <code>evaluations</code>
     stays its own count. A file without them hands on 0, and a malformed or repeated one is an
     error.</li>
 </ul>
@@ -122,6 +123,9 @@ seeded_sda = "best_individual.txt"</code></pre>
     longer than <code>max_resp_len</code>.</li>
   <li>A saved SDA that is dead under this run's network limits is refused, naming the limit, because
     every member of the first generation must be alive and a saved SDA cannot be redrawn.</li>
+  <li>The file hands on its <code># patient_zero</code> and its evaluation counts exactly as a base
+    graph does, and a pinned <code>patient_zero</code> is read in the file's own numbering. The
+    run's results are written 0-indexed, as every SDA run's are.</li>
   <li>A value that is not an existing file, or a file with no <code># genome</code> block, is an
     error. Left out or set to <code>""</code>, every slot is random.</li>
 </ul>

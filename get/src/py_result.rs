@@ -129,8 +129,9 @@ pub struct PyRunResult {
     /// Individuals scored over the whole run, the starting population included.
     #[pyo3(get)]
     pub evaluations: usize,
-    /// Individuals scored by the runs before this one, as its base-graph file
-    /// recorded them. 0 without a base graph, or one that recorded no run.
+    /// Individuals scored by the runs before this one, as its base-graph or
+    /// saved-SDA file recorded them. 0 without one, or one that recorded no
+    /// run.
     #[pyo3(get)]
     pub prior_evaluations: usize,
     /// The seed `run` was called with.
