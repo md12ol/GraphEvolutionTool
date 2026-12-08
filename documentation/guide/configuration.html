@@ -184,6 +184,12 @@
         <td>Whether a run given a base graph starts with one individual that leaves it unedited, so
             the first generation holds the graph you supplied. <code>false</code> makes every
             individual a random edit script. With no base graph it has no effect.</td></tr>
+    <tr><td><code>fill_or_clear_probability</code></td><td><code>0.0</code></td>
+        <td>The chance a new gene fills or clears: its <code>add</code> takes the edge to the
+            multiplicity cap and its <code>delete</code> removes every copy, rather than each
+            changing one copy. Only <code>add</code> and <code>delete</code> read it. Must be
+            between <code>0.0</code> and <code>1.0</code>, checked at load; <code>0.5</code> is
+            an even mix of single and maximal edits.</td></tr>
     <tr><td><code>mutation</code></td><td><code>{ type = "reroll_gene" }</code></td>
         <td>Which mutation operator applies. See <a href="new-mutation.html">Add a Mutation
             Operator</a>.</td></tr>
