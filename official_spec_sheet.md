@@ -65,14 +65,14 @@ its own `max_edge_multiplicity`; `1` makes it a simple unweighted graph.
 `add_edge` adds one parallel edge, saturating at the cap, and reports whether the multiplicity
 actually changed. `remove_edge` removes one copy.
 
-**Undirected is a decision, and it is scheduled to change.** A directed mode is wanted and
-sequenced for 1.0, so the symmetry above describes what
-exists rather than what is intended permanently. The shape agreed: the edge-editing operations act
-on edges running from the first node to the second, decided per operation; a flag inside `Graph` is
-preferred if it is sufficient, and a second graph type is the fallback. The epidemic logic, the
-edit operations and the config all change together, because a directed graph scored by a symmetric
-simulation is a silently wrong run rather than a compile error. This section is amended again when
-that lands; until then every clause above holds as written.
+**Undirected is a decision, and it is scheduled to change.** A directed mode is wanted and sequenced
+for 1.0, so the symmetry above describes what exists rather than what is intended permanently. The
+shape agreed: the edge-editing operations act on edges running from the first node to the second,
+decided per operation; a flag inside `Graph` is preferred if it is sufficient, and a second graph
+type is the fallback. The epidemic logic, the edit operations and the config all change together,
+because a directed graph scored by a symmetric simulation is a silently wrong run rather than a
+compile error. This section is amended again when that lands; until then every clause above holds
+as written.
 
 ---
 
@@ -220,19 +220,20 @@ genes for edge-edit and over states for SDA (§3).
 **Operator selection is built, and it is deliberately asymmetric: crossover is shared, mutation is
 per genome.**
 
-- **Crossover is carried on the genome's context, exactly as mutation is.** Each genome's context
-  carries the operator, `EdgeEditContext` and `SdaContext` alike, `EdgeEditGenome::crossover` and
-  `SdaGenome::crossover` each match on it and delegate to an inherent method, and there is no
-  engine-level enum or `recombine` dispatch point. A representation offers the operators it can
-  express and config validation refuses an invalid pairing. `crossover_rate` stays engine-level,
-  because the rate is an engine property even when the operator is not.
+- **Crossover moves onto the genome's context, exactly as mutation is, scheduled for 1.0.** Each
+  genome's context carries the operator, `EdgeEditContext` and `SdaContext` alike,
+  `EdgeEditGenome::crossover` and `SdaGenome::crossover` each match on it and delegate to an
+  inherent method, and the engine-level enum and its `recombine` dispatch point go. A
+  representation offers the operators it can express and config validation refuses an invalid
+  pairing. `crossover_rate` stays engine-level, because the rate is an engine property even when
+  the operator is not.
 
   **Why per genome.** An engine-level operator needs a method on the `Genome` trait and an
   implementation in every representation, and `Genome` is documented, committed public API, so every
   new operator would be a semver-breaking change for third-party implementors while forcing every
   representation to implement operators that may be meaningless for it. Per-genome, an operator is
   purely additive inside one representation. The cost accepted is that a shared `TwoPoint` is the
-  same logic named twice, which mutation already pays. Scheduled for 1.0.
+  same logic named twice, which mutation already pays.
 - **One mutation enum *per genome*.** Their mutations share no shape at all: edge-edit rerolls a
   gene, SDA redraws `init_char` or a transition. A shared `MutationConfig` would therefore carry
   variants that are dead for one genome from its first release, and a config would accept them.
@@ -253,14 +254,14 @@ mean nothing for that representation, and nothing would report it.
 What "one mutation" *is* belongs to the representation:
 
 - **edge-edit** — reroll one gene, opcode drawn from the operation mix (§3.1's operation weights).
-- **SDA** — redraw either `init_char`, one transition target, or one response. Both choices are now
+- **SDA**: redraw either `init_char`, one transition target, or one response. Both choices are
   user-configurable (§7): `init_char_mutation_rate` (default `0.04`, matching previous work) picks
   `init_char` versus the rest, and `transition_vs_response_rate` (default `0.5`) then splits the
   remainder between a transition target and a response. Carried on `SdaContext`, not on the genome —
   the same reasoning that keeps `init_state` off the genome (§3.2).
 
-An internal probability shaping a run defaults to user-editable, and a private constant needs
-justifying rather than the reverse.
+Both rates are config fields because an internal probability shaping a run defaults to
+user-editable, and a private constant needs justifying rather than the reverse.
 
 Both rolls happen in one shared helper, so the two evolution strategies cannot drift apart on
 mutation semantics the way they did on selection sampling (§6.1).
@@ -712,12 +713,13 @@ already uses.
 so a folder may hold graphs numbered differently. A file with no declaration is an error rather than
 a default.
 
-**The in-memory setter takes it as a parameter**, `set_base_graph(num_nodes, edges, min_node_index=0)`,
-since an in-memory list has no file to carry the declaration. **The evolved output is written in the
-base graph's numbering**, from the file's declaration or the setter's argument; reference files may
-each be numbered differently and never affect it, and a run with no base graph writes 0-indexed.
-Without the parameter the setter would be the single path still requiring a caller to renumber data
-by hand, which is the burden this parameter exists to remove.
+**The in-memory setter takes it as a parameter**,
+`set_base_graph(num_nodes, edges, min_node_index=0)`, since an in-memory list has no file to carry
+the declaration. **The evolved output is written in the base graph's numbering**, from the file's
+declaration or the setter's argument; reference files may each be numbered differently and never
+affect it, and a run with no base graph writes 0-indexed. Without the parameter the setter would be
+the single path still requiring a caller to renumber data by hand, which is the burden this
+parameter exists to remove.
 
 ### 5.5 The necrotic filter, SDA only
 
@@ -757,10 +759,11 @@ directly testable from a hand-built population.
 
 **The starting population.** Generation 0 is `population_size` genomes drawn at random, for both
 representations, **except** that when edge-edit has a base graph set (§8's `set_base_graph`), one
-slot is filled with the identity genome instead: every gene `Null`, which expresses to exactly the supplied base graph.
-A config switch, `seed_base_graph`, on by default, turns this off, and every slot is then a random
-edit script. Without the identity genome, a seeded run's generation 0 contains nothing near the
-graph the user supplied, and a run can return something worse than its own input if nothing beats
+slot is filled with the identity genome instead: every gene `Null`, which expresses to exactly the
+supplied base graph. A config switch, `seed_base_graph`, on by default, turns this off, and every
+slot is then a random edit script. Without the identity genome, a seeded run's generation 0 contains
+nothing near the graph the user supplied, and a run can return something worse than its own input if
+nothing beats
 it by chance. The guarantee this buys is a **soft floor under a stochastic objective** — §6.2 rescores
 elites every generation, so a bad draw can still evict the identity individual — and a genuine
 monotone guarantee only under a deterministic objective, such as §5.4's.
@@ -824,12 +827,12 @@ strategy that asks the first.
 **`RandomSubset` draws distinct individuals; `Tournament` samples with replacement.** The
 distinctness is not a stylistic choice — a replacement policy naming "the worst two members" means
 nothing over a multiset. Within a scope, sampling with replacement is the textbook default and
-stands. The consequence for generational: two picks can be the same individual, so
-crossover between a genome and its own clone does nothing but mutate. Steady-state cannot self-mate,
-because its scope is drawn distinct.
+stands. The consequence for generational: two picks can be the same individual, so crossover
+between a genome and its own clone does nothing but mutate. Steady-state cannot self-mate, because
+its scope is drawn distinct.
 
-**The config requires a scope rather than defaulting one per strategy.** An implied scope is
-precisely the defect that lets one selection parameter size two independent things.
+**The config requires a scope rather than defaulting one per strategy.** An implied scope would
+let one selection parameter size two independent things.
 
 **Arity is fixed at 2 parents, 2 children, 2 replaced.** What varies is the scope's floor, and it is
 *derived* from the arity — `PARENTS_PER_EVENT + REPLACED_PER_EVENT` — rather than written as a
@@ -876,20 +879,20 @@ histories share an axis.
 One mate-and-replace event at a time; most of the population persists between events.
 
 **Each event draws a single scope of distinct individuals, selects two parents within it, and
-overwrites two of its members with the children.** Scope-local, not global. The default
-configuration, `RandomSubset{k} + Best + Worst` (§6.1), is tournament-local replacement.
-Everything below holds for that default; a different `Selection` or `Replacement` changes only the
-sentence it names.
+overwrites two of its members with the children.** Scope-local, not global. What this section calls
+"a tournament" is the scope `RandomSubset { size }`, and the default configuration,
+`RandomSubset{k} + Best + Worst` (§6.1), is tournament-local replacement. Everything below holds
+for that default; a different `Selection` or `Replacement` changes only the sentence it names.
 
-- **Self-elitist under `Worst` only.** Under `Replacement::Worst` the scope's best is never among the
-  replaced, so the population's best is never discarded and no explicit elitism is needed.
+- **Self-elitist under `Worst` only.** Under `Replacement::Worst` the scope's best is never among
+  the replaced, so the population's best is never discarded and no explicit elitism is needed.
   **`Replacement::Random` can overwrite the scope's best, and under `Scope::Global` that is the
-  population's best.** Explicit elitism is what replaces the guarantee for any policy that draws; see
-  below.
+  population's best.** Explicit elitism is what replaces the guarantee for any policy that draws;
+  see below.
 
-**Explicit elitism.** Steady-state takes an elitism parameter on its context, the
-same key regardless of evolver, and it **shields rather than copies**: the top N of the **population**
-cannot be selected for replacement by any policy, ranked over the whole population each event, because
+**Explicit elitism.** Steady-state takes an elitism parameter on its context, the same key
+regardless of evolver, and it **shields rather than copies**: the top N of the **population** cannot
+be selected for replacement by any policy, ranked over the whole population each event, because
 protecting the scope's top N would guarantee nothing under `Scope::RandomSubset`.
 
 - A protected individual **can still be selected as a parent**. Elitism shields from replacement only,
@@ -901,9 +904,9 @@ protecting the scope's top N would guarantee nothing under `Scope::RandomSubset`
 - Under `Replacement::Worst` the whole mechanism is a **no-op**, since worst-first can never pick the
   scope's best.
 - It carries a validation rule: `size >= elite_count + 2` for `Scope::RandomSubset` and
-  `population >= elite_count + 2` for `Scope::Global`, so a shielded top N still leaves two replaceable
-  members in the worst-case draw. Without it the redraw can fail to terminate. §7 states the same rule
-  where it lists validation.
+  `population >= elite_count + 2` for `Scope::Global`, so a shielded top N still leaves two
+  replaceable members in the worst-case draw. Without it the redraw can fail to terminate. §7 states
+  the same rule where it lists validation.
 
 `PyRunResult::best_fitness` stays the best of the **final population**, which is correct again once
 elitism restores the guarantee that the best cannot be discarded.
@@ -927,9 +930,10 @@ and cheap for a native objective; for a Python-backed one it means one FFI hop p
 instead of per generation, which makes steady-state a poor fit for Python fitness.
 
 **An individual that is not replaced keeps the fitness it was born with, and that is intended for
-now.** It is the opposite of what §6.2 argues for. §6.2 rescores elites every generation on the grounds that the new
-number is a fresh sample of the same individual and that freezing the old one lets a lucky draw
-persist; here nothing but the two new children is ever rescored, so a score can stand for thousands
+now.** It is the opposite of what §6.2 argues for. §6.2 rescores elites every generation on the
+grounds that the new number is a fresh sample of the same individual and that freezing the old one
+lets a lucky draw persist; here nothing but the two new children is ever rescored, so a score can
+stand for thousands
 of events — and the bias compounds in the worst available direction, since a lucky score makes an
 individual both likelier to be selected and less likely to be replaced.
 
@@ -1087,10 +1091,9 @@ named exception:
 
 - `init_state < num_states`
 - `1 <= max_edge_multiplicity <= 255`
-- `[scope] size >= 4` **for steady-state only**. The floor of 4 belongs to `[scope] size`, not to
-  `tournament_size`, and it exists because a steady-state event needs two parents and the two
-  individuals they replace to be distinct. `tournament_size` has no floor beyond
-  1, and a tournament may legitimately exceed the population because it samples with replacement.
+- `[scope] size >= 4` **for steady-state only**, because a steady-state event needs two parents
+  and the two individuals they replace to be distinct. `tournament_size` has no floor beyond 1,
+  and a tournament may legitimately exceed the population because it samples with replacement.
   Generational has no population floor at all, and that asymmetry is intended: it follows from the
   shape of a steady-state event rather than from an oversight.
   **With elitism (§6.3) the scope rule gains a term:** `size >= elite_count + 2` for
@@ -1324,10 +1327,11 @@ through setters before `run`:
   and it is the same shape the batching argument above demands, so the ergonomic choice and the
   performance choice agree.
 
-- **The target profile for `epi_prof_match`.** A user-supplied vector of newly-infected counts.
-  It is an **ordinary inline config value**, `target_profile`, written into the document like any
-  other field: a TOML array for the file front end, a Python list on `FitnessConfig.EpiProfMatch` for the Python one. Both front ends
-  therefore hand over the same list of numbers, and no setter is involved.
+- **The target profile for `epi_prof_match`.** A user-supplied vector of newly-infected counts. It
+  is an **ordinary inline config value**, `target_profile`, written into the document like any other
+  field: a TOML array for the file front end, a Python list on `FitnessConfig.EpiProfMatch` for the
+  Python one. Both front ends therefore hand over the same list of numbers, and no setter is
+  involved.
 
   **Why it is in the config.** Keeping it out of the document would protect readability at the cost
   of the thing the document exists for: a run whose target lived outside the config could not be
@@ -1382,10 +1386,9 @@ randomly drawn gene fields and must be no-ops when their preconditions fail, so 
 engine-generated indices is wrong for caller-supplied data at the boundary.
 
 **A base graph or a reference set (§5.4) may also arrive from a file, not just a setter call.**
-One edge per line, `start,end,weight`,
-comma-delimited, any line ending; a **bulk reference set is one such file per graph in a folder**,
-read in a fixed and reported order. An edge file declares its own lowest node index (§5.4). A caller
-whose own data is not 0-indexed does not have to renumber it
+One edge per line, `start,end,weight`, comma-delimited, any line ending; a **bulk reference set is
+one such file per graph in a folder**, read in a fixed and reported order. An edge file declares its
+own lowest node index (§5.4). A caller whose own data is not 0-indexed does not have to renumber it
 by hand — every index shifts to 0 once on the way in, and only the run's evolved output graph shifts
 back on the way out (§5.4, §6), though which numbering it shifts back into is one of the two questions
 §5.4 leaves open. Validated
