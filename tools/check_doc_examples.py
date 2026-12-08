@@ -346,18 +346,21 @@ BUILDER_COMBINATIONS = [
     "evolution=generational,scope=global,selection=best,"
     "genome=edge_edit,seed_base_graph=false,fitness=epi_spread,"
     "population_size=12,network_size=20,crossover_rate=0.9,mutation_rate=0.2,"
-    "num_generations=2,gene_length=8,infection_rate=0.5,num_epidemics=2",
+    "num_generations=2,gene_length=8,infection_rate=0.5,num_epidemics=2,"
+    "patient_zero=random",
     # The other route, and the branches that reveal extra fields: steady_state
     # shows `replacement`, random_subset shows `scope_size`, tournament shows
-    # `tournament_size`, and sda replaces `gene_length` with its automaton size
-    # and adds its network limits. Patient zero sweeps are steady-state only.
+    # `tournament_size`, sda replaces `gene_length` with its automaton size
+    # and adds its network limits, and a pinned patient zero shows its node.
+    # Patient zero sweeps are steady-state only.
     "evolution=steady_state,replacement=worst,scope=random_subset,"
     "selection=tournament,genome=sda,fitness=epi_length,"
     "population_size=12,network_size=20,crossover_rate=0.9,mutation_rate=0.2,"
     "num_mating_events=10,scope_size=6,tournament_size=3,"
     "num_states=4,max_resp_len=3,min_edges_per_node=0.5,max_edges_per_node=9,"
     "min_weight_per_node=0.5,max_weight_per_node=9,"
-    "infection_rate=0.5,num_epidemics=2,patient_zero_updates=2",
+    "infection_rate=0.5,num_epidemics=2,patient_zero=node,patient_zero_node=3,"
+    "patient_zero_updates=2",
 ]
 
 
