@@ -454,6 +454,9 @@ pub enum PatientZero {
 const PATIENT_ZERO_FORMS: &str = "a node index such as `patient_zero = 4`, `patient_zero = \"random\"`, \
      `patient_zero = \"from_file\"` or `patient_zero = { sweeps = 2 }`";
 
+const NON_SWEEPING_FORMS: &str = "a node index such as `patient_zero = 4`, \
+     `patient_zero = \"random\"` or `patient_zero = \"from_file\"`";
+
 // By hand rather than `#[serde(untagged)]`, whose one error names no form.
 impl<'de> Deserialize<'de> for PatientZero {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -516,7 +519,7 @@ impl<'de> Visitor<'de> for PatientZeroVisitor {
             Some(count) => Ok(PatientZero::Sweeps(count)),
             None => Err(de::Error::custom(format!(
                 "patient_zero = {{ sweeps = {count} }} must sweep at least once; for a run \
-                 that never sweeps write {PATIENT_ZERO_FORMS}"
+                 that never sweeps write {NON_SWEEPING_FORMS}"
             ))),
         }
     }
@@ -1584,22 +1587,27 @@ num_epidemics  = 30
         }
 
         // `{ sweeps = 2, node = 3 }` is the stray key a derived table parse
-        // would have let through beside a valid one.
-        for (value, names) in [
-            ("\"rand\"", "\"rand\""),
-            ("-1", "-1"),
-            ("1.5", "1.5"),
-            ("{ node = 3 }", "`node`"),
-            ("{ sweeps = 2, node = 3 }", "`node`"),
-            ("{ sweeps = 0 }", "at least once"),
-            ("{}", "empty table"),
+        // would have let through beside a valid one. A count of 0 asked for a
+        // run that never sweeps, so its refusal offers no sweeping form.
+        for (value, names, offers_sweeps) in [
+            ("\"rand\"", "\"rand\"", true),
+            ("-1", "-1", true),
+            ("1.5", "1.5", true),
+            ("{ node = 3 }", "`node`", true),
+            ("{ sweeps = 2, node = 3 }", "`node`", true),
+            ("{ sweeps = 0 }", "at least once", false),
+            ("{}", "empty table", true),
         ] {
             let message = parse(value).expect_err(value).to_string();
             assert!(message.contains(names), "{value}: {message}");
             assert!(message.contains("patient_zero = 4"), "{value}: {message}");
             assert!(message.contains("\"random\""), "{value}: {message}");
             assert!(message.contains("\"from_file\""), "{value}: {message}");
-            assert!(message.contains("{ sweeps = 2 }"), "{value}: {message}");
+            assert_eq!(
+                message.contains("{ sweeps = 2 }"),
+                offers_sweeps,
+                "{value}: {message}"
+            );
         }
     }
 
