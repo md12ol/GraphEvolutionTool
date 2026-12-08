@@ -755,10 +755,9 @@ population, where genome-specific knowledge already lives, and hands it in. This
 signature clean, surfaces bad dimensions at startup rather than mid-run, and makes evolvers
 directly testable from a hand-built population.
 
-**The starting population.** Added 2026-08-17 at the joint meeting — `collab.md` #76; previously
-undocumented. Generation 0 is `population_size` genomes drawn at random, for both representations —
-**except** that when edge-edit has a base graph set (§8's `set_base_graph`), one slot is filled with
-the identity genome instead: every gene `Null`, which expresses to exactly the supplied base graph.
+**The starting population.** Generation 0 is `population_size` genomes drawn at random, for both
+representations, **except** that when edge-edit has a base graph set (§8's `set_base_graph`), one
+slot is filled with the identity genome instead: every gene `Null`, which expresses to exactly the supplied base graph.
 A config switch, `seed_base_graph`, on by default, turns this off, and every slot is then a random
 edit script. Without the identity genome, a seeded run's generation 0 contains nothing near the
 graph the user supplied, and a run can return something worse than its own input if nothing beats
@@ -793,14 +792,7 @@ compute, since a re-rolled epidemic costs more; that is the accepted cost of the
 
 ### 6.1 Scope, selection and replacement
 
-**Amended 2026-08-20 at the joint meeting.** ~~Tournament selection, as an enum ... two draw
-methods, `select(count)` with replacement for generational and `tournament_indices()` without
-replacement for steady-state.~~ That contract had one method answering two questions at once —
-*who breeds* and *who dies* came out of a single draw — which is why `tournament_size` had to size
-a tournament, a replacement pool and a distinctness guarantee simultaneously, and why a scheme with
-no tournament had no way to say how large a pool it wanted.
-
-A breeding event is now **three independent choices**, each its own enum, each one variant plus one
+A breeding event is **three independent choices**, each its own enum, each one variant plus one
 match arm to extend:
 
 | Axis | Question | Variants today |
@@ -815,9 +807,11 @@ shipped strategies are two points in that space:
 - **Generational** is `Global + Tournament{k}`, plus `elite_count`. Replacement does not arise —
   the whole population is rebuilt.
 - **Steady-state** is `RandomSubset{k} + Best + Worst`. "Tournament selection with tournament-local
-  replacement" is what those three decompose into once the draw is a step of its own, and it is the
-  same algorithm as before the split: `d85364f` is +95/−0 with no type touched, and the seeded
-  reproduction tests are byte-identical across it, so the RNG stream is unchanged.
+  replacement" is what those three decompose into once the draw is a step of its own.
+
+Answering *who breeds* and *who dies* from a single draw would make one parameter size a
+tournament, a replacement pool and a distinctness guarantee simultaneously, and would leave a scheme
+with no tournament no way to say how large a pool it wanted.
 
 Ordering is by fitness, ties broken by **lower index**, so an event's outcome depends only on which
 indices were drawn and not on the order the RNG produced them.
@@ -830,13 +824,12 @@ strategy that asks the first.
 **`RandomSubset` draws distinct individuals; `Tournament` samples with replacement.** The
 distinctness is not a stylistic choice — a replacement policy naming "the worst two members" means
 nothing over a multiset. Within a scope, sampling with replacement is the textbook default and
-stands. The consequence for generational is unchanged: two picks can be the same individual, so
+stands. The consequence for generational: two picks can be the same individual, so
 crossover between a genome and its own clone does nothing but mutate. Steady-state cannot self-mate,
 because its scope is drawn distinct.
 
-**The config takes the break rather than defaulting a scope per strategy.** Nothing is published
-yet, and an implied scope is precisely the defect that let one selection parameter size two
-independent things.
+**The config requires a scope rather than defaulting one per strategy.** An implied scope is
+precisely the defect that lets one selection parameter size two independent things.
 
 **Arity is fixed at 2 parents, 2 children, 2 replaced.** What varies is the scope's floor, and it is
 *derived* from the arity — `PARENTS_PER_EVENT + REPLACED_PER_EVENT` — rather than written as a
@@ -851,8 +844,7 @@ stats row, then advance — copy `elite_count` best individuals forward unchange
 remaining slots by selecting parent pairs, recombining by `crossover_rate`, and mutating by §4.
 
 **The reported best is the best of the final population, for both strategies** — not a running
-best carried across generations. Amended 2026-08-09; the previous wording, "track the best", read
-as the latter and never matched either evolver. Generational takes the winner out of the graphs
+best carried across generations. Generational takes the winner out of the graphs
 its last scoring pass already built, so the winner is never re-expressed; steady-state re-expresses
 its winner, having no such vector to hand. Both return the identical graph, since expression is
 deterministic — the difference is cost, not behaviour. Comparison is by total order rather than
@@ -884,20 +876,18 @@ histories share an axis.
 One mate-and-replace event at a time; most of the population persists between events.
 
 **Each event draws a single scope of distinct individuals, selects two parents within it, and
-overwrites two of its members with the children.** Scope-local, not global. Amended 2026-08-20 to
-the three axes of §6.1: what was described here as "a tournament" is `RandomSubset { size }`, and
-the default configuration — `RandomSubset{k} + Best + Worst` — is exactly the tournament-local
-behaviour this section always specified. Everything below holds for that default; a different
-`Selection` or `Replacement` changes only the sentence it names.
+overwrites two of its members with the children.** Scope-local, not global. The default
+configuration, `RandomSubset{k} + Best + Worst` (§6.1), is tournament-local replacement.
+Everything below holds for that default; a different `Selection` or `Replacement` changes only the
+sentence it names.
 
 - **Self-elitist under `Worst` only.** Under `Replacement::Worst` the scope's best is never among the
-  replaced, so the population's best is never discarded and no explicit elitism is needed. ~~This is
-  the guarantee a future policy that can overwrite the scope's best would give up, and it must say so
-  at the variant.~~ **That future policy arrived: `Replacement::Random` (2026-08-25) can overwrite the
-  scope's best, and under `Scope::Global` that is the population's best.** Explicit elitism is what
-  replaces the guarantee for any policy that draws; see below.
+  replaced, so the population's best is never discarded and no explicit elitism is needed.
+  **`Replacement::Random` can overwrite the scope's best, and under `Scope::Global` that is the
+  population's best.** Explicit elitism is what replaces the guarantee for any policy that draws; see
+  below.
 
-**Explicit elitism, agreed 2026-09-13.** Steady-state takes an elitism parameter on its context, the
+**Explicit elitism.** Steady-state takes an elitism parameter on its context, the
 same key regardless of evolver, and it **shields rather than copies**: the top N of the **population**
 cannot be selected for replacement by any policy, ranked over the whole population each event, because
 protecting the scope's top N would guarantee nothing under `Scope::RandomSubset`.
@@ -937,8 +927,7 @@ and cheap for a native objective; for a Python-backed one it means one FFI hop p
 instead of per generation, which makes steady-state a poor fit for Python fitness.
 
 **An individual that is not replaced keeps the fitness it was born with, and that is intended for
-now.** Recorded 2026-08-20 at the joint meeting, which found this section silently doing the
-opposite of what §6.2 argues for. §6.2 rescores elites every generation on the grounds that the new
+now.** It is the opposite of what §6.2 argues for. §6.2 rescores elites every generation on the grounds that the new
 number is a fresh sample of the same individual and that freezing the old one lets a lucky draw
 persist; here nothing but the two new children is ever rescored, so a score can stand for thousands
 of events — and the bias compounds in the worst available direction, since a lucky score makes an
