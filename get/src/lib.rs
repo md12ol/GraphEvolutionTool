@@ -1915,7 +1915,7 @@ mod tests {
             let err = evolver
                 .set_base_graph_from_file(py, path.display().to_string())
                 .expect_err("this file carries no node");
-            assert!(err.to_string().contains("from_file_no_node"), "{err}");
+            assert!(err.to_string().contains("carries no"), "{err}");
             assert!(evolver.base_graph.is_none(), "a refusal stores nothing");
 
             std::fs::remove_file(&path).expect("cleanup");

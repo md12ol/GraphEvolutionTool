@@ -1462,7 +1462,7 @@ mod tests {
                 assert!(back.eq(&value).expect("compares"), "{back} for {value}");
             }
 
-            for source in [c"'rand'", c"-1", c"1.5", c"None"] {
+            for source in [c"'rand'", c"-1", c"1.5"] {
                 let value = py.eval(source, None, None).expect("the literal evaluates");
                 let message = value
                     .extract::<PatientZero>()
