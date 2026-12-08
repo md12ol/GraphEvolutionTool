@@ -1175,8 +1175,8 @@ impl Config {
             return Err(invalid(
                 "patient_zero",
                 "is \"from_file\", but this sda run names no seeded_sda to take a node from; \
-                 name a saved SDA with seeded_sda, pin a node, or write \"random\" for a fresh \
-                 node per epidemic",
+                 name a saved SDA with seeded_sda in a config.toml, pin a node, or write \
+                 \"random\" for a fresh node per epidemic",
             ));
         }
 
