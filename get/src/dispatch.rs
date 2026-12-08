@@ -855,10 +855,15 @@ fn selection(config: &SelectionConfig) -> Selection {
 /// **No seed is mapped** — one master seed reaches `run` and every objective
 /// derives from it.
 fn sir_sample_params(params: &config::SirParams) -> SirSampleParams {
+    // A file's node is not in the config; `objective` sets it after building.
+    let patient_zero = match params.patient_zero {
+        Some(config::PatientZero::Node(node)) => Some(node),
+        Some(config::PatientZero::Random | config::PatientZero::FromFile) | None => None,
+    };
     SirSampleParams {
         epidemic: sir::SirParams {
             infection_rate: params.infection_rate,
-            patient_zero: params.patient_zero,
+            patient_zero,
         },
         num_epidemics: params.num_epidemics,
         min_epidemic_length: params.min_epidemic_length,

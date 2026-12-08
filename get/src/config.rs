@@ -6,6 +6,7 @@
 //! maps them onto the engine's types.
 
 use serde::Deserialize;
+use serde::de::{self, MapAccess, Unexpected, Visitor};
 
 use crate::evolver::steady_state::{MIN_SCOPE_SIZE, PARENTS_PER_EVENT, REPLACED_PER_EVENT};
 use crate::genomes::EdgeEditOperationWeights;
@@ -189,8 +190,9 @@ pub struct EdgeEditGenomeConfig {
     /// Numbered however its own `# min_node_index = N` line says, and the run's
     /// results are written back out in that numbering, so a graph this route
     /// produced reloads unchanged. A result file's evaluation counts become
-    /// the run's prior evaluations, and its patient zero the node the run
-    /// starts under; a pinned `patient_zero` is read in the file's numbering.
+    /// the run's prior evaluations, and its patient zero is the node the run
+    /// starts under when `patient_zero = "from_file"`; a pinned `patient_zero`
+    /// is read in the file's numbering.
     ///
     /// Nested under `[genome]` because it is edge-edit's alone — SDA generates
     /// its graph rather than editing one, and naming this under an SDA
@@ -405,11 +407,11 @@ impl FitnessConfig {
 pub struct SirParams {
     /// Per-edge transmission probability per timestep.
     pub infection_rate: f64,
-    /// Pinned patient zero; omitted draws a fresh node per epidemic. In the
-    /// numbering of the base graph or saved SDA the run starts from when it
-    /// has one, 0-based otherwise.
+    /// Where each epidemic starts. Omitted draws a fresh node per epidemic,
+    /// except beside an input file carrying `# patient_zero`, where it is
+    /// refused rather than guessed.
     #[serde(default)]
-    pub patient_zero: Option<usize>,
+    pub patient_zero: Option<PatientZero>,
     /// Outbreaks averaged per evaluation.
     pub num_epidemics: usize,
     /// Outbreaks shorter than this are re-rolled; 1 disables the re-roll.
@@ -418,6 +420,74 @@ pub struct SirParams {
     /// Attempts before keeping whatever came out.
     #[serde(default = "default_max_epidemic_retries")]
     pub max_epidemic_retries: usize,
+}
+
+/// The forms `patient_zero` is written in, as one parse error names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatientZero {
+    /// `patient_zero = N`: every epidemic starts at node N. In the numbering
+    /// of the base graph or saved SDA the run starts from when it has one,
+    /// 0-based otherwise.
+    Node(usize),
+    /// `patient_zero = "random"`: a fresh node per epidemic, whatever an
+    /// input file carries.
+    Random,
+    /// `patient_zero = "from_file"`: the input file's own `# patient_zero`.
+    FromFile,
+}
+
+const PATIENT_ZERO_FORMS: &str = "a node index such as `patient_zero = 4`, `patient_zero = \"random\"` or \
+     `patient_zero = \"from_file\"`";
+
+// By hand rather than `#[serde(untagged)]`, whose one error names no form.
+impl<'de> Deserialize<'de> for PatientZero {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(PatientZeroVisitor)
+    }
+}
+
+struct PatientZeroVisitor;
+
+impl<'de> Visitor<'de> for PatientZeroVisitor {
+    type Value = PatientZero;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str(PATIENT_ZERO_FORMS)
+    }
+
+    fn visit_i64<E: de::Error>(self, node: i64) -> Result<PatientZero, E> {
+        match u64::try_from(node) {
+            Ok(node) => self.visit_u64(node),
+            Err(_) => Err(E::invalid_value(Unexpected::Signed(node), &self)),
+        }
+    }
+
+    fn visit_u64<E: de::Error>(self, node: u64) -> Result<PatientZero, E> {
+        match usize::try_from(node) {
+            Ok(node) => Ok(PatientZero::Node(node)),
+            Err(_) => Err(E::invalid_value(Unexpected::Unsigned(node), &self)),
+        }
+    }
+
+    fn visit_str<E: de::Error>(self, form: &str) -> Result<PatientZero, E> {
+        match form {
+            "random" => Ok(PatientZero::Random),
+            "from_file" => Ok(PatientZero::FromFile),
+            _ => Err(E::invalid_value(Unexpected::Str(form), &self)),
+        }
+    }
+
+    // An inline table names its form by its key. No form is written as one,
+    // so every key is refused, by name, which the default refusal does not do.
+    fn visit_map<A: MapAccess<'de>>(self, mut table: A) -> Result<PatientZero, A::Error> {
+        let named = match table.next_key::<String>()? {
+            Some(key) => format!("the key `{key}`"),
+            None => "an empty table".to_string(),
+        };
+        Err(de::Error::custom(format!(
+            "patient_zero has no form written as {named}; write {PATIENT_ZERO_FORMS}"
+        )))
+    }
 }
 
 fn default_max_edge_multiplicity() -> u32 {
@@ -1088,7 +1158,7 @@ impl Config {
                 .as_deref()
                 .is_some_and(|named| !named.is_empty()),
         };
-        if let Some(patient_zero) = sir.patient_zero
+        if let Some(PatientZero::Node(patient_zero)) = sir.patient_zero
             && !pin_waits_for_a_file
             && patient_zero >= self.network_size
         {
@@ -1098,6 +1168,16 @@ impl Config {
                     "must be less than network_size ({}), since it is a node index",
                     self.network_size
                 ),
+            ));
+        }
+
+        if sir.patient_zero == Some(PatientZero::FromFile)
+            && !matches!(self.genome, GenomeConfig::EdgeEdit(_))
+        {
+            return Err(invalid(
+                "patient_zero",
+                "is \"from_file\", but an sda genome reads no input file to take a node from; \
+                 pin a node, or write \"random\" for a fresh node per epidemic",
             ));
         }
 
@@ -1383,9 +1463,45 @@ num_epidemics  = 30
             FitnessConfig::EpiLength { sir } => {
                 assert_eq!(sir.min_epidemic_length, 1);
                 assert_eq!(sir.max_epidemic_retries, 9);
-                assert_eq!(sir.patient_zero, Some(4));
+                assert_eq!(sir.patient_zero, Some(PatientZero::Node(4)));
             }
             other => panic!("expected epi_length, got {other:?}"),
+        }
+    }
+
+    /// The deserializer is hand-written, so a form it drops or a stray key it
+    /// lets through is ours to catch; and a refusal names every form, since a
+    /// writer who got one wrong needs to see the others.
+    #[test]
+    fn each_patient_zero_form_parses_and_anything_else_is_refused_naming_them() {
+        let parse = |value: &str| {
+            Config::from_toml_str(&fitness_config_text(&format!(
+                "{SIR_BASE}patient_zero = {value}\n"
+            )))
+        };
+
+        for (value, form) in [
+            ("\"random\"", PatientZero::Random),
+            ("\"from_file\"", PatientZero::FromFile),
+        ] {
+            match parse(value).expect(value).fitness {
+                FitnessConfig::EpiSpread { sir } => assert_eq!(sir.patient_zero, Some(form)),
+                other => panic!("expected epi_spread, got {other:?}"),
+            }
+        }
+
+        for (value, names) in [
+            ("\"rand\"", "\"rand\""),
+            ("-1", "-1"),
+            ("1.5", "1.5"),
+            ("{ node = 3 }", "`node`"),
+            ("{}", "empty table"),
+        ] {
+            let message = parse(value).expect_err(value).to_string();
+            assert!(message.contains(names), "{value}: {message}");
+            assert!(message.contains("patient_zero = 4"), "{value}: {message}");
+            assert!(message.contains("\"random\""), "{value}: {message}");
+            assert!(message.contains("\"from_file\""), "{value}: {message}");
         }
     }
 
@@ -2108,28 +2224,33 @@ num_epidemics  = 30
     }
 
     #[test]
-    fn an_sda_patient_zero_outside_the_network_is_rejected() {
+    fn an_sda_patient_zero_outside_the_network_or_from_a_file_is_rejected() {
         // The fixture's network_size is 100, so 100 is one past the last node.
-        // With no saved SDA, nodes are numbered from 0.
-        let sda_with = |genome_extra: &str, node: usize| {
+        // With no saved SDA, nodes are numbered from 0 and no file could
+        // supply a node.
+        let sda_with = |genome_extra: &str, value: &str| {
             Config::from_toml_str(&format!(
-                "{}patient_zero = {node}\n",
+                "{}patient_zero = {value}\n",
                 sda_config_text(genome_extra)
             ))
             .expect("the fixture parses")
         };
-        assert_eq!(validation_field(&sda_with("", 100)), "patient_zero");
+        assert_eq!(validation_field(&sda_with("", "100")), "patient_zero");
         assert_eq!(
-            validation_field(&sda_with("\nseeded_sda = \"\"", 100)),
+            validation_field(&sda_with("\nseeded_sda = \"\"", "100")),
             "patient_zero"
         );
-        sda_with("", 99)
+        assert_eq!(
+            validation_field(&sda_with("", "\"from_file\"")),
+            "patient_zero"
+        );
+        sda_with("", "99")
             .validate()
             .expect("the last node is a legal patient zero");
 
         // A pin waits for the file that decides its numbering: a saved SDA, or
         // an edge-edit base graph.
-        sda_with("\nseeded_sda = \"seed.txt\"", 100)
+        sda_with("\nseeded_sda = \"seed.txt\"", "100")
             .validate()
             .expect("a 1-indexed saved SDA of 100 nodes has a node 100");
         config_with_fitness(&format!("{SIR_BASE}patient_zero = 100\n"))

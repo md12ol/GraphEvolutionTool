@@ -61,13 +61,15 @@ and includes exactly one node-count header and one numbering line. Lines beginni
     appears in none, and a file whose node 0 has no edges reads exactly like a 1-based one. A file
     missing either is an error naming the line to add.</li>
   <li>An optional <code># patient_zero = N</code> header names the node a run's epidemics started from,
-    in the same numbering as the rows. A run with a pinned <code>patient_zero</code> writes one with its
+    in the same numbering as the rows. A run whose epidemics all start at one node writes one with its
     best individual, and <code>result.patient_zero</code> holds the same node; a run that draws a fresh
     node per epidemic writes none. A malformed or repeated one, or one outside the file's own nodes, is
-    an error. Loaded as a base graph or a <a href="#saved-sda">saved SDA</a>, the file's node is the
-    one the new run's epidemics start from; a config that pins a different <code>patient_zero</code>
-    is refused, naming both. A pinned <code>patient_zero</code> is always read in that file's own
-    numbering.</li>
+    an error. Loaded as a base graph, the file's node is used only when the config says
+    <code>patient_zero = "from_file"</code>, which is refused for a file without one. Beside a
+    base-graph or <a href="#saved-sda">saved SDA</a> file carrying one, a <code>patient_zero</code>
+    left unset is refused, naming <code>"from_file"</code> and <code>"random"</code>; a pin naming
+    a different node is used, with a warning naming both. A pinned <code>patient_zero</code> is
+    always read in that file's own numbering.</li>
   <li>A result file GET writes also carries <code># evaluations = N</code>, what its run scored, and
     <code># prior_evaluations = N</code>, what the runs before it scored. Loaded as a base graph or a
     saved SDA, the two add up to the new run's <code>prior_evaluations</code>, while its
@@ -96,7 +98,9 @@ base_graph = "base_graph.csv"</code></pre>
   <code>set_base_graph_from_file</code> instead for a dynamically chosen file or a configuration
   assembled as Python objects. A later setter call replaces the base graph a config named, and its
   numbering, patient zero and evaluation count with it; <code>set_base_graph</code>, given a list
-  rather than a file, hands on neither a node nor a count.
+  rather than a file, hands on neither a node nor a count, so it is refused under
+  <code>patient_zero = "from_file"</code>. With that setting and no file at all, the run is refused
+  when it starts.
 </p>
 
 <h2 id="saved-sda">Start an SDA Run from a Saved SDA</h2>

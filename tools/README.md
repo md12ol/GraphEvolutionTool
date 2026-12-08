@@ -69,9 +69,9 @@ python3 tools/graph_to_png.py best_individual.txt out/win.png  # -> out/win.png
 One required argument, the graph file; an optional second says where the image
 goes, defaulting to the input path with a `.png` extension.
 
-A file carrying `# patient_zero = N`, which a run with a pinned patient zero
-writes with its best individual, has that node drawn in red with a dark ring. A
-file without the line draws every node alike.
+A file carrying `# patient_zero = N`, which a run whose epidemics all start at
+one node writes with its best individual, has that node drawn in red with a
+dark ring. A file without the line draws every node alike.
 
 Standard library only, like everything else here: the PNG is encoded with
 `zlib` and the layout is a plain force-directed one, so there is no matplotlib

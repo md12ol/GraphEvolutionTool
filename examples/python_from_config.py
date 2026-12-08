@@ -45,7 +45,9 @@ N_RUNS = 2
 # from an empty one. Any file will do as long as it carries a `# nodes = N`
 # header and a `# min_node_index = N` line saying where its own numbering
 # starts; results come back in that numbering. `examples/base_graph.csv` is a
-# small ring, numbered from 1.
+# small ring, numbered from 1. A result file that also carries a
+# `# patient_zero` line is refused under a config that leaves patient_zero
+# unset, as the default one does: set it to "from_file", "random" or a node.
 BASE_GRAPH = None  # e.g. os.path.join(os.path.dirname(__file__), "base_graph.csv")
 
 

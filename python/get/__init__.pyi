@@ -5,7 +5,7 @@ Type annotations here are written by hand and survive regeneration; everything
 else comes from the built module.
 """
 
-from typing import Callable
+from typing import Callable, Literal
 
 __all__ = ['GraphEvolver', 'Config', 'EvolutionConfig', 'ReplacementConfig', 'ScopeConfig', 'SelectionConfig', 'CrossoverConfig', 'EdgeEditMutationConfig', 'SdaMutationConfig', 'GenomeConfig', 'FitnessConfig', 'SirParams', 'OperationWeights', 'RunResult', 'GenerationStats']
 
@@ -110,8 +110,9 @@ class GraphEvolver:
         `(2, 5)` and `(5, 2)` are one undirected edge.
 
         A list records no earlier run, so it replaces the evaluation count and
-        the patient zero a base-graph file handed on. A pinned `patient_zero`
-        is read in this list's numbering, and one outside it is refused.
+        the patient zero a base-graph file handed on, and a config saying
+        `patient_zero = "from_file"` refuses it. A pinned `patient_zero` is read
+        in this list's numbering, and one outside it is refused.
         """
         ...
     def set_base_graph_from_file(self, path: str) -> None:
@@ -134,10 +135,11 @@ class GraphEvolver:
         **A result file hands on its evaluations and its patient zero.** Its
         `# evaluations` and `# prior_evaluations` lines add up to every later
         run's `prior_evaluations`, while `evaluations` stays each run's own
-        count; a file without them hands on 0. A file carrying
-        `# patient_zero` starts every later run under that node. A pinned
-        `patient_zero` is read in the file's numbering, and one that names a
-        different node is refused.
+        count; a file without them hands on 0. Its `# patient_zero` is used
+        only under `patient_zero = "from_file"`, which refuses a file without
+        one; left unset beside a file carrying one, `patient_zero` is refused.
+        A pinned `patient_zero` is read in the file's numbering, and one naming
+        a different node from the file's is used with a `UserWarning`.
         """
         ...
     def set_fitness_function(self, callable: Callable[..., float], direction: str) -> None:
@@ -608,7 +610,7 @@ class SirParams:
     Nothing is range-checked here; every field is checked when the config is
     handed to an evolver.
     """
-    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
+    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
         ...
     @property
     def infection_rate(self) -> float:
@@ -627,9 +629,12 @@ class SirParams:
         """Outbreaks averaged per evaluation."""
         ...
     @property
-    def patient_zero(self) -> int | None:
-        """Pinned patient zero; left unset, a fresh node is drawn per epidemic. In
-        the base graph's numbering when the run has one, 0-based otherwise.
+    def patient_zero(self) -> int | Literal['random', 'from_file'] | None:
+        """Where each epidemic starts. A node index pins it, in the base graph's
+        numbering when the run has one and 0-based otherwise; `"random"` draws
+        a fresh node per epidemic; `"from_file"` takes the base-graph file's own
+        `# patient_zero`. Left unset it draws a fresh node, except beside a
+        base-graph file carrying `# patient_zero`, which is refused when loaded.
         """
         ...
 

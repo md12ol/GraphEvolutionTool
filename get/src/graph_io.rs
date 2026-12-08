@@ -339,6 +339,15 @@ pub enum LoadWarning {
     },
     /// The file held no edges. The graph is empty.
     EmptyFile,
+    /// The config pins a patient zero other than the file's own
+    /// `# patient_zero`. The pin is used, so the file's graph is scored under
+    /// a node it was not evolved under. Both are in the file's numbering.
+    PatientZeroOverridden {
+        /// The config's `patient_zero`.
+        pinned: usize,
+        /// The file's `# patient_zero`.
+        file: usize,
+    },
 }
 
 impl std::fmt::Display for LoadWarning {
@@ -363,6 +372,12 @@ impl std::fmt::Display for LoadWarning {
                 write!(f, " has weight 0, which is no edge at all; kept as given")
             }
             LoadWarning::EmptyFile => write!(f, "holds no edges; the graph will be empty"),
+            LoadWarning::PatientZeroOverridden { pinned, file } => write!(
+                f,
+                "carries `# patient_zero = {file}`, but the config pins patient_zero = \
+                 {pinned}, so every epidemic starts at {pinned}; write patient_zero = \
+                 \"from_file\" to keep the file's node"
+            ),
         }
     }
 }

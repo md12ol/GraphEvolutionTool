@@ -310,8 +310,11 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
             nicety, and it dominates run time, since the simulations run sequentially within one
             evaluation.</td></tr>
     <tr><td><code>patient_zero</code></td><td><i>unset</i></td>
-        <td>Pin the seed node, or leave unset for a fresh one per epidemic. Read in the numbering of
-            the base graph or saved SDA the run starts from, when it has one.</td></tr>
+        <td>A node index pins the seed node, read in the numbering of the base graph or saved SDA
+            the run starts from, when it has one. <code>"random"</code> draws a fresh one per
+            epidemic, as leaving it unset does. <code>"from_file"</code> takes the base-graph file's
+            own <code># patient_zero</code>; beside a file carrying one, leaving this unset is
+            refused. The full rules are in <a href="configuration.html">Configuration</a>.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Re-roll threshold; <code>1</code> disables.</td></tr>
     <tr><td><code>max_epidemic_retries</code></td><td><code>5</code></td>
@@ -511,8 +514,10 @@ best.save_config(".")                 # writes one shared config.toml</code></pr
   reads. So the winner of one run feeds straight into the next as a base graph, which is what makes
   <a href="pipeline.html#genomes">stacking SDA into edge-edit</a> a two-line operation, and the
   loader reads the numbering from the file's own <code># min_node_index = K</code> line. The next
-  run starts under the file's <code># patient_zero</code>, when it has one, and reports the file's
-  two counts, added, as its <code>prior_evaluations</code>.
+  run reports the file's two counts, added, as its <code>prior_evaluations</code>. A file carrying
+  <code># patient_zero</code> asks the next run to say what to do with it:
+  <code>patient_zero = "from_file"</code> starts under that node, <code>"random"</code> or a pin
+  sets it aside, and leaving the key unset is refused.
 </div>
 
 <h2>Interpreting Runs Scientifically</h2>
