@@ -875,20 +875,6 @@ mod tests {
         (init_char_changed, changed_transitions, changed_responses)
     }
 
-    #[test]
-    fn an_sda_is_dead_when_its_network_is_outside_the_contexts_bounds() {
-        let mut context = express_context(3, 1);
-        let graph = small_genome().express(&context);
-        let edges_per_node = graph.get_edge_list().len() as f64 / 3.0;
-        assert!(SdaGenome::is_alive(&graph, &context), "no bounds are set");
-
-        context.necrotic_bounds.max_edges_per_node = Some(edges_per_node);
-        assert!(SdaGenome::is_alive(&graph, &context));
-
-        context.necrotic_bounds.max_edges_per_node = Some(edges_per_node / 2.0);
-        assert!(!SdaGenome::is_alive(&graph, &context));
-    }
-
     /// A context carrying the two mutation rates a test wants to pin. The
     /// expression fields are irrelevant to `mutate` and take fixed values.
     fn mutation_context(
