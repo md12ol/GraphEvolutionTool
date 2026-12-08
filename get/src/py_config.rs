@@ -1056,7 +1056,7 @@ mod tests {
 
     use crate::config::{
         Config, CrossoverConfig, EdgeEditGenomeConfig, EdgeEditMutationConfig, EvolutionConfig,
-        FitnessConfig, GenomeConfig, ReplacementConfig, ScopeConfig, SdaGenomeConfig,
+        FitnessConfig, GenomeConfig, PatientZero, ReplacementConfig, ScopeConfig, SdaGenomeConfig,
         SdaMutationConfig, SelectionConfig, SirParams,
     };
     use crate::genomes::EdgeEditOperationWeights;
@@ -1208,7 +1208,7 @@ mod tests {
         sir: &SirParams,
         infection_rate: f64,
         num_epidemics: usize,
-        patient_zero: Option<usize>,
+        patient_zero: Option<PatientZero>,
         min_epidemic_length: usize,
         max_epidemic_retries: usize,
     ) {
@@ -1312,7 +1312,9 @@ mod tests {
         let mut config = mirror();
         config.fitness = PyFitnessConfig::EpiLength { sir: sir.clone() };
         match round_trip(&config).fitness {
-            FitnessConfig::EpiLength { sir } => assert_sir(&sir, 0.05, 30, Some(7), 1, 9),
+            FitnessConfig::EpiLength { sir } => {
+                assert_sir(&sir, 0.05, 30, Some(PatientZero::Node(7)), 1, 9)
+            }
             other => panic!("expected epi_length, got {other:?}"),
         }
 
@@ -1325,7 +1327,7 @@ mod tests {
                 sir,
                 target_profile,
             } => {
-                assert_sir(&sir, 0.05, 30, Some(7), 1, 9);
+                assert_sir(&sir, 0.05, 30, Some(PatientZero::Node(7)), 1, 9);
                 assert_eq!(target_profile, vec![0.0, 2.5, 7.0, 1.25]);
             }
             other => panic!("expected epi_prof_match, got {other:?}"),

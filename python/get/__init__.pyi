@@ -110,8 +110,9 @@ class GraphEvolver:
         `(2, 5)` and `(5, 2)` are one undirected edge.
 
         A list records no earlier run, so it replaces the evaluation count and
-        the patient zero a base-graph file handed on. A pinned `patient_zero`
-        is read in this list's numbering, and one outside it is refused.
+        the patient zero a base-graph file handed on, and a config saying
+        `patient_zero = "from_file"` refuses it. A pinned `patient_zero` is read
+        in this list's numbering, and one outside it is refused.
         """
         ...
     def set_base_graph_from_file(self, path: str) -> None:
@@ -134,10 +135,11 @@ class GraphEvolver:
         **A result file hands on its evaluations and its patient zero.** Its
         `# evaluations` and `# prior_evaluations` lines add up to every later
         run's `prior_evaluations`, while `evaluations` stays each run's own
-        count; a file without them hands on 0. A file carrying
-        `# patient_zero` starts every later run under that node. A pinned
-        `patient_zero` is read in the file's numbering, and one that names a
-        different node is refused.
+        count; a file without them hands on 0. Its `# patient_zero` is used
+        only under `patient_zero = "from_file"`, which refuses a file without
+        one; left unset beside a file carrying one, `patient_zero` is refused.
+        A pinned `patient_zero` is read in the file's numbering, and one naming
+        a different node from the file's is used with a `UserWarning`.
         """
         ...
     def set_fitness_function(self, callable: Callable[..., float], direction: str) -> None:

@@ -36,7 +36,7 @@ pub mod py_result;
 pub mod sir;
 pub mod stats;
 
-use crate::config::{Config, ConfigError, FitnessConfig, GenomeConfig, SirParams};
+use crate::config::{Config, ConfigError, FitnessConfig, GenomeConfig, PatientZero, SirParams};
 use crate::evolver::GenerationStats;
 use crate::fitness::{Direction, PyFitness};
 use crate::graph::Graph;
@@ -135,7 +135,7 @@ fn config_base_graph(
 
     emit_load_warnings_maybe(py, &loaded.source, &loaded.warnings)?;
 
-    Ok(Some(base_graph_from_file(&loaded, config)?))
+    Ok(Some(base_graph_from_file(py, &loaded, config)?))
 }
 
 /// A base graph ready to install, with what its file hands on from the run
@@ -155,9 +155,13 @@ struct BaseGraph {
 /// Build a loaded base-graph file into the graph a run edits, carrying the
 /// evaluation count and the patient zero the file hands on.
 ///
-/// Refuses a config whose pinned `patient_zero` is outside the file's
-/// numbering or names a different node from the file's.
-fn base_graph_from_file(loaded: &graph_io::EdgeFile, config: &Config) -> PyResult<BaseGraph> {
+/// Refuses what [`starting_patient_zero`] refuses for this file, and warns
+/// when a pinned `patient_zero` overrides the file's own node.
+fn base_graph_from_file(
+    py: Option<Python<'_>>,
+    loaded: &graph_io::EdgeFile,
+    config: &Config,
+) -> PyResult<BaseGraph> {
     // The loader refuses a header above `network_size`, so below it is what
     // lands here, and a file the writer believes is 200 nodes but which says
     // 180 would otherwise load as 200 padded with isolated nodes nobody asked
@@ -178,11 +182,22 @@ fn base_graph_from_file(loaded: &graph_io::EdgeFile, config: &Config) -> PyResul
         )));
     };
 
-    let file_patient_zero = loaded
-        .patient_zero
-        .map(|node| (node, loaded.source.as_str()));
-    starting_patient_zero(config, Some(loaded.min_node_index), file_patient_zero)
+    let input = InputGraph::File {
+        source: &loaded.source,
+        patient_zero: loaded.patient_zero,
+    };
+    let starting = starting_patient_zero(config, Some(loaded.min_node_index), input)
         .map_err(PyValueError::new_err)?;
+
+    if let (Some(start), Some(file_node)) = (starting, loaded.patient_zero)
+        && start != file_node
+    {
+        let overridden = LoadWarning::PatientZeroOverridden {
+            pinned: node_out(start, Some(loaded.min_node_index)),
+            file: node_out(file_node, Some(loaded.min_node_index)),
+        };
+        emit_load_warnings_maybe(py, &loaded.source, &[overridden])?;
+    }
 
     let mut graph = Graph::new(config.network_size, config.max_edge_multiplicity);
     graph.set_edges(&loaded.edges);
@@ -194,26 +209,95 @@ fn base_graph_from_file(loaded: &graph_io::EdgeFile, config: &Config) -> PyResul
     })
 }
 
+/// The graph a run starts from, as far as its patient zero is concerned.
+#[derive(Debug, Clone, Copy)]
+enum InputGraph<'a> {
+    /// No base graph: the run starts from the empty graph, or generates its own.
+    Absent,
+    /// A list handed to `set_base_graph`, which carries no node.
+    List,
+    /// A file, with its name for a message and its `# patient_zero` in the
+    /// engine's numbering.
+    File {
+        source: &'a str,
+        patient_zero: Option<usize>,
+    },
+}
+
 /// The node a run's epidemics start from, in the engine's numbering. `None`
 /// when each epidemic draws its own, or when the objective runs none.
 ///
-/// A pinned `patient_zero` is read in the base graph's numbering when there is
-/// one, `min_node_index`, and 0-based otherwise. `file` is a base-graph file's
-/// own node, in the engine's numbering, with the file's name for a message: it
-/// is the start when nothing is pinned, and a pin naming any other node is
-/// refused, since the file's graph was evolved under the file's node.
+/// `min_node_index` is the base graph's numbering, which a pin is read in;
+/// `None` reads it 0-based. The input file's node is used only when the config
+/// says `"from_file"`, and an omitted `patient_zero` beside a file that
+/// carries one is refused rather than resolved either way.
 fn starting_patient_zero(
     config: &Config,
     min_node_index: Option<i64>,
-    file: Option<(usize, &str)>,
+    input: InputGraph<'_>,
 ) -> Result<Option<usize>, String> {
     let Some(sir) = sir_params(&config.fitness) else {
         return Ok(None);
     };
-    let Some(pinned) = sir.patient_zero else {
-        return Ok(file.map(|(node, _)| node));
-    };
 
+    match sir.patient_zero {
+        Some(PatientZero::Node(pinned)) => pinned_patient_zero(config, min_node_index, pinned),
+        Some(PatientZero::Random) => Ok(None),
+        Some(PatientZero::FromFile) => file_patient_zero(input).map(Some),
+        None => {
+            if let InputGraph::File {
+                source,
+                patient_zero: Some(node),
+            } = input
+            {
+                return Err(format!(
+                    "`{source}` carries `# patient_zero = {}`, but patient_zero is not set; \
+                     write patient_zero = \"from_file\" to keep that node, or \
+                     patient_zero = \"random\" for a fresh node per epidemic",
+                    node_out(node, min_node_index),
+                ));
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// The input file's own node, for `patient_zero = "from_file"`, refused when
+/// there is none to take.
+fn file_patient_zero(input: InputGraph<'_>) -> Result<usize, String> {
+    match input {
+        InputGraph::File {
+            patient_zero: Some(node),
+            ..
+        } => Ok(node),
+        InputGraph::File {
+            source,
+            patient_zero: None,
+        } => Err(format!(
+            "patient_zero is \"from_file\", but `{source}` carries no `# patient_zero` line; \
+             pin a node, or write patient_zero = \"random\" for a fresh node per epidemic"
+        )),
+        InputGraph::List => Err(
+            "patient_zero is \"from_file\", but a base graph given as a list carries no node; \
+             load a result file with set_base_graph_from_file, pin a node, or write \
+             patient_zero = \"random\""
+                .to_string(),
+        ),
+        InputGraph::Absent => Err(
+            "patient_zero is \"from_file\", but the run has no input file to take a node from; \
+             name one with base_graph, or load one with set_base_graph_from_file before run"
+                .to_string(),
+        ),
+    }
+}
+
+/// A pinned `patient_zero` in the engine's numbering, refused outside the
+/// base graph's numbering, or outside `0..network_size` with none.
+fn pinned_patient_zero(
+    config: &Config,
+    min_node_index: Option<i64>,
+    pinned: usize,
+) -> Result<Option<usize>, String> {
     let lowest = min_node_index.unwrap_or(0);
     let highest = lowest + config.network_size as i64 - 1;
     let in_range = match i64::try_from(pinned) {
@@ -235,19 +319,7 @@ fn starting_patient_zero(
     }
 
     // The range check above keeps this non-negative.
-    let node = (pinned as i64 - lowest) as usize;
-    if let Some((file_node, source)) = file
-        && file_node != node
-    {
-        return Err(format!(
-            "patient_zero is pinned to {pinned}, but `{source}` carries `# patient_zero = {}`; \
-             a run started from a result file starts under that file's patient zero, so pin \
-             the same node or leave patient_zero unset",
-            file_node as i64 + lowest,
-        ));
-    }
-
-    Ok(Some(node))
+    Ok(Some((pinned as i64 - lowest) as usize))
 }
 
 /// Python-facing entry point to the graph-evolution engine.
@@ -277,7 +349,7 @@ pub struct GraphEvolver {
     /// with no base graph, or one that came from a list.
     prior_evaluations: usize,
     /// A base-graph file's `# patient_zero`, in the engine's numbering: the
-    /// node every run starts under unless the config pins the same one.
+    /// node every run starts under when the config says `"from_file"`.
     base_patient_zero: Option<usize>,
     /// The TOML document `config` was parsed from — the run's provenance
     /// record, written alongside its results.
@@ -431,8 +503,9 @@ impl GraphEvolver {
     /// `(2, 5)` and `(5, 2)` are one undirected edge.
     ///
     /// A list records no earlier run, so it replaces the evaluation count and
-    /// the patient zero a base-graph file handed on. A pinned `patient_zero`
-    /// is read in this list's numbering, and one outside it is refused.
+    /// the patient zero a base-graph file handed on, and a config saying
+    /// `patient_zero = "from_file"` refuses it. A pinned `patient_zero` is read
+    /// in this list's numbering, and one outside it is refused.
     #[pyo3(signature = (num_nodes, edges, min_node_index = 0))]
     fn set_base_graph(
         &mut self,
@@ -505,7 +578,7 @@ impl GraphEvolver {
             }
         }
 
-        starting_patient_zero(&self.config, Some(min_node_index), None)
+        starting_patient_zero(&self.config, Some(min_node_index), InputGraph::List)
             .map_err(PyValueError::new_err)?;
 
         // Repeats are collapsed before building: `set_edge` writes each edge in
@@ -555,10 +628,11 @@ impl GraphEvolver {
     /// **A result file hands on its evaluations and its patient zero.** Its
     /// `# evaluations` and `# prior_evaluations` lines add up to every later
     /// run's `prior_evaluations`, while `evaluations` stays each run's own
-    /// count; a file without them hands on 0. A file carrying
-    /// `# patient_zero` starts every later run under that node. A pinned
-    /// `patient_zero` is read in the file's numbering, and one that names a
-    /// different node is refused.
+    /// count; a file without them hands on 0. Its `# patient_zero` is used
+    /// only under `patient_zero = "from_file"`, which refuses a file without
+    /// one; left unset beside a file carrying one, `patient_zero` is refused.
+    /// A pinned `patient_zero` is read in the file's numbering, and one naming
+    /// a different node from the file's is used with a `UserWarning`.
     fn set_base_graph_from_file(&mut self, py: Python<'_>, path: String) -> PyResult<()> {
         if !matches!(self.config.genome, GenomeConfig::EdgeEdit(_)) {
             return Err(PyValueError::new_err(
@@ -576,7 +650,7 @@ impl GraphEvolver {
 
         emit_load_warnings(py, &loaded.source, &loaded.warnings)?;
 
-        let base = base_graph_from_file(&loaded, &self.config)?;
+        let base = base_graph_from_file(Some(py), &loaded, &self.config)?;
         self.install_base_graph(base);
         Ok(())
     }
@@ -738,9 +812,19 @@ impl GraphEvolver {
     }
 
     /// [`starting_patient_zero`] for the base graph this evolver holds.
+    ///
+    /// A list is refused or accepted where it is set, so a held base graph is
+    /// read as a file here; `"from_file"` with none at all is refused here,
+    /// the first point at which no file can still arrive.
     pub(crate) fn starting_patient_zero(&self) -> PyResult<Option<usize>> {
-        let file = self.base_patient_zero.map(|node| (node, "the base graph"));
-        starting_patient_zero(&self.config, self.min_node_index, file)
+        let input = match self.base_graph {
+            Some(_) => InputGraph::File {
+                source: "the base graph",
+                patient_zero: self.base_patient_zero,
+            },
+            None => InputGraph::Absent,
+        };
+        starting_patient_zero(&self.config, self.min_node_index, input)
             .map_err(PyValueError::new_err)
     }
 }
@@ -1643,7 +1727,7 @@ mod tests {
 
     /// Two stages chained through a result file and nothing else: an SDA run
     /// with a pinned patient zero, then an edge-edit run naming its output as
-    /// the base graph and pinning nothing.
+    /// the base graph under each `patient_zero` form.
     #[test]
     fn an_sda_result_file_hands_its_patient_zero_and_count_to_an_edge_edit_run() {
         let stage_one = folder_holding(
@@ -1681,11 +1765,14 @@ mod tests {
             summary
         };
 
-        let unpinned = run(&stage_two("handoff_stage_two", ""));
-        assert_eq!(unpinned.patient_zero, Some(3), "the file's node, recorded");
-        assert_eq!(unpinned.prior_evaluations, first.evaluations);
+        let from_file = run(&stage_two(
+            "handoff_stage_two",
+            "patient_zero = \"from_file\"\n",
+        ));
+        assert_eq!(from_file.patient_zero, Some(3), "the file's node, recorded");
+        assert_eq!(from_file.prior_evaluations, first.evaluations);
         assert_eq!(
-            unpinned.evaluations,
+            from_file.evaluations,
             10 * (5 + 1),
             "ten individuals scored at the start and in each of five generations, none of the file's"
         );
@@ -1693,16 +1780,42 @@ mod tests {
         // Evolving under the file's node is indistinguishable from pinning it:
         // the same seed then replays every epidemic.
         let pinned = run(&stage_two("handoff_stage_two_pinned", "patient_zero = 3\n"));
-        assert_eq!(pinned.best_fitness, unpinned.best_fitness);
-        assert_eq!(pinned.best_edges, unpinned.best_edges);
+        assert_eq!(pinned.best_fitness, from_file.best_fitness);
+        assert_eq!(pinned.best_edges, from_file.best_edges);
 
-        let refused = stage_two("handoff_stage_two_refused", "patient_zero = 4\n");
-        let message = match run_many_from_toml(refused.to_str().expect("utf-8 path"), 9, 1) {
-            Ok(_) => panic!("a pin naming another node than the file's is refused"),
+        let random = run(&stage_two(
+            "handoff_stage_two_random",
+            "patient_zero = \"random\"\n",
+        ));
+        assert_eq!(random.patient_zero, None, "the file's node is dropped");
+
+        // Omitted beside a node-bearing file is refused rather than guessed,
+        // naming the forms that settle it.
+        let omitted = stage_two("handoff_stage_two_omitted", "");
+        let message = match run_many_from_toml(omitted.to_str().expect("utf-8 path"), 9, 1) {
+            Ok(_) => panic!("an omitted patient_zero beside a file carrying one is refused"),
             Err(message) => message,
         };
-        assert!(message.contains("pinned to 4"), "{message}");
         assert!(message.contains("# patient_zero = 3"), "{message}");
+        assert!(message.contains("\"from_file\""), "{message}");
+        assert!(message.contains("\"random\""), "{message}");
+
+        // A pin naming another node is honoured, and says so.
+        let differing = stage_two("handoff_stage_two_differing", "patient_zero = 4\n");
+        Python::attach(|py| {
+            let messages = warnings_from(py, || {
+                GraphEvolver::new(py, differing.display().to_string())
+                    .expect("a pin naming another node than the file's is honoured");
+            });
+            assert!(
+                messages
+                    .iter()
+                    .any(|message| message.contains("# patient_zero = 3")
+                        && message.contains("patient_zero = 4")),
+                "{messages:?}"
+            );
+        });
+        assert_eq!(run(&differing).patient_zero, Some(4));
     }
 
     #[test]
@@ -1777,6 +1890,35 @@ mod tests {
                 assert!(evolver.base_graph.is_none());
                 assert_eq!(evolver.min_node_index, None);
             }
+        });
+    }
+
+    /// `"from_file"` with nothing to take a node from would otherwise run
+    /// random and record no node, which reads as the file's node lost.
+    #[test]
+    fn from_file_is_refused_by_every_input_that_carries_no_node() {
+        Python::attach(|py| {
+            let mut evolver = evolver_with(&format!("{SIR_FITNESS}patient_zero = \"from_file\"\n"));
+
+            let err = evolver
+                .run(py, 1, 1, Some(1))
+                .map(|_| ())
+                .expect_err("no input file has been loaded");
+            assert!(err.to_string().contains("no input file"), "{err}");
+
+            let err = evolver
+                .set_base_graph(py, 8, vec![(0, 1, 1)], 0)
+                .expect_err("a list carries no node");
+            assert!(err.to_string().contains("as a list"), "{err}");
+
+            let path = file_holding("from_file_no_node", "0,1,1\n# min_node_index = 0\n");
+            let err = evolver
+                .set_base_graph_from_file(py, path.display().to_string())
+                .expect_err("this file carries no node");
+            assert!(err.to_string().contains("from_file_no_node"), "{err}");
+            assert!(evolver.base_graph.is_none(), "a refusal stores nothing");
+
+            std::fs::remove_file(&path).expect("cleanup");
         });
     }
 
