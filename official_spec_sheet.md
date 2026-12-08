@@ -434,15 +434,7 @@ transmitting. So an outbreak that infects nobody beyond patient zero has `length
 `spread = 1`, and `profile = [1, 0]`; a 6-node path burning through at `infection_rate = 1.0` has
 `length = 6`, `spread = 6`, and `profile = [1, 1, 1, 1, 1, 1, 0]`.
 
-> **Amended 2026-08-04 — Michael & James.** This previously read `length = 0` for a lone patient
-> zero and specified no trailing zero. The behaviour above is the intended one: the simulator
-> increments the length on the burnout pass and writes a terminating zero into the profile.
-> `spread` is unchanged. Consequently `length` is one
-> higher than `profile.len() - 1` under the old convention, and `epi_prof_match` compares against a
-> profile one element longer. `get/src/sir.rs` was built to the old wording and is corrected by its
-> own issue.
-
-**Short epidemics are re-rolled.** Agreed 2026-08-04. An outbreak that burns out in fewer than
+**Short epidemics are re-rolled.** An outbreak that burns out in fewer than
 `min_epidemic_length` timesteps is discarded and re-simulated, up to `max_epidemic_retries` attempts;
 whatever the final attempt produces is kept regardless. Both are config fields, defaulting to
 `max_epidemic_retries = 5` and `min_epidemic_length = 3`.
@@ -505,7 +497,7 @@ do run in parallel.
 
 Each direction is fixed by the objective and is never configurable — see §5.
 
-**`epi_prof_match` RMSE when the lengths differ.** Agreed 2026-08-04.
+**`epi_prof_match` RMSE when the lengths differ.**
 The target and the run will usually be different lengths, and the rule is fixed by the **target**:
 
 - iterate `0 .. target.len()`, never the run's length;
@@ -572,7 +564,7 @@ under one seed.
 
 This is inherent to combining incremental scoring with a stochastic objective: the alternatives
 (rescoring the population periodically, or freezing the seed across a generation-equivalent) each
-trade it for a different distortion rather than removing it. Accepted 2026-07-31. **Prefer
+trade it for a different distortion rather than removing it. **Prefer
 generational when the objective is stochastic and the comparison needs to be fair.**
 
 `patient_zero` may be pinned by the user, and must be a real node — validated against
@@ -595,8 +587,7 @@ where developer speed matters more than run time.
 
 ### 5.3 Four ways in, and a user objective never enters the config
 
-**Added 2026-08-09 at the joint meeting** — `collab.md` #21. **Widened to four routes 2026-08-17 at
-the joint meeting** — `collab.md` #66. All four are supported and none is a fallback for another.
+All four are supported and none is a fallback for another.
 
 | | Route | For |
 |---|---|---|
@@ -612,7 +603,7 @@ serves them exactly. A researcher writing one objective for one paper is differe
 not a failure mode for them, it is *better* than depending on it as a library — a frozen fork is a
 reproducible artifact, the exact code behind a paper's published numbers, where depending on GET as
 a library makes results depend on whichever version happened to be installed. Both users are
-designed for; the sheet previously implied only the first.
+designed for.
 
 **Distribution: both registries, and a release is not complete until both are published.** GET is
 distributed as a PyPI wheel (§8) and as a crates.io crate named `graph-evolution-tool`. `get` is
@@ -620,11 +611,8 @@ unavailable on both registries (taken on crates.io since 2024-03-14, blocked out
 both share one name; the crate keeps `[lib] name = "get"` so `use get::` is unaffected and so
 `import get` does not break.
 
-**Amended 2026-09-13.** ~~**Staged alongside the PyPI release**, after route-4 functionality, its
-tests and its documentation land — not published ahead of them.~~ The requirement to publish both
-applies **from 1.0 onward**; `v0.9.0` shipped to PyPI alone and the crate has never been published,
-which is recorded here rather than left as a gap between the sheet and what happened. Publishing is
-automated on the version tag rather than performed by hand, so neither registry can be forgotten.
+The requirement to publish both applies **from 1.0 onward**. Publishing is automated on the version
+tag rather than performed by hand, so neither registry can be forgotten.
 
 **How a route-4 user obtains `get-run`: from source, and it is not in the wheel.** Route 4 is
 reached by cloning or forking the repository and building the binary — `cargo build --features cli`
@@ -634,11 +622,11 @@ the code behind a paper's numbers, with the freedom to change the library for th
 one who never wanted the source in the first place, and would oblige the wheel to carry a
 per-platform executable it otherwise has no reason to build.
 
-Two obligations follow, and the first is the one that has already been violated once:
+Two obligations follow:
 
 - **CI builds `get-run` on every change**, because nothing else does. It is gated behind the `cli`
   feature, so an ordinary `cargo build`, `cargo test` and the wheel job all skip it — which is how
-  it silently went stale while the Python path was changed around it. A route is not supported if
+  it can go stale unnoticed while the Python path changes around it. A route is not supported if
   the build that proves it works is one nobody runs.
 - **Source-only is not second-class.** Route 4 carries the same *configuration* compatibility as the
   other three: a config file that route 1 or 2 accepts is a config file `get-run` accepts, because
@@ -684,7 +672,7 @@ user objectives through the config enum instead.
 
 ### 5.4 A second native objective: structural distance to a reference set
 
-**Added 2026-08-17 at the joint meeting** — `collab.md` #75. Every objective in §5.2 reads one SIR
+Every objective in §5.2 reads one SIR
 simulation, so §5's architecture and §5.2's epidemiology have never been distinguishable on a first
 read. This objective shares none of the epidemic vocabulary: no `evaluate_batch` override, no batch
 counter, no common-random-numbers concern, no stale-fitness caveat — it is deterministic, so a
@@ -714,31 +702,22 @@ to prevent. Nothing user-supplied is deserialized either way, so §7's "serde *i
 still holds.
 
 **Reference graphs, and any base graph supplied for edge-edit seeding, may use a caller's own node
-indexing.** A `min_node_index` parameter, ~~shared by both the base-graph loader and the
-reference-set loader within one run~~ **shared by all three ways caller-supplied graph data enters a
-run** (amended 2026-08-18 — James), shifts every supplied index to 0 once on the way in; only the
+indexing.** Each graph's lowest node index, declared by its edge file or passed to the in-memory
+setter as `min_node_index`, shifts every supplied index to 0 once on the way in; only the
 run's *evolved* output graph is shifted back on the way out (§6, §8) — the reference set is
 input-only and is never remapped, the same "once in, once out" shape `Direction`'s erase/orient step
 already uses.
 
-**Amended 2026-08-18 — James.** The parameter is taken by the in-memory base-graph setter as well as
-by the two file loaders, so the enumeration above named two of three entry points. ~~One run has one
-numbering: whichever entry point is called first declares it, a later call that disagrees is
-rejected rather than mixed in, and that numbering is what the evolved output is shifted back into.~~
+**An edge file declares its own lowest node index**, and the file loaders take no parameter for it,
+so a folder may hold graphs numbered differently. A file with no declaration is an error rather than
+a default.
 
-**Struck for the two file loaders, 2026-09-13.** An edge file declares its own lowest node index and
-that declaration **replaces** the loader parameter, so a folder may hold graphs numbered differently
-and "one run has one numbering" no longer holds for file input. A file with no declaration is an error
-rather than a default. GitHub #215 carries the change.
-
-**The in-memory setter keeps its parameter**, `set_base_graph(num_nodes, edges, min_node_index=0)`,
+**The in-memory setter takes it as a parameter**, `set_base_graph(num_nodes, edges, min_node_index=0)`,
 since an in-memory list has no file to carry the declaration. **The evolved output is written in the
 base graph's numbering**, from the file's declaration or the setter's argument; reference files may
 each be numbered differently and never affect it, and a run with no base graph writes 0-indexed.
-Excluding the setter would have left it as the single path still requiring a caller to renumber data
-by hand, which is the burden this parameter exists to remove — so the omission was a gap in the
-enumeration rather than a deliberate limit. GitHub #107; raised as an FYI in `collab.md` because it
-amends the sheet outside a joint meeting.
+Without the parameter the setter would be the single path still requiring a caller to renumber data
+by hand, which is the burden this parameter exists to remove.
 
 ### 5.5 The necrotic filter, SDA only
 
