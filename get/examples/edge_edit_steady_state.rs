@@ -74,7 +74,8 @@ fn path(num_nodes: usize) -> Graph {
 fn main() {
     let mut rng = ChaCha8Rng::seed_from_u64(SEED);
 
-    let operators = EdgeEditOperators::new(EdgeEditOperationWeights::default())
+    // 0.0: every `Add` and `Delete` changes one copy, the config default.
+    let operators = EdgeEditOperators::new(EdgeEditOperationWeights::default(), 0.0)
         .expect("the default mix weights every operation equally");
 
     let genome_context = EdgeEditContext {

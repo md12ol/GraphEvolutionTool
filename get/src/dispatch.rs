@@ -297,17 +297,21 @@ impl GraphEvolver {
 /// From an empty base, every operation that walks existing structure is inert, so
 /// early generations do nothing until `Add` and `Toggle` have built something.
 ///
-/// Returns `ValueError` if the operation weights are unusable — all zero,
-/// negative, or non-finite. `Config::validate` already rejects those, so this is
-/// a backstop for a `Config` assembled in Rust without validation.
+/// Returns `ValueError` if the operation weights are unusable (all zero,
+/// negative, or non-finite) or `fill_or_clear_probability` is outside 0 to 1.
+/// `Config::validate` already rejects those, so this is a backstop for a
+/// `Config` assembled in Rust without validation.
 pub(crate) fn edge_edit_start<R: Rng + ?Sized>(
     config: &Config,
     edge_edit: &EdgeEditGenomeConfig,
     base_graph: Option<&Graph>,
     rng: &mut R,
 ) -> PyResult<(EdgeEditContext, Vec<EdgeEditGenome>)> {
-    let operators =
-        EdgeEditOperators::new(edge_edit.operation_weights).map_err(PyValueError::new_err)?;
+    let operators = EdgeEditOperators::new(
+        edge_edit.operation_weights,
+        edge_edit.fill_or_clear_probability,
+    )
+    .map_err(PyValueError::new_err)?;
 
     let starting_graph = match base_graph {
         Some(graph) => graph.clone(),

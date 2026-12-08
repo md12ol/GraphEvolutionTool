@@ -602,7 +602,7 @@ mod tests {
         };
         use crate::graph::Graph;
 
-        let operators = EdgeEditOperators::new(EdgeEditOperationWeights::default())
+        let operators = EdgeEditOperators::new(EdgeEditOperationWeights::default(), 0.0)
             .expect("an all-default operation mix is valid");
         let context = EdgeEditContext {
             base_graph: Graph::new(8, 1),

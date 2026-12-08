@@ -51,7 +51,11 @@ impl EdgeEditGene {
         match self.op {
             EdgeEditOperation::Toggle => toggle(graph, self.a, self.b, self.forward),
             EdgeEditOperation::Hop => hop(graph, self.a, i, j),
+            // Fill-or-clear is read here and never in `add` or `delete`, which
+            // Local add and Local delete share and which change one copy.
+            EdgeEditOperation::Add if self.fill_or_clear => fill(graph, self.a, self.b),
             EdgeEditOperation::Add => add(graph, self.a, self.b),
+            EdgeEditOperation::Delete if self.fill_or_clear => clear(graph, self.a, self.b),
             EdgeEditOperation::Delete => delete(graph, self.a, self.b),
             EdgeEditOperation::Swap => swap(graph, self.a, self.b, i, j),
             EdgeEditOperation::LocalToggle => local_toggle(graph, self.a, i, j, self.forward),
@@ -88,6 +92,18 @@ fn add(graph: &mut Graph, u: usize, v: usize) {
 fn delete(graph: &mut Graph, u: usize, v: usize) {
     if valid_pair(graph, u, v) {
         graph.remove_edge(u, v);
+    }
+}
+
+fn fill(graph: &mut Graph, u: usize, v: usize) {
+    if valid_pair(graph, u, v) {
+        graph.set_edge(u, v, graph.max_edge_multiplicity);
+    }
+}
+
+fn clear(graph: &mut Graph, u: usize, v: usize) {
+    if valid_pair(graph, u, v) {
+        graph.set_edge(u, v, 0);
     }
 }
 
@@ -279,6 +295,13 @@ mod tests {
         }
     }
 
+    fn fill_or_clear(gene: EdgeEditGene) -> EdgeEditGene {
+        EdgeEditGene {
+            fill_or_clear: true,
+            ..gene
+        }
+    }
+
     fn swap_gene(a: usize, b: usize, i: u32, j: u32) -> EdgeEditGene {
         EdgeEditGene {
             op: Swap,
@@ -305,9 +328,16 @@ mod tests {
         on_pair(Toggle, 0, 2).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 1);
 
+        fill_or_clear(on_pair(Add, 0, 1)).apply(&mut graph);
+        assert_eq!(graph.weight(0, 1), 5, "fill takes the edge to the cap");
+        fill_or_clear(on_pair(Delete, 0, 1)).apply(&mut graph);
+        assert_eq!(graph.weight(0, 1), 0, "clear removes every copy");
+
         let before = graph.clone();
         on_pair(Add, 1, 1).apply(&mut graph);
         on_pair(Delete, 3, 0).apply(&mut graph);
+        fill_or_clear(on_pair(Add, 1, 1)).apply(&mut graph);
+        fill_or_clear(on_pair(Delete, 0, 3)).apply(&mut graph);
         assert_eq!(graph, before);
     }
 
@@ -372,8 +402,11 @@ mod tests {
     fn local_operations_follow_a_two_hop_path() {
         let mut graph = graph_with_edges(4, &[(0, 1, 1), (1, 2, 1)]);
 
-        walk(LocalAdd, 0, 0, 1).apply(&mut graph);
-        walk(LocalAdd, 0, 0, 1).apply(&mut graph);
+        // Every gene here carries `fill_or_clear`, which only Add and Delete
+        // read: Local add and Local delete share their one-copy helpers, so
+        // each step must still move the weight by one.
+        fill_or_clear(walk(LocalAdd, 0, 0, 1)).apply(&mut graph);
+        fill_or_clear(walk(LocalAdd, 0, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 2);
 
         forward(walk(LocalToggle, 0, 0, 1)).apply(&mut graph);
@@ -382,8 +415,9 @@ mod tests {
         walk(LocalToggle, 0, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 2);
 
-        walk(LocalDelete, 0, 0, 1).apply(&mut graph);
-        walk(LocalDelete, 0, 0, 1).apply(&mut graph);
+        fill_or_clear(walk(LocalDelete, 0, 0, 1)).apply(&mut graph);
+        assert_eq!(graph.weight(0, 2), 1);
+        fill_or_clear(walk(LocalDelete, 0, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 0);
     }
 

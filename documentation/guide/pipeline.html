@@ -336,16 +336,19 @@ and mutation. Every one is set from the config and has an
   <code>op</code> from the operation mix; two vertices <code>a</code> and <code>b</code>, each
   uniform over the <code>n</code> nodes; two neighbour indices <code>i</code> and <code>j</code>,
   uniform over the full 32-bit range and reduced modulo the vertex's neighbour count when the gene
-  is applied, so any value names a real neighbour; and a direction bit <code>forward</code>. Every
-  field is drawn for every gene, whatever its operation reads, so every vertex and every neighbour
-  is reachable on a graph of any size. Nothing is validated; an impossible edit is a no-op.
+  is applied, so any value names a real neighbour; a direction bit <code>forward</code>; and a
+  <code>fill_or_clear</code> flag, true with probability
+  <a href="configuration.html#genome"><code>fill_or_clear_probability</code></a> (default
+  <code>0.0</code>). Every field is drawn for every gene, whatever its operation reads, so every
+  vertex and every neighbour is reachable on a graph of any size. Nothing is validated; an
+  impossible edit is a no-op.
 </p>
 
 <p>
   A printed genome carries every field of every gene, one compact token per gene in a fixed order,
-  <code>op:a,b,i,j,forward</code>, with <code>forward</code> as <code>0</code> or
-  <code>1</code>: <code>Add:0,12,7,3,1</code> adds an edge between nodes 0 and 12, and its last
-  three fields are drawn but unread.
+  <code>op:a,b,i,j,forward,fill_or_clear</code>, with the two flags as <code>0</code> or
+  <code>1</code>: <code>Add:0,12,7,3,1,0</code> adds one edge copy between nodes 0 and 12, and its
+  neighbour indices and direction are drawn but unread.
 </p>
 
 <h4 id="operations">The Nine Operations</h4>
@@ -355,7 +358,9 @@ and mutation. Every one is set from the config and has an
   <thead><tr><th>Operation</th><th>Does</th></tr></thead>
   <tbody>
     <tr><td><code>Add</code> / <code>Delete</code></td>
-        <td>Add or remove one edge copy between <code>a</code> and <code>b</code>.</td></tr>
+        <td>Add or remove one edge copy between <code>a</code> and <code>b</code>. When the gene's
+            <code>fill_or_clear</code> is set, <code>Add</code> fills the edge to the cap and
+            <code>Delete</code> removes every copy. No other operation reads the flag.</td></tr>
     <tr><td><code>Toggle</code></td>
         <td>Absent → add. At the cap → remove. Otherwise <code>forward</code> decides: set, it
             adds; clear, it removes.</td></tr>
@@ -363,7 +368,8 @@ and mutation. Every one is set from the config and has an
         <td>The same three, but the far endpoint is reached by a <b>two-hop walk</b> from
             <code>a</code>, to its neighbour <code>i</code>, then to <i>that</i> vertex's neighbour
             <code>j</code>. A walk that returns to the start or passes a degree-1 node is
-            rejected.</td></tr>
+            rejected. They always change one copy, whatever the gene's
+            <code>fill_or_clear</code>.</td></tr>
     <tr><td><code>Hop</code></td>
         <td>Move an edge to the two-hop endpoint, dropping the one to the intermediate
             neighbour.</td></tr>

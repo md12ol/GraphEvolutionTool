@@ -44,6 +44,7 @@
 //! | `[genome] type` | the genome type you populate the `Vec` with |
 //! | `[genome] gene_length` | the length passed to `EdgeEditGenome::random_with_operators`, or the length of the `Vec<EdgeEditGene>` passed to `new_with_operators` |
 //! | `[genome] operation_weights` | `EdgeEditOperationWeights`, compiled by `EdgeEditOperators::new` |
+//! | `[genome] fill_or_clear_probability` | the second argument to `EdgeEditOperators::new` |
 //! | `[genome] mutation` | `EdgeEditContext::mutation` or `SdaContext::mutation` |
 //! | `[genome] num_states`, `max_resp_len` | arguments to `SdaGenome::random_with_edge_multiplicity_cap` |
 //! | `[genome] init_state` | `SdaContext::init_state` |
@@ -146,7 +147,10 @@ fn main() {
         local_delete: 0.125,
         null: 0.0,
     };
-    let operators = EdgeEditOperators::new(weights).expect("the weights sum to 1");
+    // The second argument is what `fill_or_clear_probability` sets from a
+    // config file: here half the `Add` genes fill their edge to the cap and
+    // half the `Delete` genes remove every copy, and the rest change one copy.
+    let operators = EdgeEditOperators::new(weights, 0.5).expect("the weights sum to 1");
 
     // 2. How a genome becomes a graph: the base graph its edits apply to, and
     //    which mutation the run uses. Run configuration, not evolved state.

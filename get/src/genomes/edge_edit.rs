@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use rand::Rng;
 use rand::distr::weighted::WeightedIndex;
-use rand::distr::{Distribution, Uniform};
+use rand::distr::{Bernoulli, Distribution, Uniform};
 use serde::Deserialize;
 
 use super::genome::{EdgeEditContext, EdgeEditMutation, Genome};
@@ -55,6 +55,9 @@ pub struct EdgeEditGene {
     /// Whether `Toggle` and `LocalToggle` add, when the edge is neither absent
     /// nor at the cap and so could go either way.
     pub forward: bool,
+    /// Whether `Add` fills its edge to the cap and `Delete` removes every
+    /// copy, rather than each changing one. No other operation reads it.
+    pub fill_or_clear: bool,
 }
 
 /// A gene that edits nothing. When a run has a base graph and
@@ -69,21 +72,23 @@ pub const NULL_GENE: EdgeEditGene = EdgeEditGene {
     i: 0,
     j: 0,
     forward: false,
+    fill_or_clear: false,
 };
 
 /// One compact token, every field in declaration order:
-/// `op:a,b,i,j,forward` with `forward` as `0` or `1`.
+/// `op:a,b,i,j,forward,fill_or_clear` with the two flags as `0` or `1`.
 impl fmt::Display for EdgeEditGene {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}:{},{},{},{},{}",
+            "{}:{},{},{},{},{},{}",
             self.op.name(),
             self.a,
             self.b,
             self.i,
             self.j,
             u8::from(self.forward),
+            u8::from(self.fill_or_clear),
         )
     }
 }
@@ -186,33 +191,47 @@ impl Default for EdgeEditOperationWeights {
     }
 }
 
-/// A validated operation mix together with its prebuilt sampler.
+/// A validated operation mix and fill-or-clear probability, together with
+/// their prebuilt samplers.
 #[derive(Debug, PartialEq)]
 pub struct EdgeEditOperators {
     weights: EdgeEditOperationWeights,
     distribution: WeightedIndex<f64>,
+    fill_or_clear: Bernoulli,
 }
 
 impl EdgeEditOperators {
-    /// Validate `weights` and compile them into a sampler for the whole
-    /// population to share, so weight errors surface here rather than mid-run.
-    pub fn new(weights: EdgeEditOperationWeights) -> Result<Arc<Self>, String> {
+    /// Validate `weights` and `fill_or_clear_probability`, the chance a new
+    /// gene's `fill_or_clear` is true, and compile them into samplers for the
+    /// whole population to share, so errors surface here rather than mid-run.
+    pub fn new(
+        weights: EdgeEditOperationWeights,
+        fill_or_clear_probability: f64,
+    ) -> Result<Arc<Self>, String> {
         weights.validate()?;
         let distribution =
             WeightedIndex::new(weights.values()).expect("weights are validated immediately above");
+        let Ok(fill_or_clear) = Bernoulli::new(fill_or_clear_probability) else {
+            return Err(format!(
+                "fill_or_clear_probability must be between 0.0 and 1.0, got \
+                 {fill_or_clear_probability}"
+            ));
+        };
         Ok(Arc::new(Self {
             weights,
             distribution,
+            fill_or_clear,
         }))
     }
 
-    /// The mix that draws every operation with equal probability. A run's mix
-    /// always comes from `[genome.operation_weights]`, never from here.
+    /// The mix that draws every operation with equal probability and never
+    /// fills or clears. A run's mix always comes from its config, never from
+    /// here.
     #[cfg(test)]
     fn uniform() -> Arc<Self> {
         static UNIFORM: OnceLock<Arc<EdgeEditOperators>> = OnceLock::new();
         Arc::clone(UNIFORM.get_or_init(|| {
-            Self::new(EdgeEditOperationWeights::default()).expect("equal weights are valid")
+            Self::new(EdgeEditOperationWeights::default(), 0.0).expect("equal weights are valid")
         }))
     }
 }
@@ -264,6 +283,7 @@ impl EdgeEditGenome {
             i: rng.random(),
             j: rng.random(),
             forward: rng.random(),
+            fill_or_clear: operators.fill_or_clear.sample(rng),
         }
     }
 }
@@ -437,7 +457,7 @@ mod tests {
     #[test]
     fn weighted_random_generation_can_force_an_operation() {
         let mut rng = StdRng::seed_from_u64(7);
-        let operators = EdgeEditOperators::new(weights_for_add()).unwrap();
+        let operators = EdgeEditOperators::new(weights_for_add(), 0.0).unwrap();
         let genome =
             EdgeEditGenome::random_with_operators(32, operators, &mutation_context(), &mut rng);
 
@@ -448,6 +468,35 @@ mod tests {
                 .all(|gene| gene.op == EdgeEditOperation::Add)
         );
         assert_eq!(genome.operators.weights, weights_for_add());
+    }
+
+    // The default of 0.0 is what keeps a config that never names the key
+    // running the one-copy Add and Delete; 0.5 is the paper's mix.
+    #[test]
+    fn fill_or_clear_is_drawn_with_its_probability() {
+        let mut rng = StdRng::seed_from_u64(17);
+        let context = mutation_context();
+
+        let never = EdgeEditGenome::random_with_operators(
+            256,
+            EdgeEditOperators::uniform(),
+            &context,
+            &mut rng,
+        );
+        assert!(never.genes.iter().all(|gene| !gene.fill_or_clear));
+
+        let half = EdgeEditOperators::new(weights_for_add(), 0.5).unwrap();
+        let genome = EdgeEditGenome::random_with_operators(4000, half, &context, &mut rng);
+        let mut filled = 0;
+        for gene in &genome.genes {
+            if gene.fill_or_clear {
+                filled += 1;
+            }
+        }
+        assert!(
+            (1800..=2200).contains(&filled),
+            "{filled} of 4000 genes fill or clear, expected about half"
+        );
     }
 
     // Above 256 nodes four vertex-sized fields no longer fit in one 32-bit
@@ -560,7 +609,7 @@ mod tests {
         );
         let mut right = EdgeEditGenome::new_with_operators(
             (10..13).map(marked).collect(),
-            EdgeEditOperators::new(weights_for_add()).unwrap(),
+            EdgeEditOperators::new(weights_for_add(), 0.0).unwrap(),
         );
         let left_tail = left.genes[3..].to_vec();
         let left_weights = left.operators.weights;
@@ -597,7 +646,7 @@ mod tests {
         for seed in 0..64 {
             let mut genome = EdgeEditGenome::new_with_operators(
                 vec![NULL_GENE; 10],
-                EdgeEditOperators::new(weights_for_delete()).unwrap(),
+                EdgeEditOperators::new(weights_for_delete(), 0.0).unwrap(),
             );
             let mut rng = StdRng::seed_from_u64(seed);
 
@@ -711,7 +760,7 @@ mod tests {
     }
 
     #[test]
-    fn operators_reject_weights_that_do_not_sum_to_one() {
+    fn operators_reject_unusable_weights_and_fill_or_clear_probabilities() {
         // The sampler alone would accept these and normalize them, which is
         // the relative reading; only the validation in `new` refuses them.
         let relative = EdgeEditOperationWeights {
@@ -719,8 +768,15 @@ mod tests {
             null: 1.0,
             ..weights_for_add()
         };
-        let error = EdgeEditOperators::new(relative).unwrap_err();
+        let error = EdgeEditOperators::new(relative, 0.0).unwrap_err();
         assert!(error.contains("must sum to 1"), "got: {error}");
+
+        // A config built in Rust skips `Config::validate`, so this is the
+        // only check between a bad probability and every run built from it.
+        for probability in [-0.1, 1.5, f64::NAN] {
+            let error = EdgeEditOperators::new(weights_for_add(), probability).unwrap_err();
+            assert!(error.contains("fill_or_clear_probability"), "got: {error}");
+        }
     }
 
     #[test]
@@ -752,7 +808,7 @@ mod tests {
     #[test]
     fn a_zero_weighted_operation_is_never_generated_or_mutated_in() {
         // `weights_for_delete` leaves only `Delete` with a positive weight.
-        let operators = EdgeEditOperators::new(weights_for_delete()).unwrap();
+        let operators = EdgeEditOperators::new(weights_for_delete(), 0.0).unwrap();
         let mut rng = StdRng::seed_from_u64(37);
         let context = mutation_context();
         let only_delete = |genome: &EdgeEditGenome| {
@@ -788,18 +844,20 @@ mod tests {
             i: u32::MAX,
             j: 5,
             forward: true,
+            fill_or_clear: false,
+        };
+        let clear = EdgeEditGene {
+            fill_or_clear: true,
+            ..on_pair(EdgeEditOperation::Delete, 2, 3)
         };
         let genome = EdgeEditGenome::new_with_operators(
-            vec![
-                swap,
-                NULL_GENE,
-                on_pair(EdgeEditOperation::LocalToggle, 2, 3),
-            ],
+            vec![swap, NULL_GENE, clear],
             EdgeEditOperators::uniform(),
         );
         assert_eq!(
             genome.print(),
-            "EdgeEditGenome(3 ops): [Swap:1023,7,4294967295,5,1 Null:0,0,0,0,0 LocalToggle:2,3,0,0,0]"
+            "EdgeEditGenome(3 ops): \
+             [Swap:1023,7,4294967295,5,1,0 Null:0,0,0,0,0,0 Delete:2,3,0,0,0,1]"
         );
     }
 }
