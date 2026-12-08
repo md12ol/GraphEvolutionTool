@@ -95,7 +95,8 @@ infection_rate = 0.5          # high on purpose: at 0.05 an outbreak on a sparse
                               # nothing to act on
 num_epidemics  = 30
 # patient_zero         = 0    # omit for a fresh random seed node per epidemic;
-                              # with a base graph, in that graph's numbering
+                              # with a base graph or saved SDA, in that
+                              # file's numbering
 # min_epidemic_length  = 3    # outbreaks shorter than this are re-simulated,
 # max_epidemic_retries = 5    # up to this many times. Set length 1 to disable.
 
@@ -163,8 +164,9 @@ num_epidemics  = 30
 # # config, gives back that file's edges, so num_states, init_state,
 # # network_size and max_edge_multiplicity must match the run that wrote it,
 # # and unless it is alive under the bounds below. Like a base graph, the run
-# # starts under the file's `# patient_zero` and reports its two evaluation
-# # counts, added, as its prior_evaluations. Unset or "", none.
+# # starts under the file's `# patient_zero`, reads a pinned patient_zero in
+# # the file's numbering, and reports its two evaluation counts, added, as its
+# # prior_evaluations. Unset or "", none.
 # # seeded_sda                = "best_individual.txt"
 # # Optional: a network outside these bounds is dead, and ranks behind every
 # # living one. Each is per node, counting every edge once, and may be set alone.

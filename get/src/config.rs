@@ -1078,10 +1078,18 @@ impl Config {
         }
 
         // An edge-edit run may be given a base graph, by this config or later
-        // by a setter, and a pinned node is then read in that graph's
-        // numbering, so its range is checked where the graph is loaded.
+        // by a setter, and an SDA run may name a saved SDA. A pinned node is
+        // then read in that file's numbering, so its range is checked where
+        // the file is loaded.
+        let pin_waits_for_a_file = match &self.genome {
+            GenomeConfig::EdgeEdit(_) => true,
+            GenomeConfig::Sda(sda) => sda
+                .seeded_sda
+                .as_deref()
+                .is_some_and(|named| !named.is_empty()),
+        };
         if let Some(patient_zero) = sir.patient_zero
-            && !matches!(self.genome, GenomeConfig::EdgeEdit(_))
+            && !pin_waits_for_a_file
             && patient_zero >= self.network_size
         {
             return Err(invalid(
@@ -2102,17 +2110,28 @@ num_epidemics  = 30
     #[test]
     fn an_sda_patient_zero_outside_the_network_is_rejected() {
         // The fixture's network_size is 100, so 100 is one past the last node.
-        // SDA takes no base graph, so nothing later could renumber the pin.
-        let sda_with = |node: usize| {
-            Config::from_toml_str(&format!("{}patient_zero = {node}\n", sda_config_text("")))
-                .expect("the fixture parses")
+        // With no saved SDA, nodes are numbered from 0.
+        let sda_with = |genome_extra: &str, node: usize| {
+            Config::from_toml_str(&format!(
+                "{}patient_zero = {node}\n",
+                sda_config_text(genome_extra)
+            ))
+            .expect("the fixture parses")
         };
-        assert_eq!(validation_field(&sda_with(100)), "patient_zero");
-        sda_with(99)
+        assert_eq!(validation_field(&sda_with("", 100)), "patient_zero");
+        assert_eq!(
+            validation_field(&sda_with("\nseeded_sda = \"\"", 100)),
+            "patient_zero"
+        );
+        sda_with("", 99)
             .validate()
             .expect("the last node is a legal patient zero");
 
-        // An edge-edit pin waits for the base graph that decides its numbering.
+        // A pin waits for the file that decides its numbering: a saved SDA, or
+        // an edge-edit base graph.
+        sda_with("\nseeded_sda = \"seed.txt\"", 100)
+            .validate()
+            .expect("a 1-indexed saved SDA of 100 nodes has a node 100");
         config_with_fitness(&format!("{SIR_BASE}patient_zero = 100\n"))
             .validate()
             .expect("a 1-indexed base graph of 100 nodes has a node 100");
