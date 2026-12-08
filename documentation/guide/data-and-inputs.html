@@ -69,9 +69,8 @@ and includes exactly one node-count header and one numbering line. Lines beginni
     <code>patient_zero = "from_file"</code>, which is refused for a file without one. Beside a
     file carrying one, a <code>patient_zero</code> left unset is refused, naming
     <code>"from_file"</code>, <code>{ sweeps = N }</code> and <code>"random"</code>; a pin naming a
-    different node is used, with
-    a warning naming both. A pinned <code>patient_zero</code> is always read in the base graph's
-    numbering, as results are written.</li>
+    different node is used, with a warning naming both. A pinned <code>patient_zero</code> is always
+    read in the base graph's numbering, as results are written.</li>
   <li>A result file GET writes also carries <code># evaluations = N</code>, what its run scored, and
     <code># prior_evaluations = N</code>, what the runs before it scored. Loaded as a base graph, the
     two add up to the new run's <code>prior_evaluations</code>, while its <code>evaluations</code>

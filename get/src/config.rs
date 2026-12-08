@@ -1750,8 +1750,8 @@ num_epidemics  = 30
         // The raw-text check is deliberately narrow: `seed`,
         // `patient_zero_updates` and `target_profile` by name, not a general
         // unknown-key sweep, which would hand-roll what serde does everywhere
-        // else and reject keys as the schema grows. Pinned so the narrowness is a recorded choice
-        // rather than an oversight.
+        // else and reject keys as the schema grows. Pinned so the narrowness
+        // is a recorded choice rather than an oversight.
         match fitness_of(&fitness_config_text(
             "[fitness]\ntype = \"epi_spread\"\ninfection_rate = 0.05\n\
              num_epidemics = 30\nnot_a_real_key = 42\n",
