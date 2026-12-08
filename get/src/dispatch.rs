@@ -663,6 +663,7 @@ fn run_strategy<G: Genome, F: Fitness>(
                 num_mating_events: num_mating_events.unwrap_or(usize::MAX),
                 max_evaluations: *max_evaluations,
                 replacement: replacement(replacement_config),
+                patient_zero_updates: 0,
             };
             let mut evolver = SteadyStateEvolver::new(shared, type_context, population);
             erase(evolver.run(fitness, seed))

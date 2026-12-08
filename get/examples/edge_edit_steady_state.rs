@@ -133,6 +133,9 @@ fn main() {
         // scope's best is never among them, the population's best individual
         // is never discarded and no explicit elitism is needed.
         replacement: Replacement::Worst,
+        // Patient zero stays wherever the objective was built to start it.
+        // `2` would re-choose it over the population at the start and halfway.
+        patient_zero_updates: 0,
     };
 
     let mut evolver = SteadyStateEvolver::new(shared, strategy, population);

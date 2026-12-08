@@ -5,6 +5,9 @@
 //! could drift apart without either being wrong. This module is `cfg(test)`, so
 //! nothing here reaches the lib target.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
 use rand::Rng;
 
 use crate::fitness::{Direction, Fitness};
@@ -154,6 +157,47 @@ impl Fitness for MostNodes {
 
     fn direction(&self) -> Direction {
         Direction::Maximize
+    }
+}
+
+/// Node count plus how far patient zero is from a favourite node, recording
+/// the node each batch was scored under.
+///
+/// The favourite is `before` until batch `switch_at` and `after` from then on,
+/// so a second sweep has a different node to find than the first. Patient zero
+/// starts at `usize::MAX`, which no sweep chooses.
+pub(crate) struct FavouriteNode {
+    pub(crate) before: usize,
+    pub(crate) after: usize,
+    pub(crate) switch_at: usize,
+    pub(crate) node: AtomicUsize,
+    pub(crate) batches: Arc<Mutex<Vec<usize>>>,
+}
+
+impl Fitness for FavouriteNode {
+    fn evaluate(&self, graph: &Graph) -> f64 {
+        graph.num_nodes as f64
+    }
+
+    fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
+        let node = self.node.load(Ordering::Relaxed);
+        let mut batches = self.batches.lock().expect("no test panicked holding it");
+        let favourite = if batches.len() < self.switch_at {
+            self.before
+        } else {
+            self.after
+        };
+        batches.push(node);
+
+        let mut scores = Vec::with_capacity(graphs.len());
+        for graph in graphs {
+            scores.push(graph.num_nodes as f64 + node.abs_diff(favourite) as f64);
+        }
+        scores
+    }
+
+    fn set_patient_zero(&self, node: usize) {
+        self.node.store(node, Ordering::Relaxed);
     }
 }
 

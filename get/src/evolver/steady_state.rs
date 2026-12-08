@@ -10,7 +10,8 @@ use super::common::{
 };
 use super::scope::Scope;
 use super::{
-    EvolutionOutcome, Evolver, GenerationStats, SharedEvolutionContext, SteadyStateContext,
+    EvolutionOutcome, Evolver, GenerationStats, PatientZeroSweep, SharedEvolutionContext,
+    SteadyStateContext,
 };
 use crate::fitness::{Direction, Fitness};
 use crate::genomes::Genome;
@@ -32,6 +33,21 @@ pub const REPLACED_PER_EVENT: usize = 2;
 /// the individuals its own children overwrite.
 pub const MIN_SCOPE_SIZE: usize = PARENTS_PER_EVENT + REPLACED_PER_EVENT;
 
+/// Evaluations one patient zero sweep costs: the population under every node,
+/// then once more under the node it keeps.
+pub(crate) fn sweep_cost(network_size: usize, population_size: usize) -> usize {
+    network_size
+        .saturating_add(1)
+        .saturating_mul(population_size)
+}
+
+/// How far along `span` sweep number `sweep` of `updates` falls due, rounded
+/// down, so that every sweep falls due before the end of the span.
+pub(crate) fn sweep_mark(sweep: usize, updates: usize, span: usize) -> usize {
+    // The product of two counts can pass `usize::MAX`; the quotient cannot.
+    (sweep as u128 * span as u128 / updates as u128) as usize
+}
+
 /// Evolves a population one mate-and-replace event at a time, for a fixed
 /// number of mating events.
 pub struct SteadyStateEvolver<G: Genome> {
@@ -41,18 +57,89 @@ pub struct SteadyStateEvolver<G: Genome> {
     history: Vec<GenerationStats>,
     scope_buffer: Vec<usize>,
     evaluations: usize,
+    patient_zero_sweeps: Vec<PatientZeroSweep>,
 }
 
 impl<G: Genome> SteadyStateEvolver<G> {
+    /// Whether the next patient zero sweep has fallen due, `events_run` events
+    /// into the run.
+    fn sweep_due(&self, events_run: usize) -> bool {
+        let next = self.patient_zero_sweeps.len();
+        let updates = self.context.patient_zero_updates;
+        if next >= updates {
+            return false;
+        }
+        let (progress, span) = match self.context.max_evaluations {
+            Some(budget) => (self.evaluations, budget),
+            None => (events_run, self.context.num_mating_events),
+        };
+        progress >= sweep_mark(next, updates, span)
+    }
+
+    /// Score the population under every node as patient zero, keep the node
+    /// with the best total over the living, and rescore the population under
+    /// it.
+    ///
+    /// Each candidate is an ordinary batch, so it takes the next batch seed
+    /// and the candidates are compared under different seeds.
+    ///
+    /// Returns `false`, having scored nothing, when the sweep would take the
+    /// count past `max_evaluations`: the run ends there, as it does before a
+    /// mating event that would pass it.
+    fn sweep<F: Fitness>(
+        &mut self,
+        events_run: usize,
+        fitness: &F,
+        fitnesses: &mut PopulationFitness,
+    ) -> bool {
+        let context = &self.shared.genome_context;
+        let network_size = self.population[0].express(context).num_nodes;
+        let cost = sweep_cost(network_size, self.population.len());
+        if let Some(budget) = self.context.max_evaluations
+            && self.evaluations.saturating_add(cost) > budget
+        {
+            return false;
+        }
+
+        // The dead score `None` under every node, so they cannot sway the
+        // choice; ties go to the lowest node.
+        let mut chosen = 0;
+        let mut best_total = f64::INFINITY;
+        for node in 0..network_size {
+            fitness.set_patient_zero(node);
+            let (_, scores) = express_and_score(&self.population, context, fitness);
+            let mut total = 0.0;
+            for score in scores.iter().flatten() {
+                total += score;
+            }
+            if total < best_total {
+                best_total = total;
+                chosen = node;
+            }
+        }
+
+        fitness.set_patient_zero(chosen);
+        let (_, scores) = express_and_score(&self.population, context, fitness);
+        fitnesses.replace_all(scores);
+
+        self.patient_zero_sweeps.push(PatientZeroSweep {
+            iteration: events_run,
+            evaluations: self.evaluations,
+            node: chosen,
+        });
+        self.evaluations += cost;
+        true
+    }
+
     /// Run one mating event.
     ///
     /// A child takes its slot even if it scores worse than what it displaces,
     /// and steady-state adds no elitism of its own: whether the best survives is
     /// [`Replacement`](super::replacement::Replacement)'s to decide.
     ///
-    /// Only the children are scored, so every other living individual keeps the
-    /// score it was born with: a lucky one is both likelier to breed and harder
-    /// to replace.
+    /// Only the children are scored, so until a patient zero sweep rescores
+    /// the population every other living individual keeps the score it was
+    /// born with: a lucky one is both likelier to breed and harder to replace.
     fn mating_event<F, R>(&mut self, fitness: &F, fitnesses: &mut PopulationFitness, rng: &mut R)
     where
         F: Fitness,
@@ -90,11 +177,12 @@ impl<G: Genome> SteadyStateEvolver<G> {
         fitnesses.replace(&worst, &scores);
     }
 
-    /// Run every mating event, logging one row every `population_size` events
-    /// and a closing row for a run that ends between them.
+    /// Run every mating event and every patient zero sweep that falls due
+    /// between them, logging one row every `population_size` events, row 0
+    /// included, and a closing row for a run that ends between them.
     ///
-    /// Row 0 is already in place, seeded by [`Evolver::run`] from the starting
-    /// population, so a run of `n` events ends with
+    /// A sweep due at a logged event runs before that row, so the row carries
+    /// its evaluations. A run of `n` events ends with
     /// `n.div_ceil(population_size) + 1` rows, the last carrying the final
     /// evaluation count.
     fn evolve<F, R>(&mut self, fitness: &F, fitnesses: &mut PopulationFitness, rng: &mut R)
@@ -102,27 +190,38 @@ impl<G: Genome> SteadyStateEvolver<G> {
         F: Fitness,
         R: Rng + ?Sized,
     {
-        // Non-zero by the time the `%` below runs: `mating_event` draws a scope
-        // first, and an empty population is rejected there.
+        // Non-zero: `run` has already failed on an empty population, which has
+        // no living individual to score.
         let log_interval = self.population.len();
         let mut events_run = 0;
 
-        for event in 1..=self.context.num_mating_events {
+        loop {
+            let mut sweeps_fit = true;
+            while self.sweep_due(events_run) {
+                if !self.sweep(events_run, fitness, fitnesses) {
+                    sweeps_fit = false;
+                    break;
+                }
+            }
+
+            if events_run % log_interval == 0 {
+                self.history.push(generation_stats(
+                    events_run,
+                    self.evaluations,
+                    &fitnesses.logged(),
+                ));
+            }
+
+            if !sweeps_fit || events_run == self.context.num_mating_events {
+                break;
+            }
             if let Some(budget) = self.context.max_evaluations
                 && self.evaluations + REPLACED_PER_EVENT > budget
             {
                 break;
             }
             self.mating_event(fitness, fitnesses, rng);
-            events_run = event;
-
-            if event % log_interval == 0 {
-                self.history.push(generation_stats(
-                    event,
-                    self.evaluations,
-                    &fitnesses.logged(),
-                ));
-            }
+            events_run += 1;
         }
 
         if events_run % log_interval != 0 {
@@ -149,6 +248,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
             best_genome,
             history: std::mem::take(&mut self.history),
             evaluations: self.evaluations,
+            patient_zero_sweeps: std::mem::take(&mut self.patient_zero_sweeps),
         }
     }
 }
@@ -197,6 +297,7 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
             history: Vec::new(),
             scope_buffer: Vec::new(),
             evaluations: 0,
+            patient_zero_sweeps: Vec::new(),
         }
     }
 
@@ -208,9 +309,7 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
         self.evaluations = self.population.len();
 
         self.history.clear();
-        self.history
-            .push(generation_stats(0, self.evaluations, &fitnesses.logged()));
-
+        self.patient_zero_sweeps.clear();
         self.evolve(fitness, &mut fitnesses, &mut rng);
         self.outcome(fitnesses.all(), fitness.direction())
     }
@@ -220,13 +319,17 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
 mod tests {
     use super::*;
 
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::{Arc, Mutex};
+
     use rand::SeedableRng;
     use rand::rngs::StdRng;
 
     use crate::evolver::common::{Crossover, Selection, express_and_score, rank};
     use crate::evolver::replacement::Replacement;
     use crate::evolver::test_support::{
-        LivingOnly, Mortal, MostNodes, NodeCount, Val, Walk, all_living, best_of, mean_of,
+        FavouriteNode, LivingOnly, Mortal, MostNodes, NodeCount, Val, Walk, all_living, best_of,
+        mean_of,
     };
 
     /// Steady-state's scope size. Larger than generational's tournament,
@@ -260,6 +363,7 @@ mod tests {
             num_mating_events: 0,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            patient_zero_updates: 0,
         };
 
         (
@@ -283,6 +387,7 @@ mod tests {
             num_mating_events: events,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            patient_zero_updates: 0,
         };
         let population = (0..size).map(|i| Walk(i + 20)).collect();
         SteadyStateEvolver::new(shared, context, population)
@@ -303,6 +408,7 @@ mod tests {
             num_mating_events: events,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            patient_zero_updates: 0,
         };
         SteadyStateEvolver::new(shared, context, (0..size).map(Mortal).collect())
     }
@@ -493,6 +599,7 @@ mod tests {
             num_mating_events: 0,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            patient_zero_updates: 0,
         };
         SteadyStateEvolver::new(shared, context, (0..10).map(Val).collect());
     }
@@ -513,6 +620,7 @@ mod tests {
             num_mating_events: 0,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            patient_zero_updates: 0,
         };
         SteadyStateEvolver::new(shared, context, (0..3).map(Val).collect());
     }
@@ -579,6 +687,89 @@ mod tests {
             assert_eq!(
                 last.evaluations, expected,
                 "population {size}, budget {budget}"
+            );
+        }
+    }
+
+    /// Through a `Box<dyn Fitness>`, so a box that dropped the node would leave
+    /// every batch on the starting one.
+    #[test]
+    fn two_sweeps_choose_at_the_start_and_halfway_and_every_later_batch_uses_the_choice() {
+        // Walk(20) is the first individual, so a sweep tries nodes 0..21 and
+        // costs 22 batches of 8.
+        let network_size = 21;
+        let sweep = |iteration, evaluations, node| PatientZeroSweep {
+            iteration,
+            evaluations,
+            node,
+        };
+        // Each sweep's node, and the mating events run under it.
+        for (events, budget, plan, expected_sweeps, expected_evaluations) in [
+            (
+                40,
+                None,
+                vec![(3, 20), (7, 20)],
+                vec![sweep(0, 8, 3), sweep(20, 224, 7)],
+                440,
+            ),
+            // Halfway is 224 evaluations, reached after 20 events.
+            (
+                usize::MAX,
+                Some(448),
+                vec![(3, 20), (7, 24)],
+                vec![sweep(0, 8, 3), sweep(20, 224, 7)],
+                448,
+            ),
+            // Halfway has passed when the first sweep ends at 184, and a second
+            // would reach 360: the run ends before it, with no event run.
+            (
+                usize::MAX,
+                Some(300),
+                vec![(3, 0)],
+                vec![sweep(0, 8, 3)],
+                184,
+            ),
+        ] {
+            let mut evolver = walk_evolver(8, events);
+            evolver.context.max_evaluations = budget;
+            evolver.context.patient_zero_updates = 2;
+            let batches = Arc::new(Mutex::new(Vec::new()));
+            let fitness: Box<dyn Fitness> = Box::new(FavouriteNode {
+                before: 3,
+                after: 7,
+                // An event batch between the two sweeps.
+                switch_at: 28,
+                node: AtomicUsize::new(usize::MAX),
+                batches: Arc::clone(&batches),
+            });
+
+            let outcome = evolver.run(&fitness, 11);
+
+            let mut expected_batches = vec![usize::MAX];
+            for (node, events_under_it) in plan {
+                expected_batches.extend(0..network_size);
+                expected_batches.extend(std::iter::repeat_n(node, events_under_it + 1));
+            }
+            assert_eq!(
+                *batches.lock().unwrap(),
+                expected_batches,
+                "budget {budget:?}"
+            );
+            assert_eq!(
+                outcome.patient_zero_sweeps, expected_sweeps,
+                "budget {budget:?}"
+            );
+            assert_eq!(
+                outcome.evaluations, expected_evaluations,
+                "budget {budget:?}"
+            );
+
+            let events_run = outcome.history.last().unwrap().iteration;
+            assert_eq!(outcome.history.len(), events_run.div_ceil(8) + 1);
+            assert_eq!(
+                outcome.history.last().unwrap().evaluations,
+                expected_evaluations,
+                "budget {budget:?}"
             );
         }
     }
