@@ -254,8 +254,9 @@
             error. The run is refused unless the genome, expressed under this config, gives back
             the file's own edges, and unless it is alive under the bounds below. As with
             <code>base_graph</code>, the file's evaluation counts become the run's
-            <code>prior_evaluations</code>, and its <code># patient_zero</code> the node the run
-            starts under; results are still written 0-indexed. See
+            <code>prior_evaluations</code>, and its <code># patient_zero</code> is the node the run
+            starts under when <code>patient_zero = "from_file"</code>; results are still written
+            0-indexed. See
             <a href="data-and-inputs.html#saved-sda">Data &amp; Inputs</a>.</td></tr>
     <tr><td><code>min_edges_per_node</code></td><td>unset</td>
         <td>Fewest edges, per node, a network may have and still compete. See below for all
@@ -352,8 +353,9 @@
         <td>Where each epidemic starts. A node index pins it: with a base graph or a saved SDA the
             index is read in that file's own numbering and must be one of its nodes; with neither
             it must be less than <code>network_size</code>. <code>"random"</code> draws a fresh node
-            per epidemic. <code>"from_file"</code> takes the base-graph file's own
-            <code># patient_zero</code>, and is refused when the file has none. Left unset it draws
+            per epidemic. <code>"from_file"</code> takes the base-graph or saved-SDA file's own
+            <code># patient_zero</code>, and is refused when the file has none, or when an SDA run
+            names no <code>seeded_sda</code>. Left unset it draws
             a fresh node, except beside a base-graph or saved-SDA file carrying
             <code># patient_zero</code>, where it is refused until you choose. A pin naming a
             different node from the file's is used, with a warning.</td></tr>

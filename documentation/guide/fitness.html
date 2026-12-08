@@ -312,8 +312,8 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
     <tr><td><code>patient_zero</code></td><td><i>unset</i></td>
         <td>A node index pins the seed node, read in the numbering of the base graph or saved SDA
             the run starts from, when it has one. <code>"random"</code> draws a fresh one per
-            epidemic, as leaving it unset does. <code>"from_file"</code> takes the base-graph file's
-            own <code># patient_zero</code>; beside a file carrying one, leaving this unset is
+            epidemic, as leaving it unset does. <code>"from_file"</code> takes that file's own
+            <code># patient_zero</code>; beside a file carrying one, leaving this unset is
             refused. The full rules are in <a href="configuration.html">Configuration</a>.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Re-roll threshold; <code>1</code> disables.</td></tr>

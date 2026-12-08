@@ -2031,7 +2031,8 @@ mod tests {
                 &format!("{SIR_FITNESS}patient_zero = {value}\n"),
             )
         };
-        let seeded_config = |genome_keys: &str| with_patient_zero(sda_config(genome_keys), "3");
+        let seeded_config =
+            |genome_keys: &str| with_patient_zero(sda_config(genome_keys), "\"from_file\"");
         let stage_one = folder_holding(
             "seeded_sda_stage_one",
             &with_patient_zero(sda_config(""), "3"),
@@ -2079,7 +2080,7 @@ mod tests {
             let [result] =
                 <[_; 1]>::try_from(evolver.run(py, 3, 1, None).expect("a seeded run completes"))
                     .unwrap_or_else(|_| panic!("one run returns one result"));
-            assert_eq!(result.patient_zero, Some(3));
+            assert_eq!(result.patient_zero, Some(3), "the file's node, from_file");
             assert_eq!(result.prior_evaluations, first.evaluations);
             let handed_on = seeded.with_file_name("stage_two.txt");
             result
@@ -2138,6 +2139,25 @@ mod tests {
                 assert!(message.contains(expected), "{message}");
             });
         }
+
+        // Each loader raises the shared helper's warning itself, so the saved
+        // SDA's is checked here as well as the base graph's.
+        let differing = with_patient_zero(sda_config(named), "4");
+        let config_path = folder_holding("seeded_sda_differing", &differing, Some(&file));
+        let config = Config::from_toml_str(&differing).expect("the fixture parses");
+        Python::attach(|py| {
+            let messages = warnings_from(py, || {
+                config_seeded_sda(Some(py), &config, &config_path)
+                    .expect("a pin naming another node than the file's is honoured");
+            });
+            assert!(
+                messages
+                    .iter()
+                    .any(|message| message.contains("# patient_zero = 3")
+                        && message.contains("patient_zero = 4")),
+                "{messages:?}"
+            );
+        });
 
         let unseeded = Config::from_toml_str(&sda_config("seeded_sda = \"\"")).expect("parses");
         let resolved = config_seeded_sda(None, &unseeded, Path::new("config.toml"))

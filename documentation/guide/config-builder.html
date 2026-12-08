@@ -342,7 +342,7 @@ applies, so a file this page hands you loads.</p>
             <p class="cb-hint" data-hint="patient_zero">Left out, each epidemic draws a fresh node,
             but a base-graph or saved-SDA file carrying <code># patient_zero</code> is then refused
             until you choose <code>from_file</code> or <code>random</code>. <code>from_file</code>
-            needs a base-graph file carrying one, named here or loaded from Python.</p>
+            needs such a file: a base graph named here or loaded from Python, or a saved SDA.</p>
           </div>
 
           <div data-when-patient_zero="node" class="cb-field" style="max-width:20rem">
@@ -496,7 +496,7 @@ whose genome expresses to its own edges under this config.</p>
     patient_zero: [
       { v: "unset",     d: "left out: a fresh node per epidemic" },
       { v: "random",    d: "a fresh node per epidemic, whatever a file says" },
-      { v: "from_file", d: "the base-graph file's own node" },
+      { v: "from_file", d: "the base graph's or saved SDA's own node" },
       { v: "node",      d: "one node for every epidemic" }
     ]
   };
@@ -928,10 +928,12 @@ whose genome expresses to its own edges under this config.</p>
           } else if (pz !== null) {
             kv(L, "patient_zero", pz);
           }
-        } else if (state.patient_zero === "from_file" && state.genome === "sda") {
+        } else if (state.patient_zero === "from_file" && state.genome === "sda" &&
+                   raw("seeded_sda") === "") {
           note("patient_zero",
-               "is \"from_file\", but an sda genome reads no input file to take a node from; " +
-               "pin a node, or choose random for a fresh node per epidemic",
+               "is \"from_file\", but this sda run names no seeded_sda to take a node from; " +
+               "name a saved SDA with seeded_sda, pin a node, or choose random for a fresh " +
+               "node per epidemic",
                "patient_zero");
         } else if (state.patient_zero !== "unset") {
           kvs(L, "patient_zero", state.patient_zero);
