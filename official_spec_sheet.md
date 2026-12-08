@@ -1146,10 +1146,7 @@ registered (§8).
 A pyo3 extension module (`abi3-py38`). The user fills typed configuration objects in Python and
 passes them to an evolver. A hand-written TOML file is the other way in.
 
-**How the user obtains it: `pip install`, from PyPI.** Added 2026-08-13 at the joint meeting. This
-sheet specified the whole class surface without ever saying how the module reaches a user, so the
-one step between "GET exists" and "someone else runs GET" belonged to nobody. Four points, all
-binding:
+**How the user obtains it: `pip install`, from PyPI.** Four points, all binding:
 
 - **Pip installability is first-release scope**, not a later convenience.
 - **Wheels are built for the three platforms**, not source-only. Requiring a Rust toolchain to
@@ -1179,12 +1176,11 @@ be written next to the results and re-run verbatim.
 
 Two consequences to design around. Error messages will reference a TOML document the user never
 wrote, so field errors need mapping back to the Python attribute that produced them or they are
-useless. And anything large or awkward in TOML — ~~a long target profile,~~ a base graph — is
-better delivered through a setter than serialized into the document (see below). **Amended
-2026-08-09: the target profile is no longer an example of this** — it is an ordinary inline config
-value, and the reasoning is below. The base graph still is.
+useless. And anything large or awkward in TOML, such as a base graph, is better delivered through a
+setter than serialized into the document (see below). The target profile is not one: it is an
+ordinary inline config value, and the reasoning is below.
 
-**The objective is erased before dispatch; the genome is not.** Agreed 2026-08-04. The config's
+**The objective is erased before dispatch; the genome is not.** The config's
 fitness variant is turned into one `Box<dyn Fitness>` *first*, in a match that touches neither
 strategy nor genome, and the dispatch below then instantiates only strategy × genome. A new
 objective is one arm in that first match and never touches dispatch at all — where a
@@ -1267,8 +1263,8 @@ bounded no matter how the two nest.
 > configuration would make `max_cores` a property of whichever `run` call happened first — and the
 > second call with a different cap would fail outright.
 
-**`max_cores` is a memory knob as much as a CPU one, and the three sizes multiply.** Agreed
-2026-08-04. Expression materializes the whole population as `Vec<Graph>` before scoring, and
+**`max_cores` is a memory knob as much as a CPU one, and the three sizes multiply.**
+Expression materializes the whole population as `Vec<Graph>` before scoring, and
 `Graph` is a **dense** `network_size × network_size` matrix however sparse the graph actually is
 (§2). Peak memory is therefore roughly
 
@@ -1329,18 +1325,15 @@ through setters before `run`:
   performance choice agree.
 
 - **The target profile for `epi_prof_match`.** A user-supplied vector of newly-infected counts.
-  **Amended 2026-08-09 at the joint meeting** (`collab.md` #24) — ~~passed as a sequence of numbers
-  through a setter rather than serialized into the generated TOML — it is bulk data, and a long
-  inline array makes the provenance document unreadable.~~ It is an **ordinary inline config
-  value**, `target_profile`, written into the document like any other field: a TOML array for the
-  file front end, a Python list on `FitnessConfig.EpiProfMatch` for the Python one. Both front ends
+  It is an **ordinary inline config value**, `target_profile`, written into the document like any
+  other field: a TOML array for the file front end, a Python list on `FitnessConfig.EpiProfMatch` for the Python one. Both front ends
   therefore hand over the same list of numbers, and no setter is involved.
 
-  **Why the reversal.** Keeping it out of the document was meant to protect readability, but it
-  cost the thing the document exists for: a run whose target lived outside the config could not be
-  reproduced from the config alone, so `to_toml()`'s provenance record was incomplete for exactly
-  one objective. A verbose `[fitness]` block is a smaller price than a provenance document that
-  silently omits the thing being matched against.
+  **Why it is in the config.** Keeping it out of the document would protect readability at the cost
+  of the thing the document exists for: a run whose target lived outside the config could not be
+  reproduced from the config alone, so `to_toml()`'s provenance record would be incomplete for
+  exactly one objective. A verbose `[fitness]` block is a smaller price than a provenance document
+  that silently omits the thing being matched against.
 
   Validated non-empty and finite by `Config::validate` alongside every other check, so a malformed
   target fails before any evolution starts rather than producing an RMSE against nothing. Required
@@ -1350,7 +1343,7 @@ through setters before `run`:
   **The profile is the target verbatim.** GET neither prepends patient zero nor rescales the
   profile: a target is compared exactly as the user wrote it, at the size of the network being built.
   Two conventions that would change it silently are deliberately absent, namely prepending the first
-  element and multiplying every value to normalize against a fixed node count. Decided 2026-08-09: a
+  element and multiplying every value to normalize against a fixed node count. A
   silent one-step shift and a silent rescale are two ways to get a wrong number rather than an
   error, and neither is worth carrying for comparability with archived runs whose network size is
   usually not 128 anyway.
@@ -1359,8 +1352,7 @@ through setters before `run`:
   representations **stack with no new data format** — evolve a topology with SDA, then refine it
   with edge-edit.
 - **The reference set for §5.4's structural-distance objective**, `set_fitness_targets(...)`. Same
-  reasoning as the base graph: bulk graph data, not a config value. Added 2026-08-17 at the joint
-  meeting.
+  reasoning as the base graph: bulk graph data, not a config value.
 
 Two structural rules keep the parallelism real: expression happens in parallel *before* any Python
 is called — never call Python from inside a rayon closure — and the long Rust portion releases the
@@ -1390,12 +1382,10 @@ randomly drawn gene fields and must be no-ops when their preconditions fail, so 
 engine-generated indices is wrong for caller-supplied data at the boundary.
 
 **A base graph or a reference set (§5.4) may also arrive from a file, not just a setter call.**
-Added 2026-08-17 at the joint meeting — `collab.md` #75. One edge per line, `start,end,weight`,
+One edge per line, `start,end,weight`,
 comma-delimited, any line ending; a **bulk reference set is one such file per graph in a folder**,
-read in a fixed and reported order. ~~Both loaders take~~ ~~**Both loaders and the in-memory setter
-take** (amended 2026-08-18 — James, see §5.4) a shared `min_node_index`~~ **Struck for the file
-loaders, 2026-09-13: an edge file declares its own lowest node index and that declaration replaces the
-parameter (§5.4, GitHub #215).** A caller whose own data is not 0-indexed does not have to renumber it
+read in a fixed and reported order. An edge file declares its own lowest node index (§5.4). A caller
+whose own data is not 0-indexed does not have to renumber it
 by hand — every index shifts to 0 once on the way in, and only the run's evolved output graph shifts
 back on the way out (§5.4, §6), though which numbering it shifts back into is one of the two questions
 §5.4 leaves open. Validated
@@ -1406,8 +1396,8 @@ rejected outright and names the offending line, a repeated edge (canonicalized a
 edge warns, a negative weight is rejected, a missing file is a loud error, and an empty file is a
 warning with an empty graph. Floating-point weights are out of scope for now.
 
-**Every caller-supplied edge file carries `# nodes = N`, and there is no inference fallback.** Added
-2026-08-20 at the joint meeting. A line beginning `#` is a comment; only `nodes` is read from one, so
+**Every caller-supplied edge file carries `# nodes = N`, and there is no inference fallback.**
+A line beginning `#` is a comment; only `nodes` is read from one, so
 every file that already existed stays syntactically valid and line 1 never becomes permanently
 special-cased. A file without the header is **rejected** — not inferred from `highest index + 1`,
 because two ways to reach a node count means one right and one quietly wrong by exactly the trailing
@@ -1426,15 +1416,11 @@ Three consequences, all deliberate:
 - **A reference graph's size is never an error** and must not become one. Reference graphs are real
   data of varying size, and §5.4 compares normalized distributions precisely so that they can be.
 - **GET writes the format it reads.** The run output of §6.4 is a loadable edge file, so a run's
-  winner is meant to go straight back in as the next run's base graph. ~~It does not yet do so on
-  every route — the config-driven route has no entry point for a base graph at all~~ **Corrected
-  2026-09-13, and the claim was wrong in both its readings.** `GraphEvolver` has `set_base_graph` and
-  `set_base_graph_from_file`, so the library route has always had an entry point; and
-  `config.example.toml` gained a `base_graph` key, so the narrower "TOML and the CLI cannot name one"
-  is false too. The setter remains the route for a file numbered from anything but the declared
-  lowest index. ~~and a written file does not record which `min_node_index` produced it~~ **Settled
-  2026-09-13: the file declares its own lowest node index and that declaration replaces the loader
-  parameter**, so a written file records it and a file without the header is an error.
+  winner is meant to go straight back in as the next run's base graph. `GraphEvolver` has
+  `set_base_graph` and `set_base_graph_from_file`, and the config's `base_graph` key names one for
+  the TOML and the CLI. The setter remains the route for a file numbered from anything but the
+  declared lowest index. The file declares its own lowest node index, so a written file records it
+  and a file without the header is an error.
 
 ---
 
@@ -1443,9 +1429,7 @@ Three consequences, all deliberate:
 **None.** Every design question raised while writing this sheet is settled. What remains is
 implementation, and the sequencing for that lives in a separate document.
 
-~~Two things are decided here but not yet true of the code: the one-mutation contract with
-`max_mutations` (§4), and the SDA alphabet derived from the edge cap (§3.2).~~ **Both are now true
-of the code** — corrected 2026-08-13 at the joint meeting. Where this sheet and the code disagree,
+Where this sheet and the code disagree,
 **this sheet is the intent** — that is the one place the usual "the repo wins" rule is inverted,
 because the code may not have caught up yet.
 
