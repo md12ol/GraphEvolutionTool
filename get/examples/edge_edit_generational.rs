@@ -81,9 +81,9 @@
 //!   validated once into an [`EdgeEditOperators`] the whole population shares,
 //!   and the base graph the edit script runs against is supplied by you.
 //! - **A chosen starting population, not only a random one.** `genes` is
-//!   readable, and `new_with_operators` is what feeds a gene sequence back —
-//!   a recorded edit script, a previous run's winner, or the do-nothing
-//!   individual built below.
+//!   readable, and `new_with_operators` is what feeds a gene sequence back:
+//!   a recorded edit script, a previous run's winner read back from its print
+//!   by `EdgeEditGenome::parse_genes`, or the do-nothing individual built below.
 //!
 //! The objective is `EpiSpread`, one GET ships, constructed by hand rather
 //! than named in a config file. A library caller assembles its sampling
@@ -260,9 +260,22 @@ fn main() {
         last_row.iteration,
     );
 
-    // The genome is here too, not just the graph it expressed to — so a run's
-    // winner can be fed back into a later one through `new_with_operators`.
+    // The genome is here too, not just the graph it expressed to, and its
+    // printed form loses nothing: `parse_genes` reads it back, from this string
+    // or from a result file's `# genome = ` line, so a run's winner can seed a
+    // later run through `new_with_operators`.
     let repr = outcome.best_genome.print();
     let head: String = repr.chars().take(60).collect();
     println!("  best genome: {head}...");
+
+    let replayed = EdgeEditGenome::new_with_operators(
+        EdgeEditGenome::parse_genes(&repr).expect("a printed genome parses back"),
+        Arc::clone(&operators),
+    );
+    let replay_context = EdgeEditContext {
+        base_graph: ring(NUM_NODES),
+        mutation: EdgeEditMutation::RerollGene,
+    };
+    assert_eq!(replayed.express(&replay_context), outcome.best_graph);
+    println!("  read back from its print, it expresses to the same graph");
 }

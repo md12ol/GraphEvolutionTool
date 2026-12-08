@@ -348,7 +348,10 @@ and mutation. Every one is set from the config and has an
   A printed genome carries every field of every gene, one compact token per gene in a fixed order,
   <code>op:a,b,i,j,forward,fill_or_clear</code>, with the two flags as <code>0</code> or
   <code>1</code>: <code>Add:0,12,7,3,1,0</code> adds one edge copy between nodes 0 and 12, and its
-  neighbour indices and direction are drawn but unread.
+  neighbour indices and direction are drawn but unread. Nothing is lost in printing:
+  <code>EdgeEditGenome::parse_genes</code> reads a printed genome, such as a result file's
+  <code># genome = </code> line, back into its genes, and <code>new_with_operators</code> turns
+  them into a genome again, so a winner can seed a later run.
 </p>
 
 <h4 id="operations">The Nine Operations</h4>

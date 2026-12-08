@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::num::NonZeroUsize;
+use std::str::FromStr;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::OnceLock;
@@ -90,6 +91,48 @@ impl fmt::Display for EdgeEditGene {
             u8::from(self.forward),
             u8::from(self.fill_or_clear),
         )
+    }
+}
+
+/// Reads back one token as `Display` writes it.
+impl FromStr for EdgeEditGene {
+    type Err = String;
+
+    fn from_str(token: &str) -> Result<Self, Self::Err> {
+        let Some((name, fields)) = token.split_once(':') else {
+            return Err(format!(
+                "`{token}` is not `op:a,b,i,j,forward,fill_or_clear`"
+            ));
+        };
+        let mut op = None;
+        for candidate in OPERATIONS {
+            if candidate.name() == name {
+                op = Some(candidate);
+            }
+        }
+        let Some(op) = op else {
+            return Err(format!("`{token}` names no operation"));
+        };
+
+        let fields: Vec<&str> = fields.split(',').collect();
+        let &[a, b, i, j, forward, fill_or_clear] = fields.as_slice() else {
+            return Err(format!("`{token}` needs six fields after the operation"));
+        };
+        let number = |field: &str| format!("`{token}` has `{field}` where a number belongs");
+        let flag = |field: &str| match field {
+            "0" => Ok(false),
+            "1" => Ok(true),
+            _ => Err(format!("`{token}` has `{field}` where 0 or 1 belongs")),
+        };
+        Ok(Self {
+            op,
+            a: a.parse().map_err(|_| number(a))?,
+            b: b.parse().map_err(|_| number(b))?,
+            i: i.parse().map_err(|_| number(i))?,
+            j: j.parse().map_err(|_| number(j))?,
+            forward: flag(forward)?,
+            fill_or_clear: flag(fill_or_clear)?,
+        })
     }
 }
 
@@ -252,6 +295,45 @@ impl EdgeEditGenome {
         Self { genes, operators }
     }
 
+    /// Read back the genes of a genome as [`Genome::print`] wrote it, for
+    /// [`new_with_operators`](Self::new_with_operators) to rebuild it. A result
+    /// file carries that text on its `# genome = ` line.
+    ///
+    /// Fails, naming the problem, on text `print` could not have written,
+    /// including a gene count that disagrees with the genes listed.
+    pub fn parse_genes(printed: &str) -> Result<Vec<EdgeEditGene>, String> {
+        let malformed = || {
+            format!(
+                "expected `EdgeEditGenome(<count> ops): [<gene> ...]`, got `{}`",
+                printed.trim()
+            )
+        };
+        let Some(rest) = printed.trim().strip_prefix("EdgeEditGenome(") else {
+            return Err(malformed());
+        };
+        let Some((count, rest)) = rest.split_once(" ops): [") else {
+            return Err(malformed());
+        };
+        let Some(tokens) = rest.strip_suffix(']') else {
+            return Err(malformed());
+        };
+        let Ok(count) = count.parse::<usize>() else {
+            return Err(malformed());
+        };
+
+        let mut genes = Vec::with_capacity(count);
+        for token in tokens.split_whitespace() {
+            genes.push(token.parse()?);
+        }
+        if genes.len() != count {
+            return Err(format!(
+                "the genome says {count} genes but lists {}",
+                genes.len()
+            ));
+        }
+        Ok(genes)
+    }
+
     /// Generate a random genome drawing operations from a shared operation
     /// mix, and vertices from the base graph `context` carries.
     pub fn random_with_operators<R: Rng + ?Sized>(
@@ -355,7 +437,8 @@ impl Genome for EdgeEditGenome {
     }
 
     /// Every gene as its token, space-separated on one line, so the printed
-    /// genome carries every field of every gene.
+    /// genome carries every field of every gene and
+    /// [`parse_genes`](EdgeEditGenome::parse_genes) reads it back unchanged.
     fn print(&self) -> String {
         let mut out = format!("EdgeEditGenome({} ops): [", self.genes.len());
         for (index, gene) in self.genes.iter().enumerate() {
@@ -859,5 +942,46 @@ mod tests {
             "EdgeEditGenome(3 ops): \
              [Swap:1023,7,4294967295,5,1,0 Null:0,0,0,0,0,0 Delete:2,3,0,0,0,1]"
         );
+    }
+
+    // A printed winner is what a later run is seeded from, so every field of
+    // every gene has to come back, at a size where vertices pass 256 and with
+    // both flags drawn.
+    #[test]
+    fn a_printed_genome_parses_back_to_the_same_genes() {
+        let mut rng = StdRng::seed_from_u64(19);
+        let operators = EdgeEditOperators::new(EdgeEditOperationWeights::default(), 0.5).unwrap();
+        let genome = EdgeEditGenome::random_with_operators(
+            512,
+            operators,
+            &context_on(Graph::new(1024, 3)),
+            &mut rng,
+        );
+        assert_eq!(
+            EdgeEditGenome::parse_genes(&genome.print()),
+            Ok(genome.genes.clone())
+        );
+        assert_eq!(
+            EdgeEditGenome::parse_genes("EdgeEditGenome(0 ops): []"),
+            Ok(Vec::new())
+        );
+
+        for (printed, complaint) in [
+            ("[Add:0,1,0,0,0,0]", "expected `EdgeEditGenome"),
+            (
+                "EdgeEditGenome(2 ops): [Add:0,1,0,0,0,0]",
+                "says 2 genes but lists 1",
+            ),
+            (
+                "EdgeEditGenome(1 ops): [Grow:0,1,0,0,0,0]",
+                "names no operation",
+            ),
+            ("EdgeEditGenome(1 ops): [Add:0,1,0,0,0]", "six fields"),
+            ("EdgeEditGenome(1 ops): [Add:0,1,0,0,2,0]", "0 or 1"),
+            ("EdgeEditGenome(1 ops): [Add:0,-1,0,0,0,0]", "a number"),
+        ] {
+            let error = EdgeEditGenome::parse_genes(printed).unwrap_err();
+            assert!(error.contains(complaint), "{printed}: got {error}");
+        }
     }
 }
