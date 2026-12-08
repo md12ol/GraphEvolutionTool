@@ -409,8 +409,8 @@ pub(crate) fn sda_start<R: Rng + ?Sized>(
 /// How many random SDAs in a row may be dead before a run gives up.
 ///
 /// Bounds that admit nothing would otherwise hang the run, and Python cannot
-/// interrupt it. The published bounds leave about 1 draw in 400 alive, so a
-/// run that can start does not reach this by bad luck.
+/// interrupt it. The cap is high enough that bounds which can be met do not
+/// stop a run by bad luck, though sparse bounds usually need `zero_probability`.
 const MAX_DEAD_DRAWS: usize = 10_000;
 
 /// Draw random SDAs until one is alive.
