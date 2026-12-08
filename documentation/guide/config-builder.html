@@ -238,8 +238,9 @@ applies, so a file this page hands you loads.</p>
             <input type="text" id="seeded_sda" placeholder="left out: every individual is random">
             <p class="cb-hint" data-hint="seeded_sda">An earlier SDA run's result file, resolved relative
             to the config file's own directory. Its genome takes one slot of the first generation, and
-            must express to that file's edges under this config. The run starts under the file's
-            patient zero and reports its evaluation counts as <code>prior_evaluations</code>.</p>
+            must express to that file's edges under this config. The run reports the file's
+            evaluation counts as <code>prior_evaluations</code>, and starts under its patient zero
+            when <code>patient_zero</code> is <code>from_file</code>.</p>
           </div>
 
           <details class="cb-adv">
