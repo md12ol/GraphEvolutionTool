@@ -77,6 +77,12 @@ gene_length = 256
 # Set this to false to make every individual a random edit script instead.
 # seed_base_graph = true
 
+# The chance a new gene fills or clears: its `add` takes the edge to the
+# multiplicity cap and its `delete` removes every copy, rather than each changing
+# one copy. No other operation reads it. 0.5 gives the published edge-edit runs'
+# even mix of single and maximal edits.
+# fill_or_clear_probability = 0.0
+
 # The probability of each edit operation: the nine sum to 1, and one left out
 # is 0.0. Omit the table and all nine are equally likely.
 # [genome.operation_weights]

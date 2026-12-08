@@ -203,6 +203,14 @@ applies, so a file this page hands you loads.</p>
             <p class="cb-hint">Only matters to a run given a base graph, here or from Python.</p>
           </div>
 
+          <div class="cb-field">
+            <label class="cb-label" for="fill_or_clear_probability">Fill or clear <span class="key">fill_or_clear_probability</span></label>
+            <input type="number" id="fill_or_clear_probability" min="0" max="1" step="0.01" value="0">
+            <p class="cb-hint" data-hint="fill_or_clear_probability">Chance a new gene's <code>add</code>
+            takes its edge to the cap and its <code>delete</code> removes every copy, rather than each
+            changing one. No other operation reads it; 0.5 is an even mix.</p>
+          </div>
+
           <details class="cb-adv">
             <summary>Operation weights <span class="sum-note">all equal unless set; the ones you set must sum to 1</span></summary>
             <div class="cb-adv-body">
@@ -508,6 +516,7 @@ that exists and states its own numbering.</p>
   var DEFAULTS = {
     max_edge_multiplicity: 1, max_mutations: 1, elite_count: 1,
     replacement: "worst", crossover: "two_point", seed_base_graph: "true",
+    fill_or_clear_probability: 0,
     init_state: 0, init_char_mutation_rate: 0.04, transition_vs_response_rate: 0.5,
     min_epidemic_length: 3, max_epidemic_retries: 5,
     density_weight: 1
@@ -632,7 +641,7 @@ that exists and states its own numbering.</p>
      (measured, it coerces) but writing `1.0` matches config.example.toml and
      keeps a rate visibly a rate. */
   var FLOAT_KEYS = {
-    crossover_rate: 1, mutation_rate: 1,
+    crossover_rate: 1, mutation_rate: 1, fill_or_clear_probability: 1,
     init_char_mutation_rate: 1, transition_vs_response_rate: 1, zero_probability: 1,
     min_edges_per_node: 1, max_edges_per_node: 1, min_weight_per_node: 1, max_weight_per_node: 1,
     infection_rate: 1, density_weight: 1
@@ -838,6 +847,8 @@ that exists and states its own numbering.</p>
         var base = raw("base_graph");
         if (base !== "") { kvs(L, "base_graph", path(base)); }
         opt(L, "seed_base_graph", state.seed_base_graph);
+        opt(L, "fill_or_clear_probability",
+            rate("fill_or_clear_probability", "a fill-or-clear probability"));
 
         // A blank weight is left out, which the parser reads as 0.0; all blank
         // leaves the table out, which it reads as all nine equally likely.

@@ -181,6 +181,11 @@ pub struct EdgeEditGenomeConfig {
     /// left out of the table is 0.0; with no table, all nine are equal.
     #[serde(default)]
     pub operation_weights: EdgeEditOperationWeights,
+    /// Chance a new gene fills or clears: its `Add` takes the edge to the cap
+    /// and its `Delete` removes every copy, rather than each changing one.
+    /// No other operation reads it. Defaults to 0.0.
+    #[serde(default)]
+    pub fill_or_clear_probability: f64,
     /// Which mutation this representation applies.
     #[serde(default)]
     pub mutation: EdgeEditMutationConfig,
@@ -957,6 +962,12 @@ impl Config {
             GenomeConfig::EdgeEdit(edge_edit) => {
                 if let Err(constraint) = edge_edit.operation_weights.validate() {
                     return Err(invalid("operation_weights", constraint));
+                }
+                if !(0.0..=1.0).contains(&edge_edit.fill_or_clear_probability) {
+                    return Err(invalid(
+                        "fill_or_clear_probability",
+                        "must be between 0.0 and 1.0",
+                    ));
                 }
             }
             GenomeConfig::Sda(sda) => {
@@ -2312,6 +2323,35 @@ num_epidemics  = 30
         assert_eq!(validation_field(&relative), "operation_weights");
         let message = relative.validate().unwrap_err().to_string();
         assert!(message.contains("before v0.95"), "got: {message}");
+    }
+
+    // Left out, the key must be 0.0 so an existing config keeps its one-copy
+    // Add and Delete; out of range it must fail at load, not when a run builds
+    // its sampler.
+    #[test]
+    fn fill_or_clear_probability_defaults_to_zero_and_is_checked_at_load() {
+        let probability = |config: &Config| match &config.genome {
+            GenomeConfig::EdgeEdit(edge_edit) => edge_edit.fill_or_clear_probability,
+            other => panic!("expected an edge-edit genome, got {other:?}"),
+        };
+        let omitted = Config::from_toml_str(&config_text("")).expect("config should parse");
+        assert_eq!(probability(&omitted), 0.0);
+        let half = Config::from_toml_str(&config_text("fill_or_clear_probability = 0.5"))
+            .expect("config should parse");
+        assert_eq!(probability(&half), 0.5);
+        assert!(half.validate().is_ok());
+
+        for value in ["-0.1", "1.5", "nan"] {
+            let config = Config::from_toml_str(&config_text(&format!(
+                "fill_or_clear_probability = {value}"
+            )))
+            .expect("config should parse");
+            assert_eq!(
+                validation_field(&config),
+                "fill_or_clear_probability",
+                "{value} should be rejected"
+            );
+        }
     }
 
     /// Build a config whose only unusual part is its `[fitness]` table.

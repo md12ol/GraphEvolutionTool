@@ -115,7 +115,9 @@ a short page. The same headings are what `check_refs.py`'s `heading_ids` check s
   makes these citations checkable rather than hopeful, and the checker below enforces it.
 - **`assets/convergence.svg` and `assets/evolved-network.svg` are generated**, by
   `tools/make_doc_figures.py` from real runs. Neither is hand-drawn; regenerate rather than editing
-  either file directly.
+  either file directly. Two copies are not generated: `guide/fitness.html` inlines the convergence
+  plot so it follows the theme, and `index.html`'s alt text gives the winner's edge count. Update
+  both after a regeneration.
 
 ---
 

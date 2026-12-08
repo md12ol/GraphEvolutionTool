@@ -329,6 +329,7 @@ pub enum PyGenomeConfig {
         operation_weights = None,
         mutation = None,
         seed_base_graph = None,
+        fill_or_clear_probability = None,
     ))]
     EdgeEdit {
         gene_length: usize,
@@ -340,6 +341,10 @@ pub enum PyGenomeConfig {
         /// leaves it unedited; omitted, it does. With no base graph it has no
         /// effect.
         seed_base_graph: Option<bool>,
+        /// Chance a new gene's `Add` fills its edge to the cap and its
+        /// `Delete` removes every copy, rather than each changing one;
+        /// omitted, 0.0.
+        fill_or_clear_probability: Option<f64>,
     },
     /// No `num_chars`: the alphabet is `max_edge_multiplicity + 1`, so every
     /// character is a legal edge weight.
@@ -586,6 +591,7 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "tournament_size" => Some("config.selection.tournament_size"),
         "size" => Some("config.scope.size"),
         "operation_weights" => Some("config.genome.operation_weights"),
+        "fill_or_clear_probability" => Some("config.genome.fill_or_clear_probability"),
         "init_state" => Some("config.genome.init_state"),
         "init_char_mutation_rate" => Some("config.genome.init_char_mutation_rate"),
         "transition_vs_response_rate" => Some("config.genome.transition_vs_response_rate"),
@@ -957,6 +963,7 @@ impl PyGenomeConfig {
                 operation_weights,
                 mutation,
                 seed_base_graph,
+                fill_or_clear_probability,
             } => {
                 table.insert("type".to_string(), Value::String("edge_edit".to_string()));
                 table.insert(
@@ -967,6 +974,12 @@ impl PyGenomeConfig {
                 // rather than this writing a second copy of them.
                 if let Some(seed) = seed_base_graph {
                     table.insert("seed_base_graph".to_string(), Value::Boolean(*seed));
+                }
+                if let Some(probability) = fill_or_clear_probability {
+                    table.insert(
+                        "fill_or_clear_probability".to_string(),
+                        Value::Float(*probability),
+                    );
                 }
                 if let Some(weights) = operation_weights {
                     table.insert(
@@ -1184,6 +1197,7 @@ mod tests {
                 operation_weights: None,
                 mutation: Some(PyEdgeEditMutationConfig::RerollGene {}),
                 seed_base_graph: Some(false),
+                fill_or_clear_probability: Some(0.5),
             },
             PyFitnessConfig::EpiSpread {
                 sir: PySirParams::new(0.05, 30, None, 3, 5),
@@ -1272,11 +1286,13 @@ mod tests {
             GenomeConfig::EdgeEdit(EdgeEditGenomeConfig {
                 gene_length,
                 operation_weights,
+                fill_or_clear_probability,
                 mutation,
                 base_graph,
                 seed_base_graph,
             }) => {
                 assert_eq!(gene_length, 256);
+                assert_eq!(fill_or_clear_probability, 0.5);
                 // Omitted from the document, so serde's default supplies it.
                 assert_eq!(operation_weights, EdgeEditOperationWeights::default());
                 // Likewise the mutation operator: `mirror()` names it
@@ -1480,6 +1496,7 @@ mod tests {
             )),
             mutation: None,
             seed_base_graph: None,
+            fill_or_clear_probability: None,
         };
 
         let text = config.to_toml().expect("renders");
