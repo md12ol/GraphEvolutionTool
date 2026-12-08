@@ -646,8 +646,8 @@ class Sweeps:
     the best total until the next sweep. Each sweep costs
     `(network_size + 1) * population_size` evaluations.
 
-    Refused at construction when `count` is 0, and refused when handed to an
-    evolver for a generational run.
+    Refused at construction when `count` is below 1, and refused when handed to
+    an evolver for a generational run.
     """
     def __init__(self, count: int) -> None:
         ...

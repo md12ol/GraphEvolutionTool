@@ -83,10 +83,10 @@ impl PySirParams {
 /// the best total until the next sweep. Each sweep costs
 /// `(network_size + 1) * population_size` evaluations.
 ///
-/// Refused at construction when `count` is 0, and refused when handed to an
-/// evolver for a generational run.
-#[pyclass(name = "Sweeps", module = "get", frozen, eq)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Refused at construction when `count` is below 1, and refused when handed to
+/// an evolver for a generational run.
+#[pyclass(name = "Sweeps", module = "get", frozen, eq, hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PySweeps {
     count: NonZeroUsize,
 }
@@ -94,13 +94,13 @@ pub struct PySweeps {
 #[pymethods]
 impl PySweeps {
     #[new]
-    fn new(count: usize) -> PyResult<Self> {
-        match NonZeroUsize::new(count) {
+    fn new(count: i64) -> PyResult<Self> {
+        match usize::try_from(count).ok().and_then(NonZeroUsize::new) {
             Some(count) => Ok(Self { count }),
-            None => Err(PyValueError::new_err(
-                "Sweeps(0) never sweeps; give a count of at least 1, or a node, \"random\" \
+            None => Err(PyValueError::new_err(format!(
+                "Sweeps({count}) never sweeps; give a count of at least 1, or a node, \"random\" \
                  or \"from_file\" for a run that never sweeps",
-            )),
+            ))),
         }
     }
 
@@ -1541,7 +1541,10 @@ mod tests {
                 assert!(message.contains("\"random\""), "{message}");
                 assert!(message.contains("Sweeps(n)"), "{message}");
             }
-            assert!(PySweeps::new(0).is_err(), "zero sweeps never sweeps");
+            for count in [0, -1] {
+                let refused = PySweeps::new(count).expect_err("never sweeps");
+                assert!(refused.is_instance_of::<PyValueError>(py), "{refused}");
+            }
         });
     }
 
