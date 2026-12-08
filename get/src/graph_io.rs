@@ -16,6 +16,11 @@
 //! An optional `# patient_zero = N` names the node a run's epidemics started
 //! from, in the same numbering as the rows, so it is shifted with them.
 //!
+//! A result file also carries `# evaluations = N` and `# prior_evaluations = N`,
+//! the evaluations its run spent and those spent by the runs before it, and a
+//! `# genome` block that ends at `# nodes`. A file without them reads as 0, 0
+//! and no genome, since a graph written by hand records no run.
+//!
 //! **Everything is validated before anything is built**, because
 //! [`Graph::set_edge`](crate::graph::Graph::set_edge) absorbs the failures this
 //! module reports — returning early on a bad endpoint or a self-loop, clamping
@@ -47,6 +52,16 @@ pub struct EdgeFile {
     /// The node from the file's `# patient_zero = N` header, shifted to
     /// 0-indexing like the edges. `None` when the file has no such header.
     pub patient_zero: Option<usize>,
+    /// The evaluations the run that wrote this file spent, from its
+    /// `# evaluations = N` header; 0 without one.
+    pub evaluations: usize,
+    /// The evaluations spent before that run, from `# prior_evaluations = N`;
+    /// 0 without one.
+    pub prior_evaluations: usize,
+    /// The `# genome` block as written, `#` prefixes included: the
+    /// `# genome =` line and every comment line after it up to `# nodes`.
+    /// `None` when the file has no such block.
+    pub genome: Option<String>,
 }
 
 impl EdgeFile {
@@ -98,6 +113,12 @@ pub enum RowProblem {
     /// A `# patient_zero` header naming a node outside the file's own
     /// `# nodes` range. Carries the index and the range it missed.
     PatientZeroOutOfRange { index: i64, low: i64, high: i64 },
+    /// A `# evaluations` or `# prior_evaluations` header whose value is not a
+    /// whole number of 0 or more. Carries the key.
+    NonNumericCount { key: &'static str },
+    /// A second `# evaluations`, `# prior_evaluations` or `# genome` header.
+    /// Carries the key and the line the first one was on.
+    RepeatedHeader { key: &'static str, first: usize },
     /// A `# min_node_index` line whose value is not a whole number of 0 or more.
     NonNumericMinNodeIndex,
     /// A second `# min_node_index` line. Carries the line the first one was on.
@@ -176,6 +197,16 @@ impl std::fmt::Display for RowProblem {
                 f,
                 "the `# patient_zero` header names node {index}, outside this file's \
                  {low}..={high}; patient zero must be a node of the graph"
+            ),
+            RowProblem::NonNumericCount { key } => write!(
+                f,
+                "the `# {key}` header is not a whole number of 0 or more; write it as \
+                 `# {key} = 0`"
+            ),
+            RowProblem::RepeatedHeader { key, first } => write!(
+                f,
+                "a second `# {key}` header, line {first} having already given one; a \
+                 file records one run, so two is a contradiction rather than an override"
             ),
             RowProblem::NonNumericMinNodeIndex => write!(
                 f,
@@ -392,15 +423,75 @@ pub fn parse_edge_list(
     let mut warnings = Vec::new();
     let mut declared_nodes: Option<(usize, usize)> = None;
     let mut declared_patient_zero: Option<(i64, usize)> = None;
+    let mut declared_evaluations: Option<(usize, usize)> = None;
+    let mut declared_prior_evaluations: Option<(usize, usize)> = None;
+    let mut genome: Option<(String, usize)> = None;
+    let mut genome_open = false;
 
     for (index, raw_line) in text.lines().enumerate() {
         let line = index + 1;
         let trimmed = raw_line.trim();
+
+        // A genome's printed lines are free text, so inside the block nothing
+        // is read as a header; the block is closed by `# nodes` or by the
+        // first line that is not a comment.
+        if genome_open {
+            let closes = match trimmed.strip_prefix('#') {
+                Some(comment) => header_value(comment, "nodes").is_some(),
+                None => true,
+            };
+            if closes {
+                genome_open = false;
+            } else if let Some((block, _)) = genome.as_mut() {
+                block.push_str(raw_line);
+                block.push('\n');
+                continue;
+            }
+        }
+
         if trimmed.is_empty() {
             continue;
         }
 
         if let Some(comment) = trimmed.strip_prefix('#') {
+            if header_value(comment, "genome").is_some() {
+                if let Some((_, first)) = genome {
+                    return Err(GraphLoadError::Row {
+                        path: source.to_string(),
+                        line,
+                        problem: RowProblem::RepeatedHeader {
+                            key: "genome",
+                            first,
+                        },
+                    });
+                }
+                genome = Some((format!("{raw_line}\n"), line));
+                genome_open = true;
+                continue;
+            }
+
+            if let Some(value) = header_value(comment, "evaluations") {
+                record_count(
+                    &mut declared_evaluations,
+                    "evaluations",
+                    value,
+                    source,
+                    line,
+                )?;
+                continue;
+            }
+
+            if let Some(value) = header_value(comment, "prior_evaluations") {
+                record_count(
+                    &mut declared_prior_evaluations,
+                    "prior_evaluations",
+                    value,
+                    source,
+                    line,
+                )?;
+                continue;
+            }
+
             if let Some(value) = header_value(comment, "patient_zero") {
                 let Ok(node) = value.trim().parse::<i64>() else {
                     return Err(GraphLoadError::Row {
@@ -590,7 +681,39 @@ pub fn parse_edge_list(
         num_nodes: count,
         min_node_index,
         patient_zero,
+        evaluations: declared_evaluations.map_or(0, |(count, _)| count),
+        prior_evaluations: declared_prior_evaluations.map_or(0, |(count, _)| count),
+        genome: genome.map(|(block, _)| block),
     })
+}
+
+/// Record a `# <key> = N` evaluation count, refusing a value that is not a
+/// whole number of 0 or more and a second line for the same key.
+fn record_count(
+    slot: &mut Option<(usize, usize)>,
+    key: &'static str,
+    value: &str,
+    source: &str,
+    line: usize,
+) -> Result<(), GraphLoadError> {
+    let Ok(count) = value.trim().parse::<usize>() else {
+        return Err(GraphLoadError::Row {
+            path: source.to_string(),
+            line,
+            problem: RowProblem::NonNumericCount { key },
+        });
+    };
+
+    if let Some((_, first)) = *slot {
+        return Err(GraphLoadError::Row {
+            path: source.to_string(),
+            line,
+            problem: RowProblem::RepeatedHeader { key, first },
+        });
+    }
+
+    *slot = Some((count, line));
+    Ok(())
 }
 
 /// The text's `# min_node_index = N`.
@@ -808,6 +931,35 @@ mod tests {
         assert_eq!(loaded.edges, vec![(0, 1, 1), (1, 2, 3)]);
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
         assert_eq!(loaded.patient_zero, None);
+        // A graph written by hand records no run, and a hand-off from it
+        // carries nothing rather than being refused.
+        assert_eq!((loaded.evaluations, loaded.prior_evaluations), (0, 0));
+        assert_eq!(loaded.genome, None);
+    }
+
+    /// What a result file holds above its rows, read the way a later run reads
+    /// it: the genome block verbatim, and the counts written after `# nodes`
+    /// so the block cannot take them in.
+    #[test]
+    fn a_result_files_genome_block_ends_at_the_node_count_and_its_counts_are_read() {
+        let loaded = parse_raw(
+            "# best_fitness = 12.5\n\
+             # genome = init_char: 0\n\
+             # 0 + 0 -> 1 [ 1 1 1 ]\n\
+             # 0 + 1 -> 1 [ 0 1 ]\n\
+             # nodes = 5\n\
+             # evaluations = 1200\n\
+             # prior_evaluations = 300\n\
+             0,1,1\n",
+        )
+        .expect("a result file loads as an edge list");
+
+        assert_eq!(
+            loaded.genome.as_deref(),
+            Some("# genome = init_char: 0\n# 0 + 0 -> 1 [ 1 1 1 ]\n# 0 + 1 -> 1 [ 0 1 ]\n")
+        );
+        assert_eq!((loaded.evaluations, loaded.prior_evaluations), (1200, 300));
+        assert_eq!(loaded.num_nodes, 5);
     }
 
     #[test]
@@ -923,6 +1075,32 @@ mod tests {
                 "# patient_zero = 1\n# nodes = 5\n0,1,1\n# patient_zero = 1\n"
             )),
             (4, RowProblem::RepeatedPatientZero { first: 1 })
+        );
+        assert_eq!(
+            problem(parse_raw("# nodes = 5\n# evaluations = -3\n0,1,1\n")),
+            (2, RowProblem::NonNumericCount { key: "evaluations" })
+        );
+        assert_eq!(
+            problem(parse_raw(
+                "# nodes = 5\n# prior_evaluations = 1\n# prior_evaluations = 2\n"
+            )),
+            (
+                3,
+                RowProblem::RepeatedHeader {
+                    key: "prior_evaluations",
+                    first: 2,
+                }
+            )
+        );
+        assert_eq!(
+            problem(parse_raw("# genome = a\n# nodes = 5\n# genome = b\n")),
+            (
+                3,
+                RowProblem::RepeatedHeader {
+                    key: "genome",
+                    first: 1,
+                }
+            )
         );
         // Checked against the file's own count, not the caller's cap of 10.
         assert_eq!(
@@ -1386,6 +1564,14 @@ mod tests {
         contains_all(
             &RowProblem::RepeatedMinNodeIndex { first: 29 }.to_string(),
             &["29"],
+        );
+        contains_all(
+            &RowProblem::RepeatedHeader {
+                key: "evaluations",
+                first: 31,
+            }
+            .to_string(),
+            &["evaluations", "31"],
         );
         contains_all(
             &RowProblem::PatientZeroOutOfRange {
