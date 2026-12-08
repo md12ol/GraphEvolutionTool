@@ -179,6 +179,10 @@
             <code>.toml</code> file</b>, not from your working directory. The file's
             <code># nodes = N</code> header must equal <code>network_size</code>. Read as
             0-indexed.</td></tr>
+    <tr><td><code>seed_base_graph</code></td><td><code>true</code></td>
+        <td>Whether a run given a base graph starts with one individual that leaves it unedited, so
+            the first generation holds the graph you supplied. <code>false</code> makes every
+            individual a random edit script. With no base graph it has no effect.</td></tr>
     <tr><td><code>mutation</code></td><td><code>{ type = "reroll_gene" }</code></td>
         <td>Which mutation operator applies. See <a href="new-mutation.html">Add a Mutation
             Operator</a>.</td></tr>

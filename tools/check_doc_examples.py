@@ -344,7 +344,7 @@ def check_rust_paths():
 BUILDER_COMBINATIONS = [
     # `scope` and `selection` are asked on both routes and both start unset.
     "evolution=generational,scope=global,selection=best,"
-    "genome=edge_edit,fitness=epi_spread,"
+    "genome=edge_edit,seed_base_graph=false,fitness=epi_spread,"
     "population_size=12,network_size=20,crossover_rate=0.9,mutation_rate=0.2,"
     "num_generations=2,gene_length=8,infection_rate=0.5,num_epidemics=2",
     # The other route, and the branches that reveal extra fields: steady_state

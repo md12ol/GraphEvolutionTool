@@ -198,6 +198,11 @@ pub struct EdgeEditGenomeConfig {
     /// check of ours.
     #[serde(default)]
     pub base_graph: Option<String>,
+    /// Whether a run given a base graph, by this config or by the caller,
+    /// starts with one individual that leaves it unedited. With no base graph
+    /// it has no effect.
+    #[serde(default = "default_seed_base_graph")]
+    pub seed_base_graph: bool,
 }
 
 /// Which mutation an edge-edit genome applies. Mirrors
@@ -409,6 +414,10 @@ fn default_init_char_mutation_rate() -> f64 {
 
 fn default_transition_vs_response_rate() -> f64 {
     crate::genomes::sda::DEFAULT_TRANSITION_VS_RESPONSE_RATE
+}
+
+fn default_seed_base_graph() -> bool {
+    true
 }
 
 fn default_elite_count() -> usize {

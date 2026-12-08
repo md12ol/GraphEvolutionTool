@@ -239,13 +239,22 @@ impl Default for PyCrossoverConfig {
 #[pyclass(name = "GenomeConfig", module = "get")]
 #[derive(Debug, Clone)]
 pub enum PyGenomeConfig {
-    #[pyo3(constructor = (gene_length, operation_weights = None, mutation = None))]
+    #[pyo3(constructor = (
+        gene_length,
+        operation_weights = None,
+        mutation = None,
+        seed_base_graph = None,
+    ))]
     EdgeEdit {
         gene_length: usize,
         /// Omitted, every operation gets a weight of 1.0.
         operation_weights: Option<PyOperationWeights>,
         /// Which mutation the run applies; omitted, the default one.
         mutation: Option<PyEdgeEditMutationConfig>,
+        /// Whether a run given a base graph starts with one individual that
+        /// leaves it unedited; omitted, it does. With no base graph it has no
+        /// effect.
+        seed_base_graph: Option<bool>,
     },
     /// No `num_chars`: the alphabet is `max_edge_multiplicity + 1`, so every
     /// character is a legal edge weight.
@@ -837,14 +846,18 @@ impl PyGenomeConfig {
                 gene_length,
                 operation_weights,
                 mutation,
+                seed_base_graph,
             } => {
                 table.insert("type".to_string(), Value::String("edge_edit".to_string()));
                 table.insert(
                     "gene_length".to_string(),
                     integer("gene_length", *gene_length)?,
                 );
-                // Left out when unset, so the parser's own defaults supply the
-                // weights rather than this writing a second copy of them.
+                // Left out when unset, so the parser's own defaults apply
+                // rather than this writing a second copy of them.
+                if let Some(seed) = seed_base_graph {
+                    table.insert("seed_base_graph".to_string(), Value::Boolean(*seed));
+                }
                 if let Some(weights) = operation_weights {
                     table.insert(
                         "operation_weights".to_string(),
@@ -1046,6 +1059,7 @@ mod tests {
                 gene_length: 256,
                 operation_weights: None,
                 mutation: Some(PyEdgeEditMutationConfig::RerollGene {}),
+                seed_base_graph: Some(false),
             },
             PyFitnessConfig::EpiSpread {
                 sir: PySirParams::new(0.05, 30, None, 3, 5),
@@ -1136,6 +1150,7 @@ mod tests {
                 operation_weights,
                 mutation,
                 base_graph,
+                seed_base_graph,
             }) => {
                 assert_eq!(gene_length, 256);
                 // Omitted from the document, so serde's default supplies it.
@@ -1154,6 +1169,7 @@ mod tests {
                 // through `GraphEvolver::set_base_graph_from_file`, which also
                 // takes the `min_node_index` this key cannot express.
                 assert_eq!(base_graph, None);
+                assert!(!seed_base_graph);
             }
             other => panic!("expected edge_edit, got {other:?}"),
         }
@@ -1302,6 +1318,7 @@ mod tests {
                 ..PyOperationWeights::default()
             }),
             mutation: None,
+            seed_base_graph: None,
         };
 
         let text = config.to_toml().expect("renders");

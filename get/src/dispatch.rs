@@ -324,12 +324,12 @@ pub(crate) fn edge_edit_start<R: Rng + ?Sized>(
         ));
     }
 
-    // A seeded run keeps one individual that edits nothing, so generation 0
-    // contains the caller's own graph and not only random departures from it.
-    // That is a soft floor, not a hard one: elites are rescored every
-    // generation, so a stochastic objective can still evict this individual on
-    // a bad draw.
-    if base_graph.is_some() && !population.is_empty() {
+    // Unless the config turns it off, a seeded run keeps one individual that
+    // edits nothing, so generation 0 contains the caller's own graph and not
+    // only random departures from it. That is a soft floor, not a hard one:
+    // elites are rescored every generation, so a stochastic objective can still
+    // evict this individual on a bad draw.
+    if edge_edit.seed_base_graph && base_graph.is_some() && !population.is_empty() {
         population[0] = EdgeEditGenome::new_with_operators(
             vec![IDENTITY_GENE; edge_edit.gene_length],
             Arc::clone(&operators),
@@ -1374,6 +1374,39 @@ mod tests {
             evolver.config.population_size,
             "the identity replaces a slot rather than adding one",
         );
+    }
+
+    #[test]
+    fn turning_seed_base_graph_off_redraws_only_the_unedited_individual() {
+        // A switch that skipped a draw instead of the overwrite would shift the
+        // random stream, so two runs differing only in the switch would share
+        // no individuals.
+        let on = evolver_with_genome("[genome]\ntype = \"edge_edit\"\ngene_length = 16\n");
+        let off = evolver_with_genome(
+            "[genome]\ntype = \"edge_edit\"\ngene_length = 16\nseed_base_graph = false\n",
+        );
+        let mut base_graph = Graph::new(8, 3);
+        base_graph.set_edge(0, 1, 1);
+
+        let start = |evolver: &GraphEvolver| {
+            let (_, population) = edge_edit_start(
+                &evolver.config,
+                edge_edit_config(&evolver.config),
+                Some(&base_graph),
+                &mut test_rng(),
+            )
+            .expect("default weights are usable");
+            population
+        };
+        let with_unedited = start(&on);
+        let all_random = start(&off);
+
+        let unedited = vec![IDENTITY_GENE; 16];
+        assert_eq!(with_unedited[0].genes, unedited);
+        assert_ne!(all_random[0].genes, unedited);
+        for (left, right) in with_unedited.iter().zip(&all_random).skip(1) {
+            assert_eq!(left.genes, right.genes);
+        }
     }
 
     #[test]
