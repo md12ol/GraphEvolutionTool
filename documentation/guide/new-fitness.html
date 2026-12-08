@@ -259,16 +259,16 @@ impl Fitness for EdgeBudget {
         <td>implement the trait, and validate the objective's inputs in its constructor</td></tr>
     <tr><td>2</td><td><code>get/src/config.rs:353</code>, <code>:353</code> and <code>:1019</code></td>
         <td>the config variant, its type name, and its validation arm</td></tr>
-    <tr><td>3</td><td><code>get/src/dispatch.rs:152</code></td>
+    <tr><td>3</td><td><code>get/src/dispatch.rs:155</code></td>
         <td>the arm turning the variant into a boxed objective</td></tr>
     <tr><td>4</td><td><code>get/src/py_config.rs:351</code> and <code>:530</code></td>
         <td>the Python variant and its attribute paths, optional</td></tr>
     <tr><td>5</td><td><code>config.example.toml:102</code></td>
         <td>an example block, if the objective ships</td></tr>
-    <tr><td>6</td><td><code>get/src/dispatch.rs:965</code></td>
+    <tr><td>6</td><td><code>get/src/dispatch.rs:969</code></td>
         <td>a helper returning the objective's <code>[fitness]</code> block, skippable; see
             below</td></tr>
-    <tr><td>7</td><td><code>get/src/dispatch.rs:998</code></td>
+    <tr><td>7</td><td><code>get/src/dispatch.rs:1002</code></td>
         <td>the test case asserting the boxed objective reports its own direction</td></tr>
   </tbody>
 </table>
@@ -367,7 +367,7 @@ FitnessConfig::MyObjective { threshold } =&gt; {
 
 <h2>Step 3: Dispatch</h2>
 
-<pre><code class="language-rust">// step 3: dispatch.rs:152
+<pre><code class="language-rust">// step 3: dispatch.rs:155
 FitnessConfig::MyObjective { threshold } =&gt; {
     let objective = MyObjective::new(*threshold).map_err(PyValueError::new_err)?;
     Ok(Box::new(objective))
@@ -442,7 +442,7 @@ MyObjective { threshold: f64 },
 </table>
 </div>
 
-<pre><code class="language-rust">// step 6: dispatch.rs:965   beside `sir_block` and `struct_match_block`
+<pre><code class="language-rust">// step 6: dispatch.rs:969   beside `sir_block` and `struct_match_block`
 fn my_objective_block(threshold: f64) -> String {
     format!("[fitness]\ntype = \"my_objective\"\nthreshold = {threshold}\n")
 }</code></pre>
@@ -454,7 +454,7 @@ fn my_objective_block(threshold: f64) -> String {
 
 <h2>Step 7: The Test That Catches a Silent Failure</h2>
 
-<pre><code class="language-rust">// step 7: dispatch.rs:998   one entry in the existing `cases` array
+<pre><code class="language-rust">// step 7: dispatch.rs:1002   one entry in the existing `cases` array
 let cases = [
     (sir_block("epi_spread", ""), Direction::Maximize),
     (sir_block("epi_length", ""), Direction::Maximize),

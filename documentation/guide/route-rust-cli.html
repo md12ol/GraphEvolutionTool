@@ -88,12 +88,15 @@ cargo build --release -p graph-evolution-tool --features cli --bin get-run
 edges = 112
 genome = ...
 evaluations = 100200
-prior_evaluations = 50100</code></pre>
+prior_evaluations = 50100
+patient zero sweep at iteration 0, after 200 evaluations: node 17
+patient zero sweep at iteration 14850, after 50100 evaluations: node 4</code></pre>
 
 <p>
   <code>evaluations</code> is what this run scored. <code>prior_evaluations</code> appears only for
   a run started from a result file that recorded earlier runs, and is the count that file handed
-  on.
+  on. A run that sweeps patient zero prints one line per sweep: the mating events and the
+  evaluations before it, and the node it chose, in the numbering of the result file.
 </p>
 
 <div class="table-wrap">

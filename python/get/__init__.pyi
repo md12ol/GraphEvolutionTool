@@ -683,9 +683,17 @@ class RunResult:
         ...
     @property
     def patient_zero(self) -> int | None:
-        """The node every epidemic of this run started from, in the same numbering
-        as `best_edges`. `None` when each epidemic drew its own, or when the
-        objective runs no epidemic.
+        """The node this run's epidemics started from when it ended, in the same
+        numbering as `best_edges`: the last sweep's choice when the run swept.
+        `None` when each epidemic drew its own, or when the objective runs no
+        epidemic.
+        """
+        ...
+    @property
+    def patient_zero_sweeps(self) -> list[tuple[int, int, int]]:
+        """Every patient zero sweep, in order, as `(iteration, evaluations, node)`:
+        the mating events and the evaluations before it, and the node it chose,
+        numbered like `patient_zero`. Empty when the run made none.
         """
         ...
     @property

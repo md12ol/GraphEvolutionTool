@@ -37,7 +37,7 @@ pub mod sir;
 pub mod stats;
 
 use crate::config::{Config, ConfigError, FitnessConfig, GenomeConfig, SirParams};
-use crate::evolver::GenerationStats;
+use crate::evolver::{GenerationStats, PatientZeroSweep};
 use crate::fitness::{Direction, PyFitness};
 use crate::graph::Graph;
 use crate::graph_io::{LoadWarning, SourcedEdge, canonicalize};
@@ -712,6 +712,7 @@ impl GraphEvolver {
         for (run_index, mut outcome) in outcomes.into_iter().enumerate() {
             // The one place a node index goes back to the caller's numbering.
             shift_out(&mut outcome.best_edges, self.min_node_index);
+            shift_sweeps_out(&mut outcome.patient_zero_sweeps, self.min_node_index);
 
             results.push(PyRunResult::from_erased(
                 outcome,
@@ -753,6 +754,14 @@ fn shift_out(edges: &mut [(usize, usize, u32)], min_node_index: Option<i64>) {
     }
 }
 
+/// Put the node each patient zero sweep chose back into the caller's own
+/// numbering.
+fn shift_sweeps_out(sweeps: &mut [PatientZeroSweep], min_node_index: Option<i64>) {
+    for sweep in sweeps.iter_mut() {
+        sweep.node = node_out(sweep.node, min_node_index);
+    }
+}
+
 /// Put one engine node index back into the caller's own numbering.
 fn node_out(node: usize, min_node_index: Option<i64>) -> usize {
     // Every index here came from the engine, so it is within
@@ -788,10 +797,15 @@ pub struct RunSummary {
     /// How many nodes that network has, isolated ones included. Stated rather
     /// than counted from `best_edges`, which cannot see an isolated node.
     pub num_nodes: usize,
-    /// The node every epidemic of this run started from, in the same
-    /// numbering as `best_edges`. `None` when each epidemic drew its own, or
-    /// when the objective runs no epidemic.
+    /// The node this run's epidemics started from when it ended, in the same
+    /// numbering as `best_edges`: the last sweep's choice when the run swept.
+    /// `None` when each epidemic drew its own, or when the objective runs no
+    /// epidemic.
     pub patient_zero: Option<usize>,
+    /// Every patient zero sweep, in order, as `(iteration, evaluations, node)`:
+    /// the mating events and the evaluations before it, and the node it chose,
+    /// numbered like `patient_zero`. Empty when the run made none.
+    pub patient_zero_sweeps: Vec<(usize, usize, usize)>,
     /// The best individual's genome, via `Genome::print`.
     pub best_genome_repr: String,
     /// The convergence log, one row per logged iteration.
@@ -1076,12 +1090,16 @@ pub fn run_many_from_toml(
 
         let mut best_edges = outcome.best_edges;
         shift_out(&mut best_edges, evolver.min_node_index);
+        let mut sweeps = outcome.patient_zero_sweeps;
+        shift_sweeps_out(&mut sweeps, evolver.min_node_index);
+        let (patient_zero, patient_zero_sweeps) = py_result::ended_under(patient_zero, &sweeps);
 
         summaries.push(RunSummary {
             best_fitness: outcome.best_fitness,
             best_edges,
             num_nodes: outcome.num_nodes,
             patient_zero,
+            patient_zero_sweeps,
             best_genome_repr: outcome.best_genome_repr,
             history: outcome.history,
             evaluations: outcome.evaluations,
@@ -1219,6 +1237,7 @@ mod tests {
             best_edges: Vec::new(),
             num_nodes: 0,
             patient_zero: None,
+            patient_zero_sweeps: Vec::new(),
             history: Vec::new(),
             evaluations: 0,
             prior_evaluations: 0,

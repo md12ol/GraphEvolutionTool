@@ -62,7 +62,8 @@ and includes exactly one node-count header and one numbering line. Lines beginni
     missing either is an error naming the line to add.</li>
   <li>An optional <code># patient_zero = N</code> header names the node a run's epidemics started from,
     in the same numbering as the rows. A run with a pinned <code>patient_zero</code> writes one with its
-    best individual, and <code>result.patient_zero</code> holds the same node; a run that draws a fresh
+    best individual, a run that sweeps patient zero writes the node its last sweep chose, and
+    <code>result.patient_zero</code> holds the same node; a run that draws a fresh
     node per epidemic writes none. A malformed or repeated one, or one outside the file's own nodes, is
     an error. Loaded as a base graph, the file's node is the one the new run's epidemics start from;
     a config that pins a different <code>patient_zero</code> is refused, naming both. A pinned

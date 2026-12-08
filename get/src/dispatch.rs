@@ -25,7 +25,7 @@ use crate::evolver::replacement::Replacement;
 use crate::evolver::scope::Scope;
 use crate::evolver::{
     EvolutionOutcome, Evolver, GenerationStats, GenerationalContext, GenerationalEvolver,
-    SharedEvolutionContext, SteadyStateContext, SteadyStateEvolver,
+    PatientZeroSweep, SharedEvolutionContext, SteadyStateContext, SteadyStateEvolver,
 };
 use crate::fitness::{EpiLength, EpiProfMatch, EpiSpread, Fitness, StructMatch};
 use crate::genomes::edge_edit::IDENTITY_GENE;
@@ -60,6 +60,9 @@ pub(crate) struct ErasedOutcome {
     pub history: Vec<GenerationStats>,
     /// Individuals scored over the whole run.
     pub evaluations: usize,
+    /// Every patient zero sweep the run made, in order, its nodes in the
+    /// engine's numbering until the boundary shifts them with `best_edges`.
+    pub patient_zero_sweeps: Vec<PatientZeroSweep>,
 }
 
 /// The node index a reference file may not exceed, whatever the run's own
@@ -719,6 +722,7 @@ fn erase<G: Genome>(outcome: EvolutionOutcome<G>) -> ErasedOutcome {
         best_genome_repr: outcome.best_genome.print(),
         history,
         evaluations: outcome.evaluations,
+        patient_zero_sweeps: outcome.patient_zero_sweeps,
     }
 }
 
