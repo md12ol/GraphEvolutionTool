@@ -436,13 +436,15 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
   concatenated into one file and still be separated, with no naming convention and no
   parse-the-filename step in whatever plots them. <code>evaluations</code> is the number of
   individuals scored since the run began, the starting population included, so runs of different
-  population sizes can be plotted against the same budget.
+  population sizes can be plotted against the same budget. A dead SDA counts as one evaluation
+  though the objective never sees it, and the four statistics cover only the living, or everyone when nobody
+  is alive.
 </p>
 
 <div class="note">
-  <b>The two denominators disagree on purpose.</b> <code>std_dev</code> describes the population as
-  the complete thing it is, dividing by <code>n</code>. <code>ci_95</code> is a <i>sampling</i>
-  statistic: <code>1.96 · s / √n</code> with the sample deviation, dividing by
+  <b>The two denominators disagree on purpose.</b> <code>std_dev</code> describes the individuals it
+  summarizes as the complete set they are, dividing by <code>n</code>. <code>ci_95</code> is a
+  <i>sampling</i> statistic: <code>1.96 · s / √n</code> with the sample deviation, dividing by
   <code>n-1</code>. A single individual has <code>std_dev = 0</code> and <code>ci_95 = 0</code>,
   never <code>NaN</code>.
 </div>
