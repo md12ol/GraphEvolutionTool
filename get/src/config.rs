@@ -507,7 +507,17 @@ impl<'de> Visitor<'de> for PatientZeroVisitor {
                      {PATIENT_ZERO_FORMS}"
                 )));
             }
-            sweeps = Some(table.next_value::<i64>()?);
+            // Read as any value, so a count that is not a whole number is
+            // refused naming the forms rather than as a bare type error.
+            match table.next_value::<toml::Value>()? {
+                toml::Value::Integer(count) => sweeps = Some(count),
+                other => {
+                    return Err(de::Error::custom(format!(
+                        "patient_zero = {{ sweeps = {other} }} must count whole sweeps; write \
+                         {PATIENT_ZERO_FORMS}"
+                    )));
+                }
+            }
         }
 
         let Some(count) = sweeps else {
@@ -1596,6 +1606,7 @@ num_epidemics  = 30
             ("{ node = 3 }", "`node`", true),
             ("{ sweeps = 2, node = 3 }", "`node`", true),
             ("{ sweeps = 0 }", "at least once", false),
+            ("{ sweeps = 2.5 }", "sweeps = 2.5", true),
             ("{}", "empty table", true),
         ] {
             let message = parse(value).expect_err(value).to_string();
