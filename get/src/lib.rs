@@ -1746,10 +1746,11 @@ mod tests {
 
     /// A swept run hands on the node it ended under, in the base graph's
     /// numbering; one that recorded its starting node would start the next
-    /// stage somewhere this run never evolved for.
+    /// stage somewhere this run never evolved for. The base graph carries a
+    /// node of its own, which sweeps set aside without a refusal or a warning.
     #[test]
     fn a_swept_run_reports_each_sweep_and_hands_on_its_last_node() {
-        let graph = "# nodes = 8\n# min_node_index = 1\n1,2,1\n2,3,1\n3,8,1\n";
+        let graph = "# nodes = 8\n# min_node_index = 1\n# patient_zero = 5\n1,2,1\n2,3,1\n3,8,1\n";
         let swept = |stopping: &str| {
             config_text_with_genome_keys("base_graph = \"base_graph.csv\"")
                 .replace(
