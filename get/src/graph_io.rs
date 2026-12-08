@@ -1122,19 +1122,21 @@ mod tests {
         assert_eq!(loaded.warnings, vec![LoadWarning::EmptyFile]);
     }
 
-    /// The line comes last here on purpose: every row's range check needs it,
-    /// so a parser that met it only after the rows would reject this file.
+    /// The fixture's numbering line comes last on purpose: every row's range
+    /// check needs it, so a parser that met it only after the rows would reject
+    /// the file. `tools/test_graph_to_png.py` reads the same fixture and
+    /// expects the same result, which is what keeps the two readers agreeing.
     #[test]
     fn min_node_index_shifts_every_index_to_zero() {
-        let loaded = parse_edge_list(
-            "# nodes = 3\n1,2,1\n2,3,2\n# min_node_index = 1\n",
-            "test",
-            3,
-            3,
-        )
-        .expect("valid");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tools/testdata/one_indexed_graph.csv"
+        );
+        let loaded = load_edge_file(std::path::Path::new(fixture), 5, 3).expect("valid");
 
-        assert_eq!(loaded.edges, vec![(0, 1, 1), (1, 2, 2)]);
+        assert_eq!(loaded.num_nodes, 5);
+        assert_eq!(loaded.edges, vec![(0, 1, 1), (1, 2, 2), (0, 4, 1)]);
+        assert_eq!(loaded.patient_zero, Some(4));
         assert_eq!(loaded.min_node_index, 1);
     }
 

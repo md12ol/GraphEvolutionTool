@@ -172,6 +172,10 @@ case, a trailing isolated node, a graph with no edges, and a graph following an
 empty one. Real datasets do not reliably contain the isolated-node case —
 MUTAG has none in 188 graphs — which is why it is constructed.
 
+`testdata/one_indexed_graph.csv` is read both by `test_graph_to_png.py` and by a
+test in `get/src/graph_io.rs`, each expecting the same 0-based graph, so
+`graph_to_png.py` and GET's loader are held to one reading of a file.
+
 ### Verified against a real dataset
 
 MUTAG: 188 graphs, 3371 nodes, 3721 edges converted and loaded back
