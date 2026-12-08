@@ -336,7 +336,7 @@ and mutation. Every one is set from the config and has an
   <code>op</code> from the operation mix; two vertices <code>a</code> and <code>b</code>, each
   uniform over the <code>n</code> nodes; two neighbour indices <code>i</code> and <code>j</code>,
   uniform over the full 32-bit range and reduced modulo the vertex's neighbour count when the gene
-  is applied, so any value names a real neighbour; a direction bit <code>forward</code>; and a
+  is applied, so any value names a real neighbour; a direction flag <code>increase</code>; and a
   <code>fill_or_clear</code> flag, true with probability
   <a href="configuration.html#genome"><code>fill_or_clear_probability</code></a> (default
   <code>0.0</code>). Every field is drawn for every gene, whatever its operation reads, so every
@@ -346,7 +346,7 @@ and mutation. Every one is set from the config and has an
 
 <p>
   A printed genome carries every field of every gene, one compact token per gene in a fixed order,
-  <code>op:a,b,i,j,forward,fill_or_clear</code>, with the two flags as <code>0</code> or
+  <code>op:a,b,i,j,increase,fill_or_clear</code>, with the two flags as <code>0</code> or
   <code>1</code>: <code>Add:0,12,7,3,1,0</code> adds one edge copy between nodes 0 and 12, and its
   neighbour indices and direction are drawn but unread. Nothing is lost in printing:
   <code>EdgeEditGenome::parse_genes</code> reads a printed genome, such as a result file's
@@ -365,7 +365,7 @@ and mutation. Every one is set from the config and has an
             <code>fill_or_clear</code> is set, <code>Add</code> fills the edge to the cap and
             <code>Delete</code> removes every copy. No other operation reads the flag.</td></tr>
     <tr><td><code>Toggle</code></td>
-        <td>Absent → add. At the cap → remove. Otherwise <code>forward</code> decides: set, it
+        <td>Absent → add. At the cap → remove. Otherwise <code>increase</code> decides: set, it
             adds; clear, it removes.</td></tr>
     <tr><td><code>LocalAdd</code> / <code>LocalDelete</code> / <code>LocalToggle</code></td>
         <td>The same three, but the far endpoint is reached by a <b>two-hop walk</b> from

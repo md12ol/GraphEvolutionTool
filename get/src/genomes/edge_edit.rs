@@ -55,7 +55,7 @@ pub struct EdgeEditGene {
     pub j: u32,
     /// Whether `Toggle` and `LocalToggle` add, when the edge is neither absent
     /// nor at the cap and so could go either way.
-    pub forward: bool,
+    pub increase: bool,
     /// Whether `Add` fills its edge to the cap and `Delete` removes every
     /// copy, rather than each changing one. No other operation reads it.
     pub fill_or_clear: bool,
@@ -72,12 +72,12 @@ pub const NULL_GENE: EdgeEditGene = EdgeEditGene {
     b: 0,
     i: 0,
     j: 0,
-    forward: false,
+    increase: false,
     fill_or_clear: false,
 };
 
 /// One compact token, every field in declaration order:
-/// `op:a,b,i,j,forward,fill_or_clear` with the two flags as `0` or `1`.
+/// `op:a,b,i,j,increase,fill_or_clear` with the two flags as `0` or `1`.
 impl fmt::Display for EdgeEditGene {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -88,7 +88,7 @@ impl fmt::Display for EdgeEditGene {
             self.b,
             self.i,
             self.j,
-            u8::from(self.forward),
+            u8::from(self.increase),
             u8::from(self.fill_or_clear),
         )
     }
@@ -101,7 +101,7 @@ impl FromStr for EdgeEditGene {
     fn from_str(token: &str) -> Result<Self, Self::Err> {
         let Some((name, fields)) = token.split_once(':') else {
             return Err(format!(
-                "`{token}` is not `op:a,b,i,j,forward,fill_or_clear`"
+                "`{token}` is not `op:a,b,i,j,increase,fill_or_clear`"
             ));
         };
         let mut op = None;
@@ -115,7 +115,7 @@ impl FromStr for EdgeEditGene {
         };
 
         let fields: Vec<&str> = fields.split(',').collect();
-        let &[a, b, i, j, forward, fill_or_clear] = fields.as_slice() else {
+        let &[a, b, i, j, increase, fill_or_clear] = fields.as_slice() else {
             return Err(format!("`{token}` needs six fields after the operation"));
         };
         let number = |field: &str| format!("`{token}` has `{field}` where a number belongs");
@@ -130,7 +130,7 @@ impl FromStr for EdgeEditGene {
             b: b.parse().map_err(|_| number(b))?,
             i: i.parse().map_err(|_| number(i))?,
             j: j.parse().map_err(|_| number(j))?,
-            forward: flag(forward)?,
+            increase: flag(increase)?,
             fill_or_clear: flag(fill_or_clear)?,
         })
     }
@@ -366,7 +366,7 @@ impl EdgeEditGenome {
             b,
             i: rng.random(),
             j: rng.random(),
-            forward: rng.random(),
+            increase: rng.random(),
             fill_or_clear: operators.fill_or_clear.sample(rng),
         }
     }
@@ -928,7 +928,7 @@ mod tests {
             b: 7,
             i: u32::MAX,
             j: 5,
-            forward: true,
+            increase: true,
             fill_or_clear: false,
         };
         let clear = EdgeEditGene {

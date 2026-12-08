@@ -49,7 +49,7 @@ impl EdgeEditGene {
         let i = self.i as usize;
         let j = self.j as usize;
         match self.op {
-            EdgeEditOperation::Toggle => toggle(graph, self.a, self.b, self.forward),
+            EdgeEditOperation::Toggle => toggle(graph, self.a, self.b, self.increase),
             EdgeEditOperation::Hop => hop(graph, self.a, i, j),
             // Fill-or-clear is read here and never in `add` or `delete`, which
             // Local add and Local delete share and which change one copy.
@@ -58,7 +58,7 @@ impl EdgeEditGene {
             EdgeEditOperation::Delete if self.fill_or_clear => clear(graph, self.a, self.b),
             EdgeEditOperation::Delete => delete(graph, self.a, self.b),
             EdgeEditOperation::Swap => swap(graph, self.a, self.b, i, j),
-            EdgeEditOperation::LocalToggle => local_toggle(graph, self.a, i, j, self.forward),
+            EdgeEditOperation::LocalToggle => local_toggle(graph, self.a, i, j, self.increase),
             EdgeEditOperation::LocalAdd => local_add(graph, self.a, i, j),
             EdgeEditOperation::LocalDelete => local_delete(graph, self.a, i, j),
             EdgeEditOperation::Null => {}
@@ -70,7 +70,7 @@ fn valid_pair(graph: &Graph, u: usize, v: usize) -> bool {
     u < graph.num_nodes && v < graph.num_nodes && u != v
 }
 
-fn toggle(graph: &mut Graph, u: usize, v: usize, forward: bool) {
+fn toggle(graph: &mut Graph, u: usize, v: usize, increase: bool) {
     if !valid_pair(graph, u, v) {
         return;
     }
@@ -78,7 +78,7 @@ fn toggle(graph: &mut Graph, u: usize, v: usize, forward: bool) {
     match graph.weight(u, v) {
         0 => _ = graph.add_edge(u, v),
         weight if weight == graph.max_edge_multiplicity => graph.remove_edge(u, v),
-        _ if forward => _ = graph.add_edge(u, v),
+        _ if increase => _ = graph.add_edge(u, v),
         _ => graph.remove_edge(u, v),
     }
 }
@@ -129,14 +129,14 @@ fn local_toggle(
     start: usize,
     first_neighbour_index: usize,
     second_neighbour_index: usize,
-    forward: bool,
+    increase: bool,
 ) {
     let Some((_, endpoint)) =
         two_hop_endpoint(graph, start, first_neighbour_index, second_neighbour_index)
     else {
         return;
     };
-    toggle(graph, start, endpoint, forward);
+    toggle(graph, start, endpoint, increase);
 }
 
 fn local_add(
@@ -288,9 +288,9 @@ mod tests {
         }
     }
 
-    fn forward(gene: EdgeEditGene) -> EdgeEditGene {
+    fn increasing(gene: EdgeEditGene) -> EdgeEditGene {
         EdgeEditGene {
-            forward: true,
+            increase: true,
             ..gene
         }
     }
@@ -348,7 +348,7 @@ mod tests {
         on_pair(Add, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 1);
 
-        forward(on_pair(Toggle, 0, 1)).apply(&mut graph);
+        increasing(on_pair(Toggle, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 0);
 
         on_pair(Toggle, 0, 2).apply(&mut graph);
@@ -365,14 +365,14 @@ mod tests {
     fn toggle_uses_direction_between_forced_boundary_moves() {
         let mut graph = graph_with_edges(2, &[(0, 1, 2)]);
 
-        forward(on_pair(Toggle, 0, 1)).apply(&mut graph);
+        increasing(on_pair(Toggle, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 3);
 
         on_pair(Toggle, 0, 1).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 2);
 
         graph.set_edge(0, 1, 5);
-        forward(on_pair(Toggle, 0, 1)).apply(&mut graph);
+        increasing(on_pair(Toggle, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 1), 4);
 
         graph.set_edge(0, 1, 0);
@@ -409,7 +409,7 @@ mod tests {
         fill_or_clear(walk(LocalAdd, 0, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 2);
 
-        forward(walk(LocalToggle, 0, 0, 1)).apply(&mut graph);
+        increasing(walk(LocalToggle, 0, 0, 1)).apply(&mut graph);
         assert_eq!(graph.weight(0, 2), 3);
 
         walk(LocalToggle, 0, 0, 1).apply(&mut graph);
