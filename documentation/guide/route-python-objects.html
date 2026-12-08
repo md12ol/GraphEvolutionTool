@@ -215,6 +215,7 @@ evolver.set_base_graph_from_file("base_graph.csv")</code></pre>
   run reports the file's evaluations as its <code>prior_evaluations</code>. A file carrying a
   patient zero needs the next config to say what to do with it:
   <code>get.SirParams(..., patient_zero="from_file")</code> starts under that node,
+  <code>patient_zero=get.Sweeps(n)</code> re-chooses it over the population on a steady-state run,
   <code>patient_zero="random"</code> or a node index sets it aside, and leaving it unset is
   refused when the file is loaded. Handing <code>best_edges</code> to <code>set_base_graph</code>
   carries the graph alone, and is refused under <code>"from_file"</code>.

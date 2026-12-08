@@ -44,7 +44,7 @@ use crate::graph_io::{LoadWarning, SourcedEdge, canonicalize};
 use crate::py_config::{
     PyConfig, PyCrossoverConfig, PyEdgeEditMutationConfig, PyEvolutionConfig, PyFitnessConfig,
     PyGenomeConfig, PyOperationWeights, PyReplacementConfig, PyScopeConfig, PySdaMutationConfig,
-    PySelectionConfig, PySirParams, config_error_to_py,
+    PySelectionConfig, PySirParams, PySweeps, config_error_to_py,
 };
 use crate::py_result::{PyGenerationStats, PyRunResult};
 use crate::stats::ReferenceStatistics;
@@ -246,7 +246,7 @@ fn starting_patient_zero(
 
     match sir.patient_zero {
         Some(PatientZero::Node(pinned)) => pinned_patient_zero(config, min_node_index, pinned),
-        Some(PatientZero::Random) => Ok(None),
+        Some(PatientZero::Random | PatientZero::Sweeps(_)) => Ok(None),
         Some(PatientZero::FromFile) => file_patient_zero(input).map(Some),
         None => {
             if let InputGraph::File {
@@ -256,7 +256,8 @@ fn starting_patient_zero(
             {
                 return Err(format!(
                     "`{source}` carries `# patient_zero = {}`, but patient_zero is not set; \
-                     write patient_zero = \"from_file\" to keep that node, or \
+                     write patient_zero = \"from_file\" to keep that node, \
+                     patient_zero = {{ sweeps = N }} to re-choose it over the population, or \
                      patient_zero = \"random\" for a fresh node per epidemic",
                     node_out(node, min_node_index),
                 ));
@@ -1227,6 +1228,7 @@ fn get(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyGenomeConfig>()?;
     m.add_class::<PyFitnessConfig>()?;
     m.add_class::<PySirParams>()?;
+    m.add_class::<PySweeps>()?;
     m.add_class::<PyOperationWeights>()?;
     m.add_class::<PyRunResult>()?;
     m.add_class::<PyGenerationStats>()?;
@@ -1756,7 +1758,7 @@ mod tests {
                 )
                 .replace(
                     PYTHON_FITNESS,
-                    &format!("{SIR_FITNESS}patient_zero_updates = 2\n"),
+                    &format!("{SIR_FITNESS}patient_zero = {{ sweeps = 2 }}\n"),
                 )
         };
         let only = |config: &Path| {
@@ -1879,6 +1881,7 @@ mod tests {
         };
         assert!(message.contains("# patient_zero = 3"), "{message}");
         assert!(message.contains("\"from_file\""), "{message}");
+        assert!(message.contains("{ sweeps = N }"), "{message}");
         assert!(message.contains("\"random\""), "{message}");
 
         // A pin naming another node is honoured, and says so.
@@ -2498,7 +2501,7 @@ mod tests {
                 seed_base_graph: None,
             },
             PyFitnessConfig::EpiSpread {
-                sir: PySirParams::new(0.5, 30, None, 3, 5, 0),
+                sir: PySirParams::new(0.5, 30, None, 3, 5),
             },
             1,
             1,

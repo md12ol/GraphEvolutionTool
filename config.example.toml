@@ -69,8 +69,9 @@ gene_length = 256
 # Another run's best_individual.txt works too, and the run reports the file's two
 # evaluation counts, added, as its prior_evaluations. If the file carries a
 # `# patient_zero` line, an SIR [fitness] must say what to do with it: write
-# patient_zero = "from_file" to start under that node, or "random" or a node to
-# set it aside. Leaving patient_zero out beside such a file is refused.
+# patient_zero = "from_file" to start under that node, { sweeps = N } to
+# re-choose it, or "random" or a node to set it aside. Leaving patient_zero out
+# beside such a file is refused.
 
 # A run given a base graph starts with one individual that leaves it unedited.
 # Set this to false to make every individual a random edit script instead.
@@ -102,9 +103,9 @@ num_epidemics  = 30
                               # does omitting it, unless the base graph carries
                               # `# patient_zero`, where omitting it is refused.
                               # "from_file" takes the base graph's own node.
+                              # { sweeps = N } is steady-state only; see setup B
 # min_epidemic_length  = 3    # outbreaks shorter than this are re-simulated,
 # max_epidemic_retries = 5    # up to this many times. Set length 1 to disable.
-# patient_zero_updates = 0    # steady-state only; see setup B
 
 # ADD AN OBJECTIVE STEP 5 — an example block for your objective, commented out
 # beneath this one. This file is what a user copies from, so an objective
@@ -178,12 +179,12 @@ num_epidemics  = 30
 # infection_rate = 0.05
 # num_epidemics  = 30
 # target_profile = [1, 3, 8, 17, 24, 19, 11, 5, 2, 1]
-# # Optional: re-choose patient zero over the population this many times,
+# # Optional: choose patient zero over the population N times, at least once,
 # # evenly spaced from the start along the budget, or along the mating events
 # # without one: 2 is the start and halfway. Each sweep scores the population
 # # under every node, (network_size + 1) * population_size evaluations, and a
-# # sweep that would pass max_evaluations ends the run before it. Default 0.
-# # patient_zero_updates = 2
+# # sweep that would pass max_evaluations ends the run before it.
+# # patient_zero = { sweeps = 2 }
 
 
 # =============================================================================

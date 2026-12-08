@@ -7,7 +7,7 @@ else comes from the built module.
 
 from typing import Callable, Literal
 
-__all__ = ['GraphEvolver', 'Config', 'EvolutionConfig', 'ReplacementConfig', 'ScopeConfig', 'SelectionConfig', 'CrossoverConfig', 'EdgeEditMutationConfig', 'SdaMutationConfig', 'GenomeConfig', 'FitnessConfig', 'SirParams', 'OperationWeights', 'RunResult', 'GenerationStats']
+__all__ = ['GraphEvolver', 'Config', 'EvolutionConfig', 'ReplacementConfig', 'ScopeConfig', 'SelectionConfig', 'CrossoverConfig', 'EdgeEditMutationConfig', 'SdaMutationConfig', 'GenomeConfig', 'FitnessConfig', 'SirParams', 'Sweeps', 'OperationWeights', 'RunResult', 'GenerationStats']
 
 class GraphEvolver:
     """Python-facing entry point to the graph-evolution engine.
@@ -610,7 +610,7 @@ class SirParams:
     Nothing is range-checked here; every field is checked when the config is
     handed to an evolver.
     """
-    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5, patient_zero_updates: int=0) -> None:
+    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | Sweeps | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
         ...
     @property
     def infection_rate(self) -> float:
@@ -629,20 +629,31 @@ class SirParams:
         """Outbreaks averaged per evaluation."""
         ...
     @property
-    def patient_zero(self) -> int | Literal['random', 'from_file'] | None:
+    def patient_zero(self) -> int | Literal['random', 'from_file'] | Sweeps | None:
         """Where each epidemic starts. A node index pins it, in the base graph's
         numbering when the run has one and 0-based otherwise; `"random"` draws
         a fresh node per epidemic; `"from_file"` takes the base-graph file's own
-        `# patient_zero`. Left unset it draws a fresh node, except beside a
+        `# patient_zero`; `Sweeps(n)` has a steady-state run choose it over the
+        population `n` times. Left unset it draws a fresh node, except beside a
         base-graph file carrying `# patient_zero`, which is refused when loaded.
         """
         ...
+
+class Sweeps:
+    """Patient zero chosen over the population: a steady-state run scores every
+    individual under every node `count` times, evenly spaced from the start
+    (`2` is the start and the halfway point), and evolves under the node with
+    the best total until the next sweep. Each sweep costs
+    `(network_size + 1) * population_size` evaluations.
+
+    Refused at construction when `count` is 0, and refused when handed to an
+    evolver for a generational run.
+    """
+    def __init__(self, count: int) -> None:
+        ...
     @property
-    def patient_zero_updates(self) -> int:
-        """How many times a steady-state run re-chooses patient zero over the
-        population, evenly spaced from the start: `2` is the start and the
-        halfway point. `0` never sweeps.
-        """
+    def count(self) -> int:
+        """How many sweeps the run makes, the first at the start."""
         ...
 
 class OperationWeights:

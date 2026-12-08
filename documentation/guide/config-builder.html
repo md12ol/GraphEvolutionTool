@@ -332,8 +332,8 @@ applies, so a file this page hands you loads.</p>
             <div class="cb-choices" role="group" aria-labelledby="lbl-patient-zero" data-group="patient_zero"></div>
             <p class="cb-hint" data-hint="patient_zero">Left out, each epidemic draws a fresh node,
             but a base-graph file carrying <code># patient_zero</code> is then refused until you
-            choose <code>from_file</code> or <code>random</code>. <code>from_file</code> needs such a
-            file, named here or loaded from Python.</p>
+            choose <code>from_file</code>, <code>sweeps</code> or <code>random</code>.
+            <code>from_file</code> needs such a file, named here or loaded from Python.</p>
           </div>
 
           <div data-when-patient_zero="node" class="cb-field" style="max-width:20rem">
@@ -342,14 +342,15 @@ applies, so a file this page hands you loads.</p>
             <p class="cb-hint" data-hint="patient_zero_node">A node index, so below <code>network_size</code>, or in the base graph's own numbering when one is named.</p>
           </div>
 
+          <div data-when-patient_zero="sweeps" class="cb-field" style="max-width:20rem">
+            <label class="cb-label" for="patient_zero_sweeps">Sweeps <span class="key">patient_zero = { sweeps }</span><span class="cb-req">required</span></label>
+            <input type="number" id="patient_zero_sweeps" min="1" step="1" placeholder="2">
+            <p class="cb-hint" data-hint="patient_zero_sweeps">Steady-state only. Chooses patient zero over the population this many times, evenly spaced from the start: 2 is the start and halfway. Each sweep costs (network_size + 1) &times; population_size evaluations.</p>
+          </div>
+
           <details class="cb-adv">
-            <summary>Patient zero sweeps and short-outbreak re-rolls <span class="sum-note">all default, omitted unless changed</span></summary>
+            <summary>Short-outbreak re-rolls <span class="sum-note">all default, omitted unless changed</span></summary>
             <div class="cb-adv-body">
-              <div class="cb-field" style="max-width:20rem">
-                <label class="cb-label" for="patient_zero_updates">Patient zero sweeps <span class="key">patient_zero_updates</span></label>
-                <input type="number" id="patient_zero_updates" min="0" step="1" value="0">
-                <p class="cb-hint" data-hint="patient_zero_updates">Steady-state only. Re-chooses patient zero over the population this many times, evenly spaced from the start: 2 is the start and halfway. Each sweep costs (network_size + 1) &times; population_size evaluations.</p>
-              </div>
               <div class="cb-grid2">
                 <div class="cb-field">
                   <label class="cb-label" for="min_epidemic_length">Minimum length <span class="key">min_epidemic_length</span></label>
@@ -492,7 +493,8 @@ that exists and states its own numbering.</p>
       { v: "unset",     d: "left out: a fresh node per epidemic" },
       { v: "random",    d: "a fresh node per epidemic, whatever a file says" },
       { v: "from_file", d: "the base-graph file's own node" },
-      { v: "node",      d: "one node for every epidemic" }
+      { v: "node",      d: "one node for every epidemic" },
+      { v: "sweeps",    d: "chosen over the population, steady-state only" }
     ]
   };
 
@@ -507,7 +509,7 @@ that exists and states its own numbering.</p>
     max_edge_multiplicity: 1, max_mutations: 1, elite_count: 1,
     replacement: "worst", crossover: "two_point", seed_base_graph: "true",
     init_state: 0, init_char_mutation_rate: 0.04, transition_vs_response_rate: 0.5,
-    min_epidemic_length: 3, max_epidemic_retries: 5, patient_zero_updates: 0,
+    min_epidemic_length: 3, max_epidemic_retries: 5,
     density_weight: 1
   };
   STRUCT_FAMILIES.forEach(function (f) {
@@ -915,6 +917,17 @@ that exists and states its own numbering.</p>
           } else if (pz !== null) {
             kv(L, "patient_zero", pz);
           }
+        } else if (state.patient_zero === "sweeps") {
+          var sweeps = num("patient_zero_sweeps", "a sweep count", {
+            int: true, min: 1, minMsg: "must be at least 1; choose another form for a run that never sweeps"
+          });
+          if (sweeps !== null && state.evolution === "generational") {
+            note("patient_zero_sweeps",
+                 "applies to the steady-state evolver only, and this run is generational",
+                 "patient_zero");
+          } else if (sweeps !== null) {
+            L.push("patient_zero = { sweeps = " + sweeps + " }");
+          }
         } else if (state.patient_zero === "from_file" && state.genome === "sda") {
           note("patient_zero",
                "is \"from_file\", but an sda genome reads no input file to take a node from; " +
@@ -930,14 +943,6 @@ that exists and states its own numbering.</p>
           int: true, min: 1, optional: true,
           minMsg: "must be at least 1, or no epidemic is ever run"
         }));
-        var sweeps = num("patient_zero_updates", "", { int: true, min: 0, optional: true });
-        if (sweeps !== null && sweeps > 0 && state.evolution === "generational") {
-          note("patient_zero_updates",
-               "applies to the steady-state evolver only, and this run is generational",
-               "patient_zero_updates");
-        } else {
-          opt(L, "patient_zero_updates", sweeps);
-        }
 
         if (state.fitness === "epi_prof_match") {
           var text = raw("target_profile");

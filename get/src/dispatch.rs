@@ -666,10 +666,7 @@ fn run_strategy<G: Genome, F: Fitness>(
                 num_mating_events: num_mating_events.unwrap_or(usize::MAX),
                 max_evaluations: *max_evaluations,
                 replacement: replacement(replacement_config),
-                patient_zero_updates: config
-                    .fitness
-                    .sir()
-                    .map_or(0, |sir| sir.patient_zero_updates),
+                patient_zero_updates: config.fitness.sir().map_or(0, config::SirParams::sweeps),
             };
             let mut evolver = SteadyStateEvolver::new(shared, type_context, population);
             erase(evolver.run(fitness, seed))
@@ -823,9 +820,16 @@ fn selection(config: &SelectionConfig) -> Selection {
 /// derives from it.
 fn sir_sample_params(params: &config::SirParams) -> SirSampleParams {
     // A file's node is not in the config; `objective` sets it after building.
+    // A swept run is scored under fresh nodes until its opening sweep, which
+    // falls before anything is logged.
     let patient_zero = match params.patient_zero {
         Some(config::PatientZero::Node(node)) => Some(node),
-        Some(config::PatientZero::Random | config::PatientZero::FromFile) | None => None,
+        Some(
+            config::PatientZero::Random
+            | config::PatientZero::FromFile
+            | config::PatientZero::Sweeps(_),
+        )
+        | None => None,
     };
     SirSampleParams {
         epidemic: sir::SirParams {

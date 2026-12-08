@@ -11,6 +11,8 @@
 //! a complex enum and serde rejects the tuple variant it would become. It is
 //! also why several variants here carry an empty struct body.
 
+use std::num::NonZeroUsize;
+
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -32,7 +34,8 @@ pub struct PySirParams {
     /// Where each epidemic starts. A node index pins it, in the base graph's
     /// numbering when the run has one and 0-based otherwise; `"random"` draws
     /// a fresh node per epidemic; `"from_file"` takes the base-graph file's own
-    /// `# patient_zero`. Left unset it draws a fresh node, except beside a
+    /// `# patient_zero`; `Sweeps(n)` has a steady-state run choose it over the
+    /// population `n` times. Left unset it draws a fresh node, except beside a
     /// base-graph file carrying `# patient_zero`, which is refused when loaded.
     #[pyo3(get, set)]
     pub patient_zero: Option<PatientZero>,
@@ -45,11 +48,6 @@ pub struct PySirParams {
     /// Attempts before keeping whatever came out.
     #[pyo3(get, set)]
     pub max_epidemic_retries: usize,
-    /// How many times a steady-state run re-chooses patient zero over the
-    /// population, evenly spaced from the start: `2` is the start and the
-    /// halfway point. `0` never sweeps.
-    #[pyo3(get, set)]
-    pub patient_zero_updates: usize,
 }
 
 #[pymethods]
@@ -61,7 +59,6 @@ impl PySirParams {
         patient_zero = None,
         min_epidemic_length = 3,
         max_epidemic_retries = 5,
-        patient_zero_updates = 0,
     ))]
     pub fn new(
         infection_rate: f64,
@@ -69,7 +66,6 @@ impl PySirParams {
         patient_zero: Option<PatientZero>,
         min_epidemic_length: usize,
         max_epidemic_retries: usize,
-        patient_zero_updates: usize,
     ) -> Self {
         Self {
             infection_rate,
@@ -77,13 +73,51 @@ impl PySirParams {
             num_epidemics,
             min_epidemic_length,
             max_epidemic_retries,
-            patient_zero_updates,
         }
     }
 }
 
-// An int or one of two strings, refused here rather than at `from_config`,
-// where a string the parser cannot read would be reported as a bug in GET.
+/// Patient zero chosen over the population: a steady-state run scores every
+/// individual under every node `count` times, evenly spaced from the start
+/// (`2` is the start and the halfway point), and evolves under the node with
+/// the best total until the next sweep. Each sweep costs
+/// `(network_size + 1) * population_size` evaluations.
+///
+/// Refused at construction when `count` is 0, and refused when handed to an
+/// evolver for a generational run.
+#[pyclass(name = "Sweeps", module = "get", frozen, eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PySweeps {
+    count: NonZeroUsize,
+}
+
+#[pymethods]
+impl PySweeps {
+    #[new]
+    fn new(count: usize) -> PyResult<Self> {
+        match NonZeroUsize::new(count) {
+            Some(count) => Ok(Self { count }),
+            None => Err(PyValueError::new_err(
+                "Sweeps(0) never sweeps; give a count of at least 1, or a node, \"random\" \
+                 or \"from_file\" for a run that never sweeps",
+            )),
+        }
+    }
+
+    /// How many sweeps the run makes, the first at the start.
+    #[getter]
+    fn count(&self) -> usize {
+        self.count.get()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Sweeps({})", self.count)
+    }
+}
+
+// A node, one of two strings or a `Sweeps`, refused here rather than at
+// `from_config`, where a value the parser cannot read would be reported as a
+// bug in GET.
 impl<'a, 'py> FromPyObject<'a, 'py> for PatientZero {
     type Error = PyErr;
 
@@ -95,13 +129,15 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PatientZero {
             if form == "from_file" {
                 return Ok(PatientZero::FromFile);
             }
+        } else if let Ok(sweeps) = value.extract::<PyRef<'py, PySweeps>>() {
+            return Ok(PatientZero::Sweeps(sweeps.count));
         } else if let Ok(node) = value.extract::<usize>() {
             return Ok(PatientZero::Node(node));
         }
 
         Err(PyValueError::new_err(format!(
-            "patient_zero must be a node index (an int, 0 or more), \"random\" or \
-             \"from_file\"; got {}",
+            "patient_zero must be a node index (an int, 0 or more), \"random\", \
+             \"from_file\" or get.Sweeps(n); got {}",
             value.repr()?,
         )))
     }
@@ -117,6 +153,7 @@ impl<'py> IntoPyObject<'py> for PatientZero {
             PatientZero::Node(node) => node.into_bound_py_any(py),
             PatientZero::Random => "random".into_bound_py_any(py),
             PatientZero::FromFile => "from_file".into_bound_py_any(py),
+            PatientZero::Sweeps(count) => PySweeps { count }.into_bound_py_any(py),
         }
     }
 }
@@ -568,7 +605,6 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "min_epidemic_length" => Some("config.fitness.sir.min_epidemic_length"),
         "max_epidemic_retries" => Some("config.fitness.sir.max_epidemic_retries"),
         "patient_zero" => Some("config.fitness.sir.patient_zero"),
-        "patient_zero_updates" => Some("config.fitness.sir.patient_zero_updates"),
         "target_profile" => Some("config.fitness.target_profile"),
         "reference_folder" => Some("config.fitness.reference_folder"),
         "degree_bins" => Some("config.fitness.degree_bins"),
@@ -640,20 +676,17 @@ impl PySirParams {
             "max_epidemic_retries".to_string(),
             integer("max_epidemic_retries", self.max_epidemic_retries)?,
         );
-        // Left out at 0, which serde fills back in, so the provenance record of
-        // a run that never sweeps names no sweep.
-        if self.patient_zero_updates > 0 {
-            table.insert(
-                "patient_zero_updates".to_string(),
-                integer("patient_zero_updates", self.patient_zero_updates)?,
-            );
-        }
         // Omitted when unset: a null would not parse, and writing "random" for
         // it would silently set aside a file's node, where unset is refused.
         let patient_zero = match self.patient_zero {
             Some(PatientZero::Node(node)) => Some(integer("patient_zero", node)?),
             Some(PatientZero::Random) => Some(Value::String("random".to_string())),
             Some(PatientZero::FromFile) => Some(Value::String("from_file".to_string())),
+            Some(PatientZero::Sweeps(count)) => {
+                let mut sweeps = Map::new();
+                sweeps.insert("sweeps".to_string(), integer("patient_zero", count.get())?);
+                Some(Value::Table(sweeps))
+            }
             None => None,
         };
         if let Some(value) = patient_zero {
@@ -1153,7 +1186,7 @@ mod tests {
                 seed_base_graph: Some(false),
             },
             PyFitnessConfig::EpiSpread {
-                sir: PySirParams::new(0.05, 30, None, 3, 5, 0),
+                sir: PySirParams::new(0.05, 30, None, 3, 5),
             },
             1,
             1,
@@ -1265,7 +1298,7 @@ mod tests {
         }
 
         match fitness {
-            FitnessConfig::EpiSpread { sir } => assert_sir(&sir, 0.05, 30, None, 3, 5, 0),
+            FitnessConfig::EpiSpread { sir } => assert_sir(&sir, 0.05, 30, None, 3, 5),
             other => panic!("expected epi_spread, got {other:?}"),
         }
     }
@@ -1279,7 +1312,6 @@ mod tests {
         patient_zero: Option<PatientZero>,
         min_epidemic_length: usize,
         max_epidemic_retries: usize,
-        patient_zero_updates: usize,
     ) {
         let SirParams {
             infection_rate: parsed_rate,
@@ -1287,7 +1319,6 @@ mod tests {
             num_epidemics: parsed_epidemics,
             min_epidemic_length: parsed_min,
             max_epidemic_retries: parsed_retries,
-            patient_zero_updates: parsed_updates,
         } = sir;
 
         assert_eq!(*parsed_rate, infection_rate);
@@ -1295,7 +1326,6 @@ mod tests {
         assert_eq!(*parsed_epidemics, num_epidemics);
         assert_eq!(*parsed_min, min_epidemic_length);
         assert_eq!(*parsed_retries, max_epidemic_retries);
-        assert_eq!(*parsed_updates, patient_zero_updates);
     }
 
     #[test]
@@ -1322,10 +1352,23 @@ mod tests {
             max_weight_per_node: Some(16.0),
         };
         config.max_edge_multiplicity = 5;
+        // Sweeps are steady-state only, so this is the fixture that may carry
+        // them: the one form written as a table rather than a value.
+        let two = NonZeroUsize::new(2).expect("2 is not zero");
+        config.fitness = PyFitnessConfig::EpiSpread {
+            sir: PySirParams::new(0.05, 30, Some(PatientZero::Sweeps(two)), 3, 5),
+        };
 
         let parsed = round_trip(&config);
+        parsed.validate().expect("steady-state may sweep");
 
         assert_eq!(parsed.max_edge_multiplicity, 5);
+        match &parsed.fitness {
+            FitnessConfig::EpiSpread { sir } => {
+                assert_sir(sir, 0.05, 30, Some(PatientZero::Sweeps(two)), 3, 5)
+            }
+            other => panic!("expected epi_spread, got {other:?}"),
+        }
         match parsed.evolution {
             EvolutionConfig::SteadyState {
                 num_mating_events,
@@ -1378,13 +1421,13 @@ mod tests {
 
     #[test]
     fn all_four_fitness_variants_survive_the_round_trip() {
-        let sir = PySirParams::new(0.05, 30, Some(PatientZero::Node(7)), 1, 9, 2);
+        let sir = PySirParams::new(0.05, 30, Some(PatientZero::Node(7)), 1, 9);
 
         let mut config = mirror();
         config.fitness = PyFitnessConfig::EpiLength { sir: sir.clone() };
         match round_trip(&config).fitness {
             FitnessConfig::EpiLength { sir } => {
-                assert_sir(&sir, 0.05, 30, Some(PatientZero::Node(7)), 1, 9, 2)
+                assert_sir(&sir, 0.05, 30, Some(PatientZero::Node(7)), 1, 9)
             }
             other => panic!("expected epi_length, got {other:?}"),
         }
@@ -1401,7 +1444,7 @@ mod tests {
                 sir,
                 target_profile,
             } => {
-                assert_sir(&sir, 0.05, 30, Some(PatientZero::FromFile), 1, 9, 2);
+                assert_sir(&sir, 0.05, 30, Some(PatientZero::FromFile), 1, 9);
                 assert_eq!(target_profile, vec![0.0, 2.5, 7.0, 1.25]);
             }
             other => panic!("expected epi_prof_match, got {other:?}"),
@@ -1412,7 +1455,7 @@ mod tests {
         config.fitness = PyFitnessConfig::EpiSpread { sir: random };
         match round_trip(&config).fitness {
             FitnessConfig::EpiSpread { sir } => {
-                assert_sir(&sir, 0.05, 30, Some(PatientZero::Random), 1, 9, 2)
+                assert_sir(&sir, 0.05, 30, Some(PatientZero::Random), 1, 9)
             }
             other => panic!("expected epi_spread, got {other:?}"),
         }
@@ -1470,12 +1513,18 @@ mod tests {
     #[test]
     fn each_python_patient_zero_form_converts_both_ways_and_anything_else_is_refused() {
         Python::attach(|py| {
-            for (source, form) in [
-                (c"4", PatientZero::Node(4)),
-                (c"'random'", PatientZero::Random),
-                (c"'from_file'", PatientZero::FromFile),
+            let literal = |source| py.eval(source, None, None).expect("the literal evaluates");
+            let two = NonZeroUsize::new(2).expect("2 is not zero");
+            let sweeps = PySweeps::new(2)
+                .expect("2 sweeps")
+                .into_bound_py_any(py)
+                .expect("converts");
+            for (value, form) in [
+                (literal(c"4"), PatientZero::Node(4)),
+                (literal(c"'random'"), PatientZero::Random),
+                (literal(c"'from_file'"), PatientZero::FromFile),
+                (sweeps, PatientZero::Sweeps(two)),
             ] {
-                let value = py.eval(source, None, None).expect("the literal evaluates");
                 let extracted: PatientZero = value.extract().expect("a known form");
                 assert_eq!(extracted, form);
                 let back = form.into_bound_py_any(py).expect("converts back");
@@ -1483,14 +1532,16 @@ mod tests {
             }
 
             for source in [c"'rand'", c"-1", c"1.5"] {
-                let value = py.eval(source, None, None).expect("the literal evaluates");
+                let value = literal(source);
                 let message = value
                     .extract::<PatientZero>()
                     .expect_err("not a form")
                     .to_string();
                 assert!(message.contains("\"from_file\""), "{message}");
                 assert!(message.contains("\"random\""), "{message}");
+                assert!(message.contains("Sweeps(n)"), "{message}");
             }
+            assert!(PySweeps::new(0).is_err(), "zero sweeps never sweeps");
         });
     }
 
@@ -1839,10 +1890,11 @@ fn validate(&self) -> Result<(), ConfigError> {
 
     #[test]
     fn every_validation_field_maps_to_a_python_attribute() {
-        // `seed` is raised by `reject_stray_fitness_keys` against raw TOML text and
-        // is unreachable from this front end, which has no seed to write. It is
-        // exempt by name so that adding any OTHER unmapped field still fails.
-        const NOT_REACHABLE_FROM_PYTHON: [&str; 1] = ["seed"];
+        // `seed` and `patient_zero_updates` are raised by
+        // `reject_stray_fitness_keys` against raw TOML text and are unreachable
+        // from this front end, which has neither key to write. They are exempt
+        // by name so that adding any OTHER unmapped field still fails.
+        const NOT_REACHABLE_FROM_PYTHON: [&str; 2] = ["seed", "patient_zero_updates"];
 
         let mut unmapped = Vec::new();
         for field in validation_fields_in_config_rs() {
@@ -1865,7 +1917,7 @@ fn validate(&self) -> Result<(), ConfigError> {
     fn a_nested_field_is_reported_by_its_full_python_path() {
         let mut config = mirror();
         config.fitness = PyFitnessConfig::EpiSpread {
-            sir: PySirParams::new(0.05, 0, None, 3, 5, 0),
+            sir: PySirParams::new(0.05, 0, None, 3, 5),
         };
 
         let parsed = Config::from_toml_str(&config.to_toml().expect("renders")).expect("parses");

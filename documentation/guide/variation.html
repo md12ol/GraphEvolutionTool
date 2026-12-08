@@ -311,9 +311,9 @@ the two evolution strategies cannot drift apart on what a mutation means.</figca
 </p>
 
 <p>
-  <b>Patient zero sweeps:</b> with <code>patient_zero_updates</code> above zero (an
-  <a href="fitness.html#sir">SIR objective</a> key), the run re-chooses patient zero that many
-  times, evenly spaced from the start, the first before iteration 0. A sweep scores the whole
+  <b>Patient zero sweeps:</b> with <code>patient_zero = { sweeps = N }</code> (an
+  <a href="fitness.html#sir">SIR objective</a> key), the run chooses patient zero N times, evenly
+  spaced from the start, the first before iteration 0. A sweep scores the whole
   population under every node, keeps the node with the best total, and rescores the population
   under it, which makes it the one place steady-state rescores individuals it did not just breed.
   It costs <code>(network_size + 1) &times; population_size</code> evaluations, and a sweep that
