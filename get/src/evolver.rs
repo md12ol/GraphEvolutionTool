@@ -98,8 +98,8 @@ pub struct PatientZeroSweep {
 /// `iteration` counts generations for the generational strategy and mating
 /// events for the steady-state strategy.
 ///
-/// `best_fitness` and `mean_fitness` are in **engine orientation** — lower is
-/// better. The boundary converts them when it writes the log, and leaves
+/// `best_fitness` and `mean_fitness` are **lower-is-better**. The boundary
+/// converts them back to as-measured when it writes the log, and leaves
 /// `std_dev` and `ci_95` alone because a spread is identical under negation.
 pub struct GenerationStats {
     pub iteration: usize,
@@ -121,12 +121,12 @@ pub struct GenerationStats {
 pub struct EvolutionOutcome<G: Genome> {
     pub best_genome: G,
     pub best_graph: Graph,
-    /// Best fitness in **engine orientation** (lower is better). Convert with
-    /// `direction.orient(..)` to get the objective's own units.
+    /// Best fitness, **lower-is-better**. `direction.orient(..)` converts it
+    /// back to as-measured.
     pub best_fitness_engine: f64,
     /// The objective's direction, so the boundary can convert on the way out.
     pub direction: Direction,
-    /// One row per logged iteration, engine-oriented like `best_fitness_engine`.
+    /// One row per logged iteration, lower-is-better like `best_fitness_engine`.
     pub history: Vec<GenerationStats>,
     /// Individuals scored over the whole run, the starting population included.
     pub evaluations: usize,
