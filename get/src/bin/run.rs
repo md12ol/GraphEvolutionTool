@@ -160,6 +160,12 @@ fn main() -> ExitCode {
         if summary.prior_evaluations > 0 {
             println!("prior_evaluations = {}", summary.prior_evaluations);
         }
+        for &(iteration, evaluations, node) in &summary.patient_zero_sweeps {
+            println!(
+                "patient zero sweep at iteration {iteration}, after {evaluations} evaluations: \
+                 node {node}"
+            );
+        }
 
         println!("\nconvergence log ({} rows):", summary.history.len());
         println!(

@@ -73,6 +73,24 @@ pub struct SteadyStateContext {
     pub max_evaluations: Option<usize>,
     /// Which members of the scope a mating event's children overwrite.
     pub replacement: Replacement,
+    /// How many times the run re-chooses patient zero over the population,
+    /// evenly spaced from the start: `2` is the start and the halfway point.
+    /// Spaced along `max_evaluations` when it is set, and along
+    /// `num_mating_events` otherwise. `0` never sweeps, and an objective that
+    /// runs no epidemic ignores the node a sweep chooses.
+    pub patient_zero_updates: usize,
+}
+
+/// One patient zero sweep: where in the run it happened, and the node it
+/// chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PatientZeroSweep {
+    /// Mating events run before the sweep.
+    pub iteration: usize,
+    /// Individuals scored before the sweep began.
+    pub evaluations: usize,
+    /// The node every later epidemic starts from, an engine node index.
+    pub node: usize,
 }
 
 /// A single row of the evolution log.
@@ -112,6 +130,9 @@ pub struct EvolutionOutcome<G: Genome> {
     pub history: Vec<GenerationStats>,
     /// Individuals scored over the whole run, the starting population included.
     pub evaluations: usize,
+    /// Every patient zero sweep the run made, in order. The last one's node is
+    /// the one the run ended under.
+    pub patient_zero_sweeps: Vec<PatientZeroSweep>,
 }
 
 /// A genetic-algorithm evolution strategy over genome type `G`.

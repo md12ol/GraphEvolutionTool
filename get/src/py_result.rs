@@ -10,6 +10,23 @@ use pyo3::exceptions::PyIOError;
 use pyo3::prelude::*;
 
 use crate::dispatch::ErasedOutcome;
+use crate::evolver::PatientZeroSweep;
+
+/// The node a run ended under, given the one it started under, and its sweeps
+/// as `(iteration, evaluations, node)`. The last sweep's node replaces the
+/// starting one.
+pub(crate) fn ended_under(
+    started_under: Option<usize>,
+    sweeps: &[PatientZeroSweep],
+) -> (Option<usize>, Vec<(usize, usize, usize)>) {
+    let mut node = started_under;
+    let mut reported = Vec::with_capacity(sweeps.len());
+    for sweep in sweeps {
+        node = Some(sweep.node);
+        reported.push((sweep.iteration, sweep.evaluations, sweep.node));
+    }
+    (node, reported)
+}
 
 /// Turn a value into `#` comment lines, **every** line of it.
 ///
@@ -115,11 +132,17 @@ pub struct PyRunResult {
     /// How many nodes that network has, isolated ones included.
     #[pyo3(get)]
     pub num_nodes: usize,
-    /// The node every epidemic of this run started from, in the same numbering
-    /// as `best_edges`. `None` when each epidemic drew its own, or when the
-    /// objective runs no epidemic.
+    /// The node this run's epidemics started from when it ended, in the same
+    /// numbering as `best_edges`: the last sweep's choice when the run swept.
+    /// `None` when each epidemic drew its own, or when the objective runs no
+    /// epidemic.
     #[pyo3(get)]
     pub patient_zero: Option<usize>,
+    /// Every patient zero sweep, in order, as `(iteration, evaluations, node)`:
+    /// the mating events and the evaluations before it, and the node it chose,
+    /// numbered like `patient_zero`. Empty when the run made none.
+    #[pyo3(get)]
+    pub patient_zero_sweeps: Vec<(usize, usize, usize)>,
     /// The best individual's genome, via `Genome::print`.
     #[pyo3(get)]
     pub best_genome_repr: String,
@@ -248,8 +271,9 @@ impl PyRunResult {
     /// Wrap a run's outcome, its genome type already dropped, for the trip out
     /// to Python.
     ///
-    /// `patient_zero` must already be in the numbering of `outcome.best_edges`,
-    /// or the saved file names a different node from the one the run used.
+    /// `patient_zero` is the node the run started under. It and every sweep's
+    /// node must already be in the numbering of `outcome.best_edges`, or the
+    /// saved file names a different node from the one the run used.
     pub(crate) fn from_erased(
         outcome: ErasedOutcome,
         patient_zero: Option<usize>,
@@ -270,12 +294,15 @@ impl PyRunResult {
                 evaluations: row.evaluations,
             });
         }
+        let (patient_zero, patient_zero_sweeps) =
+            ended_under(patient_zero, &outcome.patient_zero_sweeps);
 
         Self {
             best_fitness: outcome.best_fitness,
             best_edges: outcome.best_edges,
             num_nodes: outcome.num_nodes,
             patient_zero,
+            patient_zero_sweeps,
             best_genome_repr: outcome.best_genome_repr,
             history,
             evaluations: outcome.evaluations,
@@ -332,6 +359,7 @@ mod tests {
             best_edges: vec![(0, 1, 2), (1, 3, 1)],
             num_nodes: 5,
             patient_zero: Some(3),
+            patient_zero_sweeps: Vec::new(),
             best_genome_repr: "init_char: 0\n0 + 0 -> 1 [ 1 1 1 ]".to_string(),
             history: Vec::new(),
             evaluations: 1200,
@@ -386,6 +414,7 @@ mod tests {
             config_toml: String::new(),
             min_node_index: 1,
             patient_zero: None,
+            patient_zero_sweeps: Vec::new(),
         };
         let one_indexed_path = folder.join("best_one_indexed.csv");
         one_indexed
@@ -422,6 +451,7 @@ mod tests {
             best_edges: Vec::new(),
             num_nodes: 2,
             patient_zero: None,
+            patient_zero_sweeps: Vec::new(),
             best_genome_repr: String::new(),
             history: vec![
                 super::PyGenerationStats {

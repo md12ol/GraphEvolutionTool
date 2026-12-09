@@ -5,10 +5,14 @@
 //! `Genome::Context` — so parsing lands in these plain structs and `dispatch`
 //! maps them onto the engine's types.
 
+use std::num::NonZeroUsize;
+
 use serde::Deserialize;
 use serde::de::{self, MapAccess, Unexpected, Visitor};
 
-use crate::evolver::steady_state::{MIN_SCOPE_SIZE, PARENTS_PER_EVENT, REPLACED_PER_EVENT};
+use crate::evolver::steady_state::{
+    MIN_SCOPE_SIZE, PARENTS_PER_EVENT, REPLACED_PER_EVENT, budget_ends_at_sweep, sweep_cost,
+};
 use crate::genomes::EdgeEditOperationWeights;
 
 /// Everything the genetic algorithm needs for a run.
@@ -383,6 +387,17 @@ impl FitnessConfig {
             FitnessConfig::Python => "python",
         }
     }
+
+    /// The epidemic parameters of an objective that runs epidemics, `None` for
+    /// one that runs none.
+    pub fn sir(&self) -> Option<&SirParams> {
+        match self {
+            FitnessConfig::EpiSpread { sir }
+            | FitnessConfig::EpiLength { sir }
+            | FitnessConfig::EpiProfMatch { sir, .. } => Some(sir),
+            FitnessConfig::StructMatch { .. } | FitnessConfig::Python => None,
+        }
+    }
 }
 
 /// Epidemic sampling parameters, shared by the SIR objectives.
@@ -411,6 +426,18 @@ pub struct SirParams {
     pub max_epidemic_retries: usize,
 }
 
+impl SirParams {
+    /// How many times a steady-state run re-chooses patient zero over the
+    /// population: the count `patient_zero = { sweeps = N }` names, 0 for
+    /// every other form.
+    pub fn sweeps(&self) -> usize {
+        match self.patient_zero {
+            Some(PatientZero::Sweeps(count)) => count.get(),
+            Some(PatientZero::Node(_) | PatientZero::Random | PatientZero::FromFile) | None => 0,
+        }
+    }
+}
+
 /// The forms `patient_zero` is written in, as one parse error names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatientZero {
@@ -422,10 +449,18 @@ pub enum PatientZero {
     Random,
     /// `patient_zero = "from_file"`: the input file's own `# patient_zero`.
     FromFile,
+    /// `patient_zero = { sweeps = N }`: a steady-state run chooses the node
+    /// over the population N times, evenly spaced from the start, so
+    /// whatever node it began under is rescored away before the first logged
+    /// row.
+    Sweeps(NonZeroUsize),
 }
 
-const PATIENT_ZERO_FORMS: &str = "a node index such as `patient_zero = 4`, `patient_zero = \"random\"` or \
-     `patient_zero = \"from_file\"`";
+const PATIENT_ZERO_FORMS: &str = "a node index such as `patient_zero = 4`, `patient_zero = \"random\"`, \
+     `patient_zero = \"from_file\"` or `patient_zero = { sweeps = 2 }`";
+
+const NON_SWEEPING_FORMS: &str = "a node index such as `patient_zero = 4`, \
+     `patient_zero = \"random\"` or `patient_zero = \"from_file\"`";
 
 // By hand rather than `#[serde(untagged)]`, whose one error names no form.
 impl<'de> Deserialize<'de> for PatientZero {
@@ -465,16 +500,43 @@ impl<'de> Visitor<'de> for PatientZeroVisitor {
         }
     }
 
-    // An inline table names its form by its key. No form is written as one,
-    // so every key is refused, by name, which the default refusal does not do.
+    // An inline table names its form by its key, and `sweeps` is the only
+    // one. Any other key is refused by name, even beside `sweeps`: a key the
+    // visitor skipped would read as a setting the run honoured.
     fn visit_map<A: MapAccess<'de>>(self, mut table: A) -> Result<PatientZero, A::Error> {
-        let named = match table.next_key::<String>()? {
-            Some(key) => format!("the key `{key}`"),
-            None => "an empty table".to_string(),
+        let mut sweeps = None;
+        while let Some(key) = table.next_key::<String>()? {
+            if key != "sweeps" {
+                return Err(de::Error::custom(format!(
+                    "patient_zero has no form written with the key `{key}`; write \
+                     {PATIENT_ZERO_FORMS}"
+                )));
+            }
+            // Read as any value, so a count that is not a whole number is
+            // refused naming the forms rather than as a bare type error.
+            match table.next_value::<toml::Value>()? {
+                toml::Value::Integer(count) => sweeps = Some(count),
+                other => {
+                    return Err(de::Error::custom(format!(
+                        "patient_zero = {{ sweeps = {other} }} must count whole sweeps; write \
+                         {PATIENT_ZERO_FORMS}"
+                    )));
+                }
+            }
+        }
+
+        let Some(count) = sweeps else {
+            return Err(de::Error::custom(format!(
+                "patient_zero has no form written as an empty table; write {PATIENT_ZERO_FORMS}"
+            )));
         };
-        Err(de::Error::custom(format!(
-            "patient_zero has no form written as {named}; write {PATIENT_ZERO_FORMS}"
-        )))
+        match usize::try_from(count).ok().and_then(NonZeroUsize::new) {
+            Some(count) => Ok(PatientZero::Sweeps(count)),
+            None => Err(de::Error::custom(format!(
+                "patient_zero = {{ sweeps = {count} }} must sweep at least once; for a run \
+                 that never sweeps write {NON_SWEEPING_FORMS}"
+            ))),
+        }
     }
 }
 
@@ -578,20 +640,22 @@ fn invalid(field: &'static str, constraint: impl Into<String>) -> ConfigError {
     }
 }
 
-/// Reject the two `[fitness]` keys serde discards in silence, reading the raw
-/// text: a leftover `seed`, and a `target_profile` under the wrong objective.
+/// Reject the three `[fitness]` keys serde discards in silence, reading the
+/// raw text: a leftover `seed` or `patient_zero_updates`, and a
+/// `target_profile` under the wrong objective.
 ///
-/// **Serde cannot do either, so do not replace this with
+/// **Serde cannot do any of them, so do not replace this with
 /// `deny_unknown_fields`.** [`SirParams`] is `#[serde(flatten)]`ed into
 /// [`FitnessConfig`], and a flattened field deserializes through a buffered
 /// content map, so that attribute never fires and an unrecognized key is
-/// dropped without a word. Both keys are silent wrong answers rather than
-/// errors: a stale `seed` runs under a seeding model its author does not
-/// expect, and a `target_profile` left behind after switching objective looks
-/// like curve-matching while the run maximizes spread.
+/// dropped without a word. Each key is a silent wrong answer rather than an
+/// error: a stale `seed` runs under a seeding model its author does not
+/// expect, a stale `patient_zero_updates = 2` runs with no sweep at all, and a
+/// `target_profile` left behind after switching objective looks like
+/// curve-matching while the run maximizes spread.
 ///
-/// **Two keys by name, deliberately, not a general unknown-key sweep** —
-/// pinned by `an_unknown_fitness_key_outside_the_two_named_ones_is_still_ignored`.
+/// **Three keys by name, deliberately, not a general unknown-key sweep**,
+/// pinned by `an_unknown_fitness_key_outside_the_named_ones_is_still_ignored`.
 ///
 /// TOML only: the Python front end has no text to inspect, and it cannot
 /// express the contradiction in the first place.
@@ -613,6 +677,17 @@ fn reject_stray_fitness_keys(text: &str) -> Result<(), ConfigError> {
             "seed",
             "is not a config field. One master seed is supplied to the `run` call and \
              everything derives from it, so remove `seed` from `[fitness]`",
+        ));
+    }
+
+    if let Some(updates) = fitness.get("patient_zero_updates") {
+        return Err(invalid(
+            "patient_zero_updates",
+            format!(
+                "is not a config field; patient zero sweeps are written \
+                 `patient_zero = {{ sweeps = N }}`, so replace `patient_zero_updates = {updates}` \
+                 with that, or remove it for a run that never sweeps"
+            ),
         ));
     }
 
@@ -642,8 +717,9 @@ impl Config {
     /// [`Config::validate`], which is kept separate so a test can build a
     /// config that deliberately breaks one constraint.
     ///
-    /// Rejects a stray `[fitness] seed` and a misplaced `target_profile` here
-    /// rather than there, because neither key survives deserialization.
+    /// Rejects a stray `[fitness] seed` or `patient_zero_updates` and a
+    /// misplaced `target_profile` here rather than there, because none of those
+    /// keys survives deserialization.
     pub fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
         reject_stray_fitness_keys(text)?;
         toml::from_str(text).map_err(ConfigError::Toml)
@@ -662,6 +738,44 @@ impl Config {
         self.validate_genome()?;
         self.validate_fitness()?;
         Ok(())
+    }
+
+    /// What a valid config is warned about when it is loaded. A warning names
+    /// the key it concerns and never stops the run.
+    pub fn load_warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+
+        let updates = self.fitness.sir().map_or(0, SirParams::sweeps);
+        if let EvolutionConfig::SteadyState {
+            max_evaluations: Some(budget),
+            ..
+        } = self.evolution
+            && let Some(end) =
+                budget_ends_at_sweep(self.population_size, self.network_size, updates, budget)
+        {
+            let cost = sweep_cost(self.network_size, self.population_size);
+            let reason = if end.sweeps_run < updates {
+                format!(
+                    "sweep {} of {updates} costs {cost} evaluations, (network_size + 1) times \
+                     population_size, and would take the count past max_evaluations = \
+                     {budget}, so every run ends before it",
+                    end.sweeps_run + 1,
+                )
+            } else {
+                format!(
+                    "the sweeps, {cost} evaluations each, leave too little of max_evaluations \
+                     = {budget} for a mating event after the last of them, so every run ends \
+                     with it"
+                )
+            };
+            warnings.push(format!(
+                "patient_zero = {{ sweeps = {updates} }}: {reason}, after {} mating events and \
+                 {} evaluations",
+                end.mating_events, end.evaluations,
+            ));
+        }
+
+        warnings
     }
 
     /// Constraints on the fields that apply to every run.
@@ -1141,6 +1255,21 @@ impl Config {
             ));
         }
 
+        // Sweeps fall between steady-state mating events, and a generational
+        // run has no point to put them, so it would ignore the key in silence.
+        if let Some(PatientZero::Sweeps(count)) = sir.patient_zero
+            && let EvolutionConfig::Generational { .. } = self.evolution
+        {
+            return Err(invalid(
+                "patient_zero",
+                format!(
+                    "is {{ sweeps = {count} }}, which applies to the steady-state evolver only, \
+                     and this run is generational: set `[evolution] type = \"steady_state\"`, \
+                     or write a node, \"random\" or \"from_file\""
+                ),
+            ));
+        }
+
         // An edge-edit run may be given a base graph, by this config or later
         // by a setter, and a pinned node is then read in that graph's
         // numbering, so its range is checked where the graph is loaded.
@@ -1466,9 +1595,11 @@ num_epidemics  = 30
             )))
         };
 
+        let two = NonZeroUsize::new(2).expect("2 is not zero");
         for (value, form) in [
             ("\"random\"", PatientZero::Random),
             ("\"from_file\"", PatientZero::FromFile),
+            ("{ sweeps = 2 }", PatientZero::Sweeps(two)),
         ] {
             match parse(value).expect(value).fitness {
                 FitnessConfig::EpiSpread { sir } => assert_eq!(sir.patient_zero, Some(form)),
@@ -1476,18 +1607,29 @@ num_epidemics  = 30
             }
         }
 
-        for (value, names) in [
-            ("\"rand\"", "\"rand\""),
-            ("-1", "-1"),
-            ("1.5", "1.5"),
-            ("{ node = 3 }", "`node`"),
-            ("{}", "empty table"),
+        // `{ sweeps = 2, node = 3 }` is the stray key a derived table parse
+        // would have let through beside a valid one. A count of 0 asked for a
+        // run that never sweeps, so its refusal offers no sweeping form.
+        for (value, names, offers_sweeps) in [
+            ("\"rand\"", "\"rand\"", true),
+            ("-1", "-1", true),
+            ("1.5", "1.5", true),
+            ("{ node = 3 }", "`node`", true),
+            ("{ sweeps = 2, node = 3 }", "`node`", true),
+            ("{ sweeps = 0 }", "at least once", false),
+            ("{ sweeps = 2.5 }", "sweeps = 2.5", true),
+            ("{}", "empty table", true),
         ] {
             let message = parse(value).expect_err(value).to_string();
             assert!(message.contains(names), "{value}: {message}");
             assert!(message.contains("patient_zero = 4"), "{value}: {message}");
             assert!(message.contains("\"random\""), "{value}: {message}");
             assert!(message.contains("\"from_file\""), "{value}: {message}");
+            assert_eq!(
+                message.contains("{ sweeps = 2 }"),
+                offers_sweeps,
+                "{value}: {message}"
+            );
         }
     }
 
@@ -1528,21 +1670,34 @@ num_epidemics  = 30
     }
 
     #[test]
-    fn a_stray_fitness_seed_is_rejected_by_name() {
-        // Serde cannot catch this: `#[serde(flatten)]` buffers the field's
+    fn a_stray_fitness_seed_or_patient_zero_updates_is_rejected_by_name() {
+        // Serde cannot catch these: `#[serde(flatten)]` buffers the field's
         // content, so `deny_unknown_fields` on `SirParams` never fires. The
-        // key is caught by reading the raw text instead, because the
+        // keys are caught by reading the raw text instead, because the
         // migration hazard is silent: an old config keeping `seed = 42`
-        // would otherwise get a different seeding model with no error.
-        let error = Config::from_toml_str(&fitness_config_text(
-            "[fitness]\ntype = \"epi_spread\"\ninfection_rate = 0.05\n\
-             num_epidemics = 30\nseed = 42\n",
-        ))
-        .expect_err("a leftover `seed` should be rejected");
+        // would otherwise get a different seeding model, and one keeping
+        // `patient_zero_updates = 2` no sweep, with no error.
+        for (line, field, points_to) in [
+            ("seed = 42", "seed", "master seed"),
+            (
+                "patient_zero_updates = 2",
+                "patient_zero_updates",
+                "patient_zero = { sweeps = N }",
+            ),
+        ] {
+            let error = Config::from_toml_str(&fitness_config_text(&format!("{SIR_BASE}{line}\n")))
+                .expect_err(line);
 
-        match error {
-            ConfigError::Validation { field, .. } => assert_eq!(field, "seed"),
-            other => panic!("expected a validation error naming `seed`, got {other:?}"),
+            match error {
+                ConfigError::Validation {
+                    field: named,
+                    constraint,
+                } => {
+                    assert_eq!(named, field);
+                    assert!(constraint.contains(points_to), "{constraint}");
+                }
+                other => panic!("expected a validation error naming `{field}`, got {other:?}"),
+            }
         }
     }
 
@@ -1602,12 +1757,12 @@ num_epidemics  = 30
     }
 
     #[test]
-    fn an_unknown_fitness_key_outside_the_two_named_ones_is_still_ignored() {
-        // The raw-text check is deliberately narrow — `seed` and
-        // `target_profile` by name, not a general unknown-key sweep, which
-        // would hand-roll what serde does everywhere else and reject keys as
-        // the schema grows. Pinned so the narrowness is a recorded choice
-        // rather than an oversight.
+    fn an_unknown_fitness_key_outside_the_named_ones_is_still_ignored() {
+        // The raw-text check is deliberately narrow: `seed`,
+        // `patient_zero_updates` and `target_profile` by name, not a general
+        // unknown-key sweep, which would hand-roll what serde does everywhere
+        // else and reject keys as the schema grows. Pinned so the narrowness
+        // is a recorded choice rather than an oversight.
         match fitness_of(&fitness_config_text(
             "[fitness]\ntype = \"epi_spread\"\ninfection_rate = 0.05\n\
              num_epidemics = 30\nnot_a_real_key = 42\n",
@@ -2235,6 +2390,49 @@ num_epidemics  = 30
         let config = config_with_fitness(&format!("{SIR_BASE}max_epidemic_retries = 0\n"));
 
         assert_eq!(validation_field(&config), "max_epidemic_retries");
+    }
+
+    /// A generational run would ignore the sweeps without a word, and the
+    /// warning is all that tells a budgeted run its sweeps take the budget.
+    #[test]
+    fn patient_zero_sweeps_are_refused_under_generational_and_warn_at_the_budget() {
+        let swept = format!("{SIR_BASE}patient_zero = {{ sweeps = 2 }}\n");
+        let config = config_with_fitness(&swept);
+        assert_eq!(validation_field(&config), "patient_zero");
+        assert!(
+            config
+                .validate()
+                .expect_err("generational cannot sweep")
+                .to_string()
+                .contains("{ sweeps = 2 }")
+        );
+
+        // 200 individuals on 100 nodes: a sweep costs 20200 evaluations, and
+        // the first ends at 20400, past the halfway point of 40000.
+        for (budget, warned) in [(40_000, true), (100_000, false)] {
+            let mut config = config_with_fitness(&swept);
+            config.evolution = EvolutionConfig::SteadyState {
+                num_mating_events: None,
+                max_evaluations: Some(budget),
+                replacement: ReplacementConfig::Worst,
+            };
+            config.validate().expect("steady-state may sweep");
+
+            let warnings = config.load_warnings();
+            assert_eq!(
+                warnings.len(),
+                usize::from(warned),
+                "{budget}: {warnings:?}"
+            );
+            if warned {
+                assert!(warnings[0].starts_with("patient_zero = { sweeps = 2 }"));
+                assert!(
+                    warnings[0].ends_with("after 0 mating events and 20400 evaluations"),
+                    "{}",
+                    warnings[0]
+                );
+            }
+        }
     }
 
     #[test]

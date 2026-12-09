@@ -313,7 +313,11 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
         <td>A node index pins the seed node, read in the base graph's numbering when the run has
             one. <code>"random"</code> draws a fresh one per epidemic, as leaving it unset does.
             <code>"from_file"</code> takes the base-graph file's own <code># patient_zero</code>;
-            beside a file carrying one, leaving this unset is refused. The full rules are in
+            beside a file carrying one, leaving this unset is refused.
+            <code>{ sweeps = N }</code>, steady-state only, has the run choose it N times, evenly
+            spaced from the start: each sweep scores the population under every node, one
+            ordinary batch per node, and keeps the node with the best total; every later epidemic
+            starts there, until the next sweep. The full rules are in
             <a href="configuration.html">Configuration</a>.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Re-roll threshold; <code>1</code> disables.</td></tr>
@@ -432,7 +436,8 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
   One row per logged iteration: every generation for
   <a href="variation.html#generational">generational</a>, every <code>population_size</code> events
   for <a href="variation.html#steady-state">steady-state</a>. Both log the starting population as
-  iteration 0, so the two share an axis.
+  iteration 0, so the two share an axis; a steady-state run with patient zero sweeps logs it after
+  the opening sweep has rescored it.
 </p>
 
 <pre><code class="language-text" data-no-tint>iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations</code></pre>
@@ -516,8 +521,9 @@ best.save_config(".")                 # writes one shared config.toml</code></pr
   loader reads the numbering from the file's own <code># min_node_index = K</code> line. The next
   run reports the file's two counts, added, as its <code>prior_evaluations</code>. A file carrying
   <code># patient_zero</code> asks the next run to say what to do with it:
-  <code>patient_zero = "from_file"</code> starts under that node, <code>"random"</code> or a pin
-  sets it aside, and leaving the key unset is refused.
+  <code>patient_zero = "from_file"</code> starts under that node, <code>{ sweeps = N }</code>
+  re-chooses it over the population on a steady-state run, <code>"random"</code> or a pin sets it
+  aside, and leaving the key unset is refused.
 </div>
 
 <h2>Interpreting Runs Scientifically</h2>

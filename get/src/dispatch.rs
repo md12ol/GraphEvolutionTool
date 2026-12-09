@@ -25,7 +25,7 @@ use crate::evolver::replacement::Replacement;
 use crate::evolver::scope::Scope;
 use crate::evolver::{
     EvolutionOutcome, Evolver, GenerationStats, GenerationalContext, GenerationalEvolver,
-    SharedEvolutionContext, SteadyStateContext, SteadyStateEvolver,
+    PatientZeroSweep, SharedEvolutionContext, SteadyStateContext, SteadyStateEvolver,
 };
 use crate::fitness::{EpiLength, EpiProfMatch, EpiSpread, Fitness, StructMatch};
 use crate::genomes::edge_edit::NULL_GENE;
@@ -60,6 +60,9 @@ pub(crate) struct ErasedOutcome {
     pub history: Vec<GenerationStats>,
     /// Individuals scored over the whole run.
     pub evaluations: usize,
+    /// Every patient zero sweep the run made, in order, its nodes in the
+    /// engine's numbering until the boundary shifts them with `best_edges`.
+    pub patient_zero_sweeps: Vec<PatientZeroSweep>,
 }
 
 /// The node index a reference file may not exceed, whatever the run's own
@@ -668,6 +671,7 @@ fn run_strategy<G: Genome, F: Fitness>(
                 num_mating_events: num_mating_events.unwrap_or(usize::MAX),
                 max_evaluations: *max_evaluations,
                 replacement: replacement(replacement_config),
+                patient_zero_updates: config.fitness.sir().map_or(0, config::SirParams::sweeps),
             };
             let mut evolver = SteadyStateEvolver::new(shared, type_context, population);
             erase(evolver.run(fitness, seed))
@@ -723,6 +727,7 @@ fn erase<G: Genome>(outcome: EvolutionOutcome<G>) -> ErasedOutcome {
         best_genome_repr: outcome.best_genome.print(),
         history,
         evaluations: outcome.evaluations,
+        patient_zero_sweeps: outcome.patient_zero_sweeps,
     }
 }
 
@@ -820,9 +825,16 @@ fn selection(config: &SelectionConfig) -> Selection {
 /// derives from it.
 fn sir_sample_params(params: &config::SirParams) -> SirSampleParams {
     // A file's node is not in the config; `objective` sets it after building.
+    // A swept run is scored under fresh nodes until its opening sweep, which
+    // falls before anything is logged.
     let patient_zero = match params.patient_zero {
         Some(config::PatientZero::Node(node)) => Some(node),
-        Some(config::PatientZero::Random | config::PatientZero::FromFile) | None => None,
+        Some(
+            config::PatientZero::Random
+            | config::PatientZero::FromFile
+            | config::PatientZero::Sweeps(_),
+        )
+        | None => None,
     };
     SirSampleParams {
         epidemic: sir::SirParams {

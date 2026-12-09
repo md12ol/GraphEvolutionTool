@@ -87,6 +87,7 @@ impl<G: Genome> GenerationalEvolver<G> {
             direction,
             history: std::mem::take(&mut self.history),
             evaluations,
+            patient_zero_sweeps: Vec::new(),
         }
     }
 }

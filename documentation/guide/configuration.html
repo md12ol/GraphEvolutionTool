@@ -348,9 +348,19 @@
             in that graph's own numbering and must be one of its nodes; with none it must be less
             than <code>network_size</code>. <code>"random"</code> draws a fresh node per epidemic.
             <code>"from_file"</code> takes the base-graph file's own <code># patient_zero</code>,
-            and is refused when the file has none. Left unset it draws a fresh node, except beside
-            a base-graph file carrying <code># patient_zero</code>, where it is refused until you
-            choose. A pin naming a different node from the file's is used, with a warning.</td></tr>
+            and is refused when the file has none. <code>{ sweeps = N }</code> has a steady-state
+            run choose it over its population N times, at least once, evenly spaced from the
+            start: <code>1</code> is the start only, <code>2</code> the start and the halfway
+            point. Spaced along <code>max_evaluations</code> when it is set, and along
+            <code>num_mating_events</code> otherwise. A sweep scores the whole population under
+            every node, keeps the node with the best total and rescores the population under it,
+            so it costs <code>(network_size + 1) &times; population_size</code> evaluations. A
+            sweep that would pass <code>max_evaluations</code> ends the run before it, and loading
+            such a config warns, saying where the run will end. Sweeps are refused under the
+            generational evolver, and a base-graph file's node is not read. Left unset it draws a
+            fresh node, except beside a base-graph file carrying <code># patient_zero</code>, where
+            it is refused until you choose. A pin naming a different node from the file's is used,
+            with a warning.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Outbreaks shorter than this are re-simulated. Set to 1 to disable the re-roll.</td></tr>
     <tr><td><code>max_epidemic_retries</code></td><td><code>5</code></td>
