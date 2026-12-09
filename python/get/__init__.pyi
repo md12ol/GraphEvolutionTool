@@ -101,7 +101,7 @@ class GraphEvolver:
         takes it as an argument and `set_base_graph_from_file` does not.
 
         **Left unset, every run starts from an empty graph.** Several edit
-        opcodes need existing structure to walk, so early generations do little
+        operations need existing structure to walk, so early generations do little
         until `Add` and `Toggle` have built some. That is self-correcting.
 
         A rejected edge raises `ValueError` naming the index as the caller wrote
@@ -356,7 +356,14 @@ class GenomeConfig:
 
     class EdgeEdit(GenomeConfig):
         """A list of edit operations; the graph is what replaying them produces."""
-        def __init__(self, gene_length: int, operation_weights: OperationWeights | None=None, mutation: EdgeEditMutationConfig | None=None, seed_base_graph: bool | None=None) -> None:
+        def __init__(self, gene_length: int, operation_weights: OperationWeights | None=None, mutation: EdgeEditMutationConfig | None=None, seed_base_graph: bool | None=None, fill_or_clear_probability: float | None=None) -> None:
+            ...
+        @property
+        def fill_or_clear_probability(self) -> float | None:
+            """Chance a new gene's `Add` fills its edge to the cap and its
+            `Delete` removes every copy, rather than each changing one;
+            omitted, 0.0.
+            """
             ...
         @property
         def gene_length(self) -> int:

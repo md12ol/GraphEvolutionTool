@@ -19,7 +19,9 @@ pub mod edge_edit;
 pub mod genome;
 pub mod sda;
 
-pub use edge_edit::{EdgeEditGenome, EdgeEditOperationWeights, EdgeEditOperators};
+pub use edge_edit::{
+    EdgeEditGene, EdgeEditGenome, EdgeEditOperation, EdgeEditOperationWeights, EdgeEditOperators,
+};
 pub use genome::{
     EdgeEditContext, EdgeEditMutation, Genome, NecroticBounds, SdaContext, SdaMutation,
 };

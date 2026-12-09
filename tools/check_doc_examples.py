@@ -346,7 +346,8 @@ BUILDER_COMBINATIONS = [
     "evolution=generational,scope=global,selection=best,"
     "genome=edge_edit,seed_base_graph=false,fitness=epi_spread,"
     "population_size=12,network_size=20,crossover_rate=0.9,mutation_rate=0.2,"
-    "num_generations=2,gene_length=8,infection_rate=0.5,num_epidemics=2",
+    "num_generations=2,gene_length=8,fill_or_clear_probability=0.5,"
+    "infection_rate=0.5,num_epidemics=2",
     # The other route, and the branches that reveal extra fields: steady_state
     # shows `replacement`, random_subset shows `scope_size`, tournament shows
     # `tournament_size`, and sda replaces `gene_length` with its automaton size

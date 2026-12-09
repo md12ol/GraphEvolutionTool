@@ -6,9 +6,12 @@ change a run's trajectory, and commit the regenerated SVGs.
 
     .venv/bin/python tools/make_doc_figures.py
 
-Writes documentation/assets/convergence.svg and evolved-network.svg. Both use
-the site's own `d-*` CSS classes rather than literal colours, so they follow the
-light/dark theme like every other diagram.
+Writes documentation/assets/convergence.svg and evolved-network.svg. Both draw
+with the site's own `d-*` CSS classes, and each file also carries a light-theme
+`<style>` block and background, because a page showing it through `<img>` cannot
+reach the site's stylesheet. guide/fitness.html inlines the convergence plot
+without that header so it follows the light/dark theme: paste the new body there
+and update its caption, and update the edge count in index.html's alt text.
 """
 
 import math
@@ -101,7 +104,12 @@ def convergence_svg(history):
             f'text-anchor="middle">{xs[i]}</text>'
         )
 
-    return f"""<svg viewBox="0 0 {W} {H}" role="img" aria-label="Convergence of a {GENERATIONS}-generation edge-edit run scored on epidemic spread: best fitness rises from {best[0]:.0f} to {best[-1]:.0f} infected nodes and the population mean follows it.">
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" role="img" aria-label="Convergence of a {GENERATIONS}-generation edge-edit run scored on epidemic spread: best fitness rises from {best[0]:.0f} to {best[-1]:.0f} infected nodes and the population mean follows it.">
+  <style>
+    .d-fill-bg{{fill:#fff}}.d-stroke{{stroke:#7890ad;fill:none}}.d-stroke-acc{{stroke:#166e70;fill:none}}
+    .d-text-sm{{fill:#526579;font:11px system-ui,sans-serif}}
+  </style>
+  <rect width="{W}" height="{H}" fill="#f6f8fb"/>
   <g style="color:var(--border-firm)">
 {chr(10).join(ticks)}
     <line x1="{PAD_L}" y1="{PAD_T}" x2="{PAD_L}" y2="{H - PAD_B}" class="d-stroke" stroke-width="1.2"/>
@@ -164,9 +172,15 @@ def network_svg(num_nodes, edges, title):
 
 def evolved_network_svg(result):
     edges = result.best_edges
-    empty = network_svg(NETWORK_SIZE, [], "generation 0 — an empty base graph")
-    grown = network_svg(NETWORK_SIZE, edges, f"generation {GENERATIONS} — {len(edges)} edges")
-    return f"""<svg viewBox="0 0 {GW * 2 + 40} {GH + 34}" role="img" aria-label="Two {NETWORK_SIZE}-node graphs side by side. The edge-edit run starts from an empty graph and ends with {len(edges)} edges, evolved to spread an epidemic as widely as possible.">
+    empty = network_svg(NETWORK_SIZE, [], "generation 0: an empty base graph")
+    grown = network_svg(NETWORK_SIZE, edges, f"generation {GENERATIONS}: {len(edges)} edges")
+    width, height = GW * 2 + 40, GH + 34
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="Two {NETWORK_SIZE}-node graphs side by side. The edge-edit run starts from an empty graph and ends with {len(edges)} edges, evolved to spread an epidemic as widely as possible.">
+  <style>
+    .d-fill-acc{{fill:#e7f0ff}}.d-stroke{{stroke:#7890ad;fill:none}}.d-stroke-acc{{stroke:#2f65a7;fill:none}}
+    .d-text-acc{{fill:#244f84;font:600 12px system-ui,sans-serif}}
+  </style>
+  <rect width="{width}" height="{height}" fill="#f6f8fb"/>
   <g style="color:var(--border-firm)">
 {empty}
   </g>
