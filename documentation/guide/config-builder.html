@@ -335,14 +335,24 @@ applies, so a file this page hands you loads.</p>
             </div>
           </div>
 
+          <div class="cb-field">
+            <span class="cb-label" id="lbl-patient-zero">Patient zero <span class="key">patient_zero</span></span>
+            <div class="cb-choices" role="group" aria-labelledby="lbl-patient-zero" data-group="patient_zero"></div>
+            <p class="cb-hint" data-hint="patient_zero">Left out, each epidemic draws a fresh node,
+            but a base-graph file carrying <code># patient_zero</code> is then refused until you
+            choose <code>from_file</code> or <code>random</code>. <code>from_file</code> needs such a
+            file, named here or loaded from Python.</p>
+          </div>
+
+          <div data-when-patient_zero="node" class="cb-field" style="max-width:20rem">
+            <label class="cb-label" for="patient_zero_node">Pinned node <span class="key">patient_zero</span><span class="cb-req">required</span></label>
+            <input type="number" id="patient_zero_node" min="0" step="1" placeholder="0">
+            <p class="cb-hint" data-hint="patient_zero_node">A node index, so below <code>network_size</code>, or in the base graph's own numbering when one is named.</p>
+          </div>
+
           <details class="cb-adv">
-            <summary>Patient zero and short-outbreak re-rolls <span class="sum-note">all default, omitted unless changed</span></summary>
+            <summary>Short-outbreak re-rolls <span class="sum-note">all default, omitted unless changed</span></summary>
             <div class="cb-adv-body">
-              <div class="cb-field" style="max-width:20rem">
-                <label class="cb-label" for="patient_zero">Pinned patient zero <span class="key">patient_zero</span></label>
-                <input type="number" id="patient_zero" min="0" step="1" placeholder="left out: fresh random node each epidemic">
-                <p class="cb-hint" data-hint="patient_zero">A node index, so below <code>network_size</code>. Leave blank to draw fresh.</p>
-              </div>
               <div class="cb-grid2">
                 <div class="cb-field">
                   <label class="cb-label" for="min_epidemic_length">Minimum length <span class="key">min_epidemic_length</span></label>
@@ -480,6 +490,12 @@ that exists and states its own numbering.</p>
       { v: "epi_prof_match", d: "RMSE against a curve, minimized" },
       { v: "struct_match",   d: "match real reference graphs, minimized" },
       { v: "python",         d: "your own callable, registered in code" }
+    ],
+    patient_zero: [
+      { v: "unset",     d: "left out: a fresh node per epidemic" },
+      { v: "random",    d: "a fresh node per epidemic, whatever a file says" },
+      { v: "from_file", d: "the base-graph file's own node" },
+      { v: "node",      d: "one node for every epidemic" }
     ]
   };
 
@@ -506,7 +522,8 @@ that exists and states its own numbering.</p>
 
   var state = {
     evolution: null, replacement: "worst", scope: null, selection: null,
-    crossover: "two_point", genome: null, seed_base_graph: "true", fitness: null
+    crossover: "two_point", genome: null, seed_base_graph: "true", fitness: null,
+    patient_zero: "unset"
   };
   var weightValues = {};
 
@@ -892,13 +909,25 @@ that exists and states its own numbering.</p>
         if (ir !== null) { kv(L, "infection_rate", ir); }
         if (ne !== null) { kv(L, "num_epidemics", ne); }
 
-        var pz = num("patient_zero", "", { int: true, min: 0, optional: true });
-        if (pz !== null && net !== null && pz >= net) {
+        if (state.patient_zero === "node") {
+          // With a base graph named, the pin is read in that file's numbering,
+          // which only the run can see.
+          var pzNumberedByFile = state.genome === "edge_edit" && raw("base_graph") !== "";
+          var pz = num("patient_zero_node", "a pinned patient zero", { int: true, min: 0 });
+          if (pz !== null && net !== null && pz >= net && !pzNumberedByFile) {
+            note("patient_zero_node",
+                 "must be less than network_size (" + net + "), since it is a node index",
+                 "patient_zero");
+          } else if (pz !== null) {
+            kv(L, "patient_zero", pz);
+          }
+        } else if (state.patient_zero === "from_file" && state.genome === "sda") {
           note("patient_zero",
-               "must be less than network_size (" + net + "), since it is a node index",
+               "is \"from_file\", but an sda genome reads no input file to take a node from; " +
+               "pin a node, or choose random for a fresh node per epidemic",
                "patient_zero");
-        } else if (pz !== null) {
-          kv(L, "patient_zero", pz);
+        } else if (state.patient_zero !== "unset") {
+          kvs(L, "patient_zero", state.patient_zero);
         }
         opt(L, "min_epidemic_length", num("min_epidemic_length", "", {
           int: true, min: 1, optional: true, minMsg: "must be at least 1; 1 disables the re-roll"
@@ -1039,8 +1068,12 @@ that exists and states its own numbering.</p>
     limit("init_state", 0, states === null ? null : states - 1,
           states === null ? "" : "At most " + (states - 1) + ", one below num_states.");
 
-    limit("patient_zero", 0, net === null ? null : net - 1,
-          net === null ? "" : "A node index, so at most " + (net - 1) + ".");
+    if (state.genome === "edge_edit" && raw("base_graph") !== "") {
+      limit("patient_zero_node", 0, null, "A node of the base graph, in that file's own numbering.");
+    } else {
+      limit("patient_zero_node", 0, net === null ? null : net - 1,
+            net === null ? "" : "A node index, so at most " + (net - 1) + ".");
+    }
 
     // The SDA alphabet is derived, never configured, so show what the current
     // cap makes it, including the 1 that struct_match pins the cap to.
@@ -1073,7 +1106,7 @@ that exists and states its own numbering.</p>
     Array.prototype.forEach.call(document.querySelectorAll("[data-when-evolution]"), function (el) {
       el.hidden = el.dataset.whenEvolution.split(" ").indexOf(state.evolution) < 0;
     });
-    ["scope", "selection", "genome", "fitness"].forEach(function (g) {
+    ["scope", "selection", "genome", "fitness", "patient_zero"].forEach(function (g) {
       var cap = g.charAt(0).toUpperCase() + g.slice(1);
       Array.prototype.forEach.call(document.querySelectorAll("[data-when-" + g + "]"), function (el) {
         el.hidden = el.dataset["when" + cap].split(" ").indexOf(state[g]) < 0;

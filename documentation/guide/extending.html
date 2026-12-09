@@ -121,10 +121,12 @@ anything else.</figcaption>
   <ul>
     <li>A forwarding implementation of <code>Fitness</code> for the boxed trait object, which must
         live beside the trait, because the orphan rule rejects it anywhere else.</li>
-    <li><b>Every method forwarded, including the defaulted ones.</b> Omitting either compiles and
-        is wrong: dropping <code>direction</code> makes a maximizing objective run backwards, and
+    <li><b>Every method forwarded, including the defaulted ones.</b> Omitting any compiles and
+        is wrong: dropping <code>direction</code> makes a maximizing objective run backwards,
         dropping <code>evaluate_batch</code> makes a Python objective fall back to a per-individual
-        fan-out, which is the exact thing the batched design exists to prevent.</li>
+        fan-out, which is the exact thing the batched design exists to prevent, and dropping
+        <code>set_patient_zero</code> leaves an epidemic objective on the node it was built
+        with.</li>
     <li><b>A factory, not a value.</b> Replicates need per-run objective instances, so the erasing
         match is re-run once per replicate. One shared box handed to <code>n</code> concurrent runs
         is the shared-counter bug that destroys reproducibility under load.</li>

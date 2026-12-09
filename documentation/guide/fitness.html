@@ -25,6 +25,7 @@
     fn evaluate(&amp;self, graph: &amp;Graph) -&gt; f64;
     fn direction(&amp;self) -&gt; Direction { Direction::Minimize }
     fn evaluate_batch(&amp;self, graphs: &amp;[Graph]) -&gt; Vec&lt;f64&gt; { /* par_iter over evaluate */ }
+    fn set_patient_zero(&amp;self, _node: usize) {}
 }</code></pre>
 
 <p>
@@ -33,7 +34,8 @@
   better, and is a property of what the function computes, never of the run, so it is never
   configurable. <code>evaluate_batch</code> scores a whole population at once, which is what lets a
   <a href="new-fitness.html">Python objective</a> pay one crossing per batch rather than one per
-  individual.
+  individual. <code>set_patient_zero</code> moves every later epidemic to one node; the three SIR
+  objectives honour it, and every other objective ignores it.
 </p>
 
 <h2 id="gate">Two Number Systems, One Gate</h2>
@@ -308,7 +310,11 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
             nicety, and it dominates run time, since the simulations run sequentially within one
             evaluation.</td></tr>
     <tr><td><code>patient_zero</code></td><td><i>unset</i></td>
-        <td>Pin the seed node, or leave unset for a fresh one per epidemic.</td></tr>
+        <td>A node index pins the seed node, read in the base graph's numbering when the run has
+            one. <code>"random"</code> draws a fresh one per epidemic, as leaving it unset does.
+            <code>"from_file"</code> takes the base-graph file's own <code># patient_zero</code>;
+            beside a file carrying one, leaving this unset is refused. The full rules are in
+            <a href="configuration.html">Configuration</a>.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Re-roll threshold; <code>1</code> disables.</td></tr>
     <tr><td><code>max_epidemic_retries</code></td><td><code>5</code></td>
@@ -502,12 +508,16 @@ best.save_config(".")                 # writes one shared config.toml</code></pr
 
 <div class="tip">
   <b><code>save_results</code> writes a loadable edge file, not a report.</b> The fitness, the
-  genome, the node count and the lowest node index the rows are numbered from go in
-  <code>#</code> comment lines above ordinary <code>u,v,weight</code> rows, the same format
-  <code>set_base_graph_from_file</code> reads. So the winner of one run feeds straight into the next
-  as a base graph, which is what makes
+  genome, the node count, the lowest node index the rows are numbered from, the run's
+  <code>evaluations</code> and its <code>prior_evaluations</code> go in <code>#</code> comment lines
+  above ordinary <code>u,v,weight</code> rows, the same format <code>set_base_graph_from_file</code>
+  reads. So the winner of one run feeds straight into the next as a base graph, which is what makes
   <a href="pipeline.html#genomes">stacking SDA into edge-edit</a> a two-line operation, and the
-  loader reads the numbering from the file's own <code># min_node_index = K</code> line.
+  loader reads the numbering from the file's own <code># min_node_index = K</code> line. The next
+  run reports the file's two counts, added, as its <code>prior_evaluations</code>. A file carrying
+  <code># patient_zero</code> asks the next run to say what to do with it:
+  <code>patient_zero = "from_file"</code> starts under that node, <code>"random"</code> or a pin
+  sets it aside, and leaving the key unset is refused.
 </div>
 
 <h2>Interpreting Runs Scientifically</h2>

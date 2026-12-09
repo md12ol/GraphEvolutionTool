@@ -255,20 +255,20 @@ impl Fitness for EdgeBudget {
 <table>
   <thead><tr><th>Step</th><th>Where</th><th>What</th></tr></thead>
   <tbody>
-    <tr><td>1</td><td><code>get/src/fitness.rs:393</code></td>
+    <tr><td>1</td><td><code>get/src/fitness.rs:438</code></td>
         <td>implement the trait, and validate the objective's inputs in its constructor</td></tr>
-    <tr><td>2</td><td><code>get/src/config.rs:356</code>, <code>:356</code> and <code>:1027</code></td>
+    <tr><td>2</td><td><code>get/src/config.rs:360</code>, <code>:360</code> and <code>:1100</code></td>
         <td>the config variant, its type name, and its validation arm</td></tr>
-    <tr><td>3</td><td><code>get/src/dispatch.rs:135</code></td>
+    <tr><td>3</td><td><code>get/src/dispatch.rs:152</code></td>
         <td>the arm turning the variant into a boxed objective</td></tr>
-    <tr><td>4</td><td><code>get/src/py_config.rs:355</code> and <code>:535</code></td>
+    <tr><td>4</td><td><code>get/src/py_config.rs:401</code> and <code>:581</code></td>
         <td>the Python variant and its attribute paths, optional</td></tr>
-    <tr><td>5</td><td><code>config.example.toml:103</code></td>
+    <tr><td>5</td><td><code>config.example.toml:114</code></td>
         <td>an example block, if the objective ships</td></tr>
-    <tr><td>6</td><td><code>get/src/dispatch.rs:950</code></td>
+    <tr><td>6</td><td><code>get/src/dispatch.rs:974</code></td>
         <td>a helper returning the objective's <code>[fitness]</code> block, skippable; see
             below</td></tr>
-    <tr><td>7</td><td><code>get/src/dispatch.rs:983</code></td>
+    <tr><td>7</td><td><code>get/src/dispatch.rs:1007</code></td>
         <td>the test case asserting the boxed objective reports its own direction</td></tr>
   </tbody>
 </table>
@@ -287,7 +287,7 @@ impl Fitness for EdgeBudget {
   with the type and its implementation, in <code>get/src/fitness.rs</code>:
 </p>
 
-<pre><code class="language-rust" data-example>// step 1: fitness.rs:393
+<pre><code class="language-rust" data-example>// step 1: fitness.rs:438
 pub struct MyObjective {
     threshold: f64,
 }
@@ -331,13 +331,13 @@ impl Fitness for MyObjective {
 
 <p>All in <code>get/src/config.rs</code>. The variant, its name, and its constraints:</p>
 
-<pre><code class="language-rust">// step 2a: config.rs:356   the variant a user selects
+<pre><code class="language-rust">// step 2a: config.rs:360   the variant a user selects
 MyObjective { threshold: f64 },
 
-// step 2b: config.rs:356   the string `[fitness] type` is written as
+// step 2b: config.rs:360   the string `[fitness] type` is written as
 FitnessConfig::MyObjective { .. } =&gt; "my_objective",
 
-// step 2c: config.rs:1027  the validation arm, if anything can be wrong
+// step 2c: config.rs:1100  the validation arm, if anything can be wrong
 FitnessConfig::MyObjective { threshold } =&gt; {
     if !threshold.is_finite() {
         return Err(invalid("threshold", "must be finite"));
@@ -367,7 +367,7 @@ FitnessConfig::MyObjective { threshold } =&gt; {
 
 <h2>Step 3: Dispatch</h2>
 
-<pre><code class="language-rust">// step 3: dispatch.rs:135
+<pre><code class="language-rust">// step 3: dispatch.rs:152
 FitnessConfig::MyObjective { threshold } =&gt; {
     let objective = MyObjective::new(*threshold).map_err(PyValueError::new_err)?;
     Ok(Box::new(objective))
@@ -393,11 +393,11 @@ FitnessConfig::MyObjective { threshold } =&gt; {
 
 <h2>Steps 4 and 5: Python and the Example, Both Optional</h2>
 
-<pre><code class="language-rust">// step 4: py_config.rs:535   the Python-side variant
+<pre><code class="language-rust">// step 4: py_config.rs:581   the Python-side variant
 #[pyo3(constructor = (threshold))]
 MyObjective { threshold: f64 },
 
-// step 4: py_config.rs:535   an attribute path per validated field
+// step 4: py_config.rs:581   an attribute path per validated field
 "threshold" =&gt; Some("config.fitness.threshold"),</code></pre>
 
 <p>
@@ -409,7 +409,7 @@ MyObjective { threshold: f64 },
 </p>
 
 <p>
-  Step 5 is a commented-out block in <code>config.example.toml:103</code>. The example file is what a
+  Step 5 is a commented-out block in <code>config.example.toml:114</code>. The example file is what a
   user copies from, so an objective missing from it is one most people never find, and the test
   suite parses and validates that file, so a block that does not parse fails the build rather than a
   user's afternoon.
@@ -442,7 +442,7 @@ MyObjective { threshold: f64 },
 </table>
 </div>
 
-<pre><code class="language-rust">// step 6: dispatch.rs:950   beside `sir_block` and `struct_match_block`
+<pre><code class="language-rust">// step 6: dispatch.rs:974   beside `sir_block` and `struct_match_block`
 fn my_objective_block(threshold: f64) -> String {
     format!("[fitness]\ntype = \"my_objective\"\nthreshold = {threshold}\n")
 }</code></pre>
@@ -454,7 +454,7 @@ fn my_objective_block(threshold: f64) -> String {
 
 <h2>Step 7: The Test That Catches a Silent Failure</h2>
 
-<pre><code class="language-rust">// step 7: dispatch.rs:983   one entry in the existing `cases` array
+<pre><code class="language-rust">// step 7: dispatch.rs:1007   one entry in the existing `cases` array
 let cases = [
     (sir_block("epi_spread", ""), Direction::Maximize),
     (sir_block("epi_length", ""), Direction::Maximize),

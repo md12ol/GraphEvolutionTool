@@ -184,6 +184,7 @@ best.save_results("best_individual.txt")</code></pre>
     <tr><td><code>patient_zero</code></td><td>The node every epidemic of the run started from, in the numbering of <code>best_edges</code>. <code>None</code> when each epidemic drew its own, or the objective runs no epidemic.</td></tr>
     <tr><td><code>history</code></td><td>Per logged iteration: <code>iteration</code>, <code>best_fitness</code>, <code>mean_fitness</code>, <code>std_dev</code>, <code>ci_95</code>, <code>evaluations</code>.</td></tr>
     <tr><td><code>evaluations</code></td><td>Individuals scored over the whole run, the starting population included.</td></tr>
+    <tr><td><code>prior_evaluations</code></td><td>Individuals scored by the runs before this one, as its base-graph file recorded them. 0 without a base graph, or one that recorded no run.</td></tr>
     <tr><td><code>config_toml</code></td><td>The configuration this run used, as text.</td></tr>
   </tbody>
 </table>
@@ -279,10 +280,10 @@ python analyze_output.py output/example_*</code></pre>
 </p>
 
 <p>
-  A result file carrying a <code># patient_zero</code> line, which a run with a pinned
-  <code>patient_zero</code> writes, has that node drawn larger inside a thick red outline, with a
-  <b>Patient Zero</b> legend entry. It keeps the fill its degree gives it, or the grey of an isolated
-  node, so marking it hides nothing the picture was already showing.
+  A result file carrying a <code># patient_zero</code> line, which a run writes when its
+  <code>patient_zero</code> is pinned or <code>"from_file"</code>, has that node drawn larger inside
+  a thick red outline, with a <b>Patient Zero</b> legend entry. It keeps the fill its degree gives
+  it, or the grey of an isolated node, so marking it hides nothing the picture was already showing.
 </p>
 
 <div class="callout">

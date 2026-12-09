@@ -96,6 +96,7 @@ print(best.best_fitness, len(best.best_edges))</code></pre>
     <tr><td><code>patient_zero</code></td><td>The node every epidemic of the run started from, in the numbering of <code>best_edges</code>. <code>None</code> when each epidemic drew its own, or the objective runs no epidemic.</td></tr>
     <tr><td><code>history</code></td><td>One row per logged iteration: <code>iteration</code>, <code>best_fitness</code>, <code>mean_fitness</code>, <code>std_dev</code>, <code>ci_95</code>, <code>evaluations</code>.</td></tr>
     <tr><td><code>evaluations</code></td><td>Individuals scored over the whole run, the starting population included.</td></tr>
+    <tr><td><code>prior_evaluations</code></td><td>Individuals scored by the runs before this one, as its base-graph file recorded them. 0 without a base graph, or one that recorded no run.</td></tr>
     <tr><td><code>config_toml</code></td><td>The exact configuration this run used, as text. Archive it beside the results.</td></tr>
   </tbody>
 </table>
@@ -205,6 +206,17 @@ evolver.set_base_graph_from_file("base_graph.csv")</code></pre>
   Either way, the first generation includes one individual that leaves your graph unedited. Pass
   <code>seed_base_graph=False</code> to <code>get.GenomeConfig.EdgeEdit</code> to make every
   individual a random edit script instead.
+</p>
+
+<p>
+  <b>To chain one run into the next, go through the file.</b> Save the first run with
+  <code>save_results</code> and load that file with <code>set_base_graph_from_file</code>: the next
+  run reports the file's evaluations as its <code>prior_evaluations</code>. A file carrying a
+  patient zero needs the next config to say what to do with it:
+  <code>get.SirParams(..., patient_zero="from_file")</code> starts under that node,
+  <code>patient_zero="random"</code> or a node index sets it aside, and leaving it unset is
+  refused when the file is loaded. Handing <code>best_edges</code> to <code>set_base_graph</code>
+  carries the graph alone, and is refused under <code>"from_file"</code>.
 </p>
 
 <div class="warn">
