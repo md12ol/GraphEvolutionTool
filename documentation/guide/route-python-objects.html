@@ -97,7 +97,7 @@ print(best.best_fitness, len(best.best_edges))</code></pre>
     <tr><td><code>patient_zero_sweeps</code></td><td>Each patient zero sweep as <code>(iteration, evaluations, node)</code>: the mating events and evaluations before it, and the node it chose. Empty when the run made none.</td></tr>
     <tr><td><code>history</code></td><td>One row per logged iteration: <code>iteration</code>, <code>best_fitness</code>, <code>mean_fitness</code>, <code>std_dev</code>, <code>ci_95</code>, <code>evaluations</code>.</td></tr>
     <tr><td><code>evaluations</code></td><td>Individuals scored over the whole run, the starting population included.</td></tr>
-    <tr><td><code>prior_evaluations</code></td><td>Individuals scored by the runs before this one, as its base-graph file recorded them. 0 without a base graph, or one that recorded no run.</td></tr>
+    <tr><td><code>prior_evaluations</code></td><td>Individuals scored by the runs before this one, as its base-graph or saved-SDA file recorded them. 0 without one, or one that recorded no run.</td></tr>
     <tr><td><code>config_toml</code></td><td>The exact configuration this run used, as text. Archive it beside the results.</td></tr>
   </tbody>
 </table>

@@ -1413,6 +1413,7 @@ mod tests {
                 init_char_mutation_rate,
                 transition_vs_response_rate,
                 zero_probability,
+                seeded_sda,
                 min_edges_per_node,
                 max_edges_per_node,
                 min_weight_per_node,
@@ -1426,6 +1427,10 @@ mod tests {
                 assert_eq!(init_char_mutation_rate, 0.1);
                 assert_eq!(transition_vs_response_rate, 0.25);
                 assert_eq!(zero_probability, Some(0.9));
+                // `PyGenomeConfig::Sda` deliberately has no `seeded_sda`: the
+                // key is a path resolved against the config *file*, and a
+                // config assembled in Python has no file to resolve against.
+                assert_eq!(seeded_sda, None);
                 assert_eq!(min_edges_per_node, Some(1.0));
                 assert_eq!(max_edges_per_node, Some(4.0));
                 assert_eq!(min_weight_per_node, Some(5.0));

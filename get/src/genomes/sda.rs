@@ -277,6 +277,66 @@ impl SdaGenome {
         })
     }
 
+    /// Rebuild a genome from the text [`Genome::print`] writes: an
+    /// `init_char: N` line, then one `state + char -> target [ response ]` line
+    /// per transition, each state's characters in order from 0 before the next
+    /// state begins.
+    ///
+    /// `max_resp_len` is not in that text, so the caller supplies it. Anything
+    /// [`SdaGenome::from_parts`] refuses is refused here too; a malformed or
+    /// out-of-order line is refused naming the line.
+    pub fn from_printed(text: &str, max_resp_len: usize) -> Result<Self, String> {
+        let mut lines = Vec::new();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                lines.push(trimmed);
+            }
+        }
+        let Some((first, rows)) = lines.split_first() else {
+            return Err("the genome text is empty; it starts with `init_char: N`".to_string());
+        };
+
+        let Some(value) = first.strip_prefix("init_char:") else {
+            return Err(format!(
+                "the genome text starts `{first}`, where `init_char: N` belongs"
+            ));
+        };
+        let Ok(init_char) = value.trim().parse::<u8>() else {
+            return Err(format!(
+                "`{first}` does not give init_char as a whole number from 0 to 255"
+            ));
+        };
+
+        let mut transitions: Vec<Vec<u16>> = Vec::new();
+        let mut responses: Vec<Vec<Vec<u8>>> = Vec::new();
+        for &row in rows {
+            let Some((state, character, target, response)) = printed_row(row) else {
+                return Err(format!(
+                    "`{row}` is not a `state + char -> target [ response ]` line"
+                ));
+            };
+
+            let continues_state =
+                state + 1 == transitions.len() && character == transitions[state].len();
+            let opens_state = state == transitions.len() && character == 0;
+            if opens_state {
+                transitions.push(Vec::new());
+                responses.push(Vec::new());
+            } else if !continues_state {
+                return Err(format!(
+                    "`{row}` is out of order; each state's characters run from 0 before the \
+                     next state begins"
+                ));
+            }
+            transitions[state].push(target);
+            responses[state].push(response);
+        }
+
+        Self::from_parts(init_char, transitions, responses, max_resp_len)
+            .map_err(|problem| problem.to_string())
+    }
+
     /// The character the automaton's output always starts with.
     ///
     /// This and the accessors below are together exactly
@@ -368,6 +428,27 @@ impl SdaGenome {
             self.responses[state][trans] = response;
         }
     }
+}
+
+/// One `state + char -> target [ response ]` line of [`Genome::print`]'s text,
+/// or `None` if it is not one.
+fn printed_row(row: &str) -> Option<(usize, usize, u16, Vec<u8>)> {
+    let (from, rest) = row.split_once("->")?;
+    let (state, character) = from.split_once('+')?;
+    let (target, response) = rest.split_once('[')?;
+    let response = response.trim().strip_suffix(']')?;
+
+    let mut characters = Vec::new();
+    for value in response.split_whitespace() {
+        characters.push(value.parse::<u8>().ok()?);
+    }
+
+    Some((
+        state.trim().parse().ok()?,
+        character.trim().parse().ok()?,
+        target.trim().parse().ok()?,
+        characters,
+    ))
 }
 
 impl Genome for SdaGenome {
@@ -1168,7 +1249,8 @@ mod tests {
     #[test]
     fn an_automaton_read_off_a_genome_rebuilds_an_identical_one() {
         let mut rng = StdRng::seed_from_u64(7);
-        let original = SdaGenome::random_with_edge_multiplicity_cap(6, 1, 3, &mut rng).unwrap();
+        // Twelve states, so a state index takes two digits in the printed text.
+        let original = SdaGenome::random_with_edge_multiplicity_cap(12, 3, 3, &mut rng).unwrap();
 
         let rebuilt = SdaGenome::from_parts(
             original.init_char(),
@@ -1181,8 +1263,37 @@ mod tests {
         assert_eq!(rebuilt, original);
 
         // And it is not merely field-equal — it expresses to the same graph.
-        let context = express_context(8, 1);
+        let context = express_context(8, 3);
         assert_eq!(rebuilt.express(&context), original.express(&context));
+
+        // A result file stores a genome as this text, and a later run is seeded
+        // from what reads it back.
+        let reread = SdaGenome::from_printed(&original.print(), original.max_resp_len())
+            .expect("print's own text reads back");
+        assert_eq!(reread, original);
+    }
+
+    /// A seed read from a hand-edited or truncated file is refused at load,
+    /// naming the line, rather than becoming a different automaton.
+    #[test]
+    fn printed_text_that_is_not_a_whole_genome_is_refused() {
+        let cases = [
+            ("", "empty"),
+            ("0 + 0 -> 1 [ 0 ]\n", "init_char: N"),
+            ("init_char: x\n", "init_char: x"),
+            ("init_char: 0\n0 + 0 -> 1 0\n", "0 + 0 -> 1 0"),
+            // State 0's second character is missing, so state 1 opens early.
+            (
+                "init_char: 0\n0 + 0 -> 1 [ 0 ]\n1 + 0 -> 0 [ 1 ]\n1 + 1 -> 1 [ 0 ]\n",
+                "every transition and response row",
+            ),
+            ("init_char: 0\n0 + 1 -> 0 [ 1 ]\n", "out of order"),
+            ("init_char: 0\n0 + 0 -> 0 [ ]\n", "at least one character"),
+        ];
+        for (text, expected) in cases {
+            let error = SdaGenome::from_printed(text, 1).expect_err("not a whole genome");
+            assert!(error.contains(expected), "{text:?}: {error}");
+        }
     }
 
     #[test]

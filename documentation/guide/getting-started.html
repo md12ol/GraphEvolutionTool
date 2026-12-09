@@ -114,7 +114,7 @@ print("history rows:", len(result.history))</code></pre>
     <tr><td><code>patient_zero_sweeps</code></td><td>Each patient zero sweep as <code>(iteration, evaluations, node)</code>: the mating events and evaluations before it, and the node it chose. Empty when the run made none.</td></tr>
     <tr><td><code>history</code></td><td>The best and population-level scores at each logged iteration.</td></tr>
     <tr><td><code>evaluations</code></td><td>How many individuals the run scored, the starting population included.</td></tr>
-    <tr><td><code>prior_evaluations</code></td><td>How many the runs before it scored, as its base-graph file recorded them; 0 otherwise.</td></tr>
+    <tr><td><code>prior_evaluations</code></td><td>How many the runs before it scored, as its base-graph or saved-SDA file recorded them; 0 otherwise.</td></tr>
   </tbody>
 </table>
 </div>

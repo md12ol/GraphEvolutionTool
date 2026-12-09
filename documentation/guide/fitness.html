@@ -310,12 +310,12 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
             nicety, and it dominates run time, since the simulations run sequentially within one
             evaluation.</td></tr>
     <tr><td><code>patient_zero</code></td><td><i>unset</i></td>
-        <td>A node index pins the seed node, read in the base graph's numbering when the run has
-            one. <code>"random"</code> draws a fresh one per epidemic, as leaving it unset does.
-            <code>"from_file"</code> takes the base-graph file's own <code># patient_zero</code>;
-            beside a file carrying one, leaving this unset is refused.
-            <code>{ sweeps = N }</code>, steady-state only, has the run choose it N times, evenly
-            spaced from the start: each sweep scores the population under every node, one
+        <td>A node index pins the seed node, read in the numbering of the base graph or saved SDA
+            the run starts from, when it has one. <code>"random"</code> draws a fresh one per
+            epidemic, as leaving it unset does. <code>"from_file"</code> takes that file's own
+            <code># patient_zero</code>; beside a file carrying one, leaving this unset is
+            refused. <code>{ sweeps = N }</code>, steady-state only, has the run choose it N times,
+            evenly spaced from the start: each sweep scores the population under every node, one
             ordinary batch per node, and keeps the node with the best total; every later epidemic
             starts there, until the next sweep. The full rules are in
             <a href="configuration.html">Configuration</a>.</td></tr>

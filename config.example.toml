@@ -104,11 +104,12 @@ infection_rate = 0.5          # high on purpose: at 0.05 an outbreak on a sparse
                               # nothing to act on
 num_epidemics  = 30
 # patient_zero         = 0    # pinned: every epidemic starts at node 0, which
-                              # with a base graph is in that graph's numbering.
-                              # "random" draws a fresh node per epidemic, and so
-                              # does omitting it, unless the base graph carries
-                              # `# patient_zero`, where omitting it is refused.
-                              # "from_file" takes the base graph's own node.
+                              # with a base graph or saved SDA is in that
+                              # file's numbering. "random" draws a fresh node
+                              # per epidemic, and so does omitting it, unless
+                              # that file carries `# patient_zero`, where
+                              # omitting it is refused. "from_file" takes the
+                              # file's own node.
                               # { sweeps = N } is steady-state only; see setup B
 # min_epidemic_length  = 3    # outbreaks shorter than this are re-simulated,
 # max_epidemic_retries = 5    # up to this many times. Set length 1 to disable.
@@ -171,6 +172,17 @@ num_epidemics  = 30
 # # this chance, otherwise uniform over 1..=max_edge_multiplicity. Unset, the
 # # draw is uniform over the whole alphabet; mutation is never biased.
 # # zero_probability          = 0.9
+# # Optional: an earlier SDA run's best_individual.txt, read from beside THIS
+# # file. Its genome takes one slot of the first generation and every other
+# # slot is random. The run is refused unless the genome, expressed under this
+# # config, gives back that file's edges, so num_states, init_state,
+# # network_size and max_edge_multiplicity must match the run that wrote it,
+# # and unless it is alive under the bounds below. Like a base graph, the file
+# # reports its two evaluation counts, added, as the run's prior_evaluations,
+# # and a pinned patient_zero is read in the file's numbering. If the file
+# # carries `# patient_zero`, [fitness] must say what to do with it, as for a
+# # base graph: "from_file" starts under that node. Unset or "", none.
+# # seeded_sda                = "best_individual.txt"
 # # Optional: a network outside these bounds is dead, and ranks behind every
 # # living one. Each is per node, counting every edge once, and may be set alone.
 # # min_edges_per_node        = 1

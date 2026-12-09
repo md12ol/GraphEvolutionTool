@@ -36,9 +36,13 @@ pub mod py_result;
 pub mod sir;
 pub mod stats;
 
-use crate::config::{Config, ConfigError, FitnessConfig, GenomeConfig, PatientZero};
+use crate::config::{
+    Config, ConfigError, FitnessConfig, GenomeConfig, PatientZero, SdaGenomeConfig,
+};
+use crate::dispatch::StartingPoint;
 use crate::evolver::{GenerationStats, PatientZeroSweep};
 use crate::fitness::{Direction, PyFitness};
+use crate::genomes::{Genome, SdaGenome};
 use crate::graph::Graph;
 use crate::graph_io::{LoadWarning, SourcedEdge, canonicalize};
 use crate::py_config::{
@@ -128,12 +132,7 @@ fn config_base_graph(
         return Ok(None);
     };
 
-    let named = Path::new(named);
-    let path = match config_path.parent() {
-        Some(directory) if named.is_relative() => directory.join(named),
-        _ => named.to_path_buf(),
-    };
-
+    let path = beside_config(config_path, named);
     let loaded = graph_io::load_edge_file(&path, config.network_size, config.max_edge_multiplicity)
         .map_err(|err| PyValueError::new_err(err.to_string()))?;
 
@@ -142,12 +141,160 @@ fn config_base_graph(
     Ok(Some(base_graph_from_file(py, &loaded, config)?))
 }
 
-/// A base graph ready to install, with what its file hands on from the run
+/// A path a config names, read from the config file's own directory unless it
+/// is absolute.
+fn beside_config(config_path: &Path, named: &str) -> PathBuf {
+    let named = Path::new(named);
+    match config_path.parent() {
+        Some(directory) if named.is_relative() => directory.join(named),
+        _ => named.to_path_buf(),
+    }
+}
+
+/// Load the saved SDA a config's `seeded_sda` names, resolved against the
+/// config file the way `base_graph` is.
+///
+/// `Ok(None)` when the genome is not SDA, or the key is left out or `""`.
+/// Loaded with the config rather than at `run`, so a bad file is an error
+/// where the config was named.
+fn config_seeded_sda(
+    py: Option<Python<'_>>,
+    config: &Config,
+    config_path: &Path,
+) -> PyResult<Option<SeededSda>> {
+    let GenomeConfig::Sda(sda) = &config.genome else {
+        return Ok(None);
+    };
+    let named = match &sda.seeded_sda {
+        Some(named) if !named.is_empty() => named,
+        _ => return Ok(None),
+    };
+
+    let path = beside_config(config_path, named);
+    if !path.is_file() {
+        return Err(PyValueError::new_err(format!(
+            "seeded_sda names `{}`, which is not an existing file; a relative path is read \
+             from the config file's own directory",
+            path.display(),
+        )));
+    }
+
+    let loaded = graph_io::load_edge_file(&path, config.network_size, config.max_edge_multiplicity)
+        .map_err(|err| PyValueError::new_err(format!("seeded_sda: {err}")))?;
+
+    emit_load_warnings_maybe(py, &loaded.source, &loaded.warnings)?;
+
+    seeded_sda_from_file(py, &loaded, config, sda).map(Some)
+}
+
+/// A saved SDA ready to seed a run, with what its file hands on from the run
 /// that wrote it.
 #[derive(Debug)]
-struct BaseGraph {
-    graph: Graph,
-    /// The numbering the graph arrived in, which results are written back in.
+struct SeededSda {
+    genome: SdaGenome,
+    hand_off: HandOff,
+}
+
+/// Read the genome out of a loaded result file and prove it is the SDA that
+/// file's graph came from, under this config.
+///
+/// The printed genome does not record `init_state`, and its alphabet and state
+/// count alone cannot show that, so the proof is to express it under this
+/// config and compare with the file's own edge rows. A seed is also refused if
+/// it is dead under this run's necrotic bounds, because every starting
+/// individual must be alive and a seed cannot be redrawn.
+fn seeded_sda_from_file(
+    py: Option<Python<'_>>,
+    loaded: &graph_io::EdgeFile,
+    config: &Config,
+    sda: &SdaGenomeConfig,
+) -> PyResult<SeededSda> {
+    let refuse = |problem: String| {
+        PyValueError::new_err(format!("seeded_sda: `{}` {problem}", loaded.source))
+    };
+
+    if loaded.num_nodes != config.network_size {
+        return Err(refuse(format!(
+            "states `# nodes = {}` but network_size is {}; a saved SDA seeds a run of the \
+             size it was evolved at",
+            loaded.num_nodes, config.network_size,
+        )));
+    }
+
+    let (hand_off, overridden) = hand_off_from_file(loaded, config)
+        .map_err(|problem| PyValueError::new_err(format!("seeded_sda: {problem}")))?;
+    emit_load_warnings_maybe(py, &loaded.source, overridden.as_slice())?;
+
+    let Some(text) = loaded.genome_text() else {
+        return Err(refuse(
+            "has no `# genome` block; name a result file an SDA run wrote".to_string(),
+        ));
+    };
+    let genome = SdaGenome::from_printed(&text, sda.max_resp_len)
+        .map_err(|problem| refuse(format!("does not hold an SDA genome: {problem}")))?;
+
+    let num_states = genome.transitions().len();
+    if num_states != sda.num_states {
+        return Err(refuse(format!(
+            "holds an SDA of {num_states} states but num_states is {}; crossover swaps states \
+             by index, so every individual must have the same number",
+            sda.num_states,
+        )));
+    }
+
+    // `from_printed` refuses an automaton with no states, so row 0 exists.
+    let num_chars = genome.transitions()[0].len();
+    let expected_chars = config.max_edge_multiplicity as usize + 1;
+    if num_chars != expected_chars {
+        return Err(refuse(format!(
+            "holds an SDA over {num_chars} characters, which is max_edge_multiplicity = {}, \
+             but this run's max_edge_multiplicity is {}",
+            num_chars - 1,
+            config.max_edge_multiplicity,
+        )));
+    }
+
+    let mut longest = 0;
+    for state_responses in genome.responses() {
+        for response in state_responses {
+            longest = longest.max(response.len());
+        }
+    }
+    if longest > sda.max_resp_len {
+        return Err(refuse(format!(
+            "holds a response of {longest} characters but max_resp_len is {}; the run that \
+             wrote it allowed longer responses than this one does",
+            sda.max_resp_len,
+        )));
+    }
+
+    let context = dispatch::sda_context(config, sda)?;
+    let expressed = genome.express(&context);
+    if expressed != loaded.to_graph(config.max_edge_multiplicity) {
+        return Err(refuse(
+            "holds a genome that, expressed under this config, does not give back the file's \
+             own edge rows; init_state must be the one the run that wrote it used"
+                .to_string(),
+        ));
+    }
+
+    if let Some((key, bound, measured)) = context.necrotic_bounds.violation(&expressed) {
+        return Err(refuse(format!(
+            "holds an SDA whose network is dead under this run's {key} = {bound}, at \
+             {measured} per node; every starting individual must be alive, and a saved SDA \
+             cannot be redrawn"
+        )));
+    }
+
+    Ok(SeededSda { genome, hand_off })
+}
+
+/// What the base graph or saved SDA a run starts from hands on to it.
+#[derive(Debug)]
+struct HandOff {
+    /// The numbering the file or list arrived in, which a pinned
+    /// `patient_zero` is read in. A base graph's results are written back in
+    /// it too; an SDA run's are always 0-indexed.
     min_node_index: i64,
     /// What the runs before this one spent: the file's own `# evaluations`
     /// plus its `# prior_evaluations`.
@@ -156,11 +303,58 @@ struct BaseGraph {
     patient_zero: Option<usize>,
 }
 
+/// Read the evaluation count and the patient zero a loaded result file hands
+/// on.
+///
+/// Refuses what [`starting_patient_zero`] refuses for this file. Also gives
+/// the warning to raise when a pinned `patient_zero` overrides the file's own
+/// node.
+fn hand_off_from_file(
+    loaded: &graph_io::EdgeFile,
+    config: &Config,
+) -> Result<(HandOff, Option<LoadWarning>), String> {
+    let Some(prior_evaluations) = loaded.evaluations.checked_add(loaded.prior_evaluations) else {
+        return Err(format!(
+            "`{}`: `# evaluations` plus `# prior_evaluations` passes the largest count GET \
+             can hold",
+            loaded.source,
+        ));
+    };
+
+    let input = InputGraph::File {
+        source: &loaded.source,
+        patient_zero: loaded.patient_zero,
+    };
+    let starting = starting_patient_zero(config, Some(loaded.min_node_index), input)?;
+
+    let mut overridden = None;
+    if let (Some(start), Some(file_node)) = (starting, loaded.patient_zero)
+        && start != file_node
+    {
+        overridden = Some(LoadWarning::PatientZeroOverridden {
+            pinned: node_out(start, Some(loaded.min_node_index)),
+            file: node_out(file_node, Some(loaded.min_node_index)),
+        });
+    }
+
+    let hand_off = HandOff {
+        min_node_index: loaded.min_node_index,
+        prior_evaluations,
+        patient_zero: loaded.patient_zero,
+    };
+    Ok((hand_off, overridden))
+}
+
+/// A base graph ready to install, with what its file hands on from the run
+/// that wrote it.
+#[derive(Debug)]
+struct BaseGraph {
+    graph: Graph,
+    hand_off: HandOff,
+}
+
 /// Build a loaded base-graph file into the graph a run edits, carrying the
 /// evaluation count and the patient zero the file hands on.
-///
-/// Refuses what [`starting_patient_zero`] refuses for this file, and warns
-/// when a pinned `patient_zero` overrides the file's own node.
 fn base_graph_from_file(
     py: Option<Python<'_>>,
     loaded: &graph_io::EdgeFile,
@@ -178,50 +372,25 @@ fn base_graph_from_file(
         )));
     }
 
-    let Some(prior_evaluations) = loaded.evaluations.checked_add(loaded.prior_evaluations) else {
-        return Err(PyValueError::new_err(format!(
-            "`{}`: `# evaluations` plus `# prior_evaluations` passes the largest count GET \
-             can hold",
-            loaded.source,
-        )));
-    };
-
-    let input = InputGraph::File {
-        source: &loaded.source,
-        patient_zero: loaded.patient_zero,
-    };
-    let starting = starting_patient_zero(config, Some(loaded.min_node_index), input)
-        .map_err(PyValueError::new_err)?;
-
-    if let (Some(start), Some(file_node)) = (starting, loaded.patient_zero)
-        && start != file_node
-    {
-        let overridden = LoadWarning::PatientZeroOverridden {
-            pinned: node_out(start, Some(loaded.min_node_index)),
-            file: node_out(file_node, Some(loaded.min_node_index)),
-        };
-        emit_load_warnings_maybe(py, &loaded.source, &[overridden])?;
-    }
+    let (hand_off, overridden) =
+        hand_off_from_file(loaded, config).map_err(PyValueError::new_err)?;
+    emit_load_warnings_maybe(py, &loaded.source, overridden.as_slice())?;
 
     let mut graph = Graph::new(config.network_size, config.max_edge_multiplicity);
     graph.set_edges(&loaded.edges);
-    Ok(BaseGraph {
-        graph,
-        min_node_index: loaded.min_node_index,
-        prior_evaluations,
-        patient_zero: loaded.patient_zero,
-    })
+    Ok(BaseGraph { graph, hand_off })
 }
 
 /// The graph a run starts from, as far as its patient zero is concerned.
 #[derive(Debug, Clone, Copy)]
 enum InputGraph<'a> {
-    /// No base graph: the run starts from the empty graph, or generates its own.
+    /// No base graph or saved SDA: the run starts from the empty graph, or
+    /// from random SDAs.
     Absent,
     /// A list handed to `set_base_graph`, which carries no node.
     List,
-    /// A file, with its name for a message and its `# patient_zero` in the
-    /// engine's numbering.
+    /// A base-graph or saved-SDA file, with its name for a message and its
+    /// `# patient_zero` in the engine's numbering.
     File {
         source: &'a str,
         patient_zero: Option<usize>,
@@ -231,10 +400,11 @@ enum InputGraph<'a> {
 /// The node a run's epidemics start from, in the engine's numbering. `None`
 /// when each epidemic draws its own, or when the objective runs none.
 ///
-/// `min_node_index` is the base graph's numbering, which a pin is read in;
-/// `None` reads it 0-based. The input file's node is used only when the config
-/// says `"from_file"`, and an omitted `patient_zero` beside a file that
-/// carries one is refused rather than resolved either way.
+/// `min_node_index` is the numbering of the base graph or saved SDA the run
+/// starts from, which a pin is read in; `None` reads it 0-based. The input
+/// file's node is used only when the config says `"from_file"`, and an
+/// omitted `patient_zero` beside a file that carries one is refused rather
+/// than resolved either way.
 fn starting_patient_zero(
     config: &Config,
     min_node_index: Option<i64>,
@@ -313,12 +483,12 @@ fn pinned_patient_zero(
     if !in_range {
         return Err(match min_node_index {
             Some(_) => format!(
-                "patient_zero is {pinned}, outside {lowest}..={highest}; with a base graph it \
-                 is read in that graph's own numbering, as results are written"
+                "patient_zero is {pinned}, outside {lowest}..={highest}; with a base graph or \
+                 a saved SDA it is read in that file's own numbering"
             ),
             None => format!(
-                "patient_zero is {pinned}, outside 0..={highest}; with no base graph nodes are \
-                 numbered from 0, so it must be less than network_size ({})",
+                "patient_zero is {pinned}, outside 0..={highest}; with no base graph or saved \
+                 SDA nodes are numbered from 0, so it must be less than network_size ({})",
                 config.network_size
             ),
         });
@@ -351,12 +521,13 @@ pub struct GraphEvolver {
     /// base graph, and results are then 0-indexed. Reference graphs play no
     /// part: each file states its own numbering and is only ever read.
     min_node_index: Option<i64>,
-    /// What the runs before this one spent, read from a base-graph file. 0
-    /// with no base graph, or one that came from a list.
-    prior_evaluations: usize,
-    /// A base-graph file's `# patient_zero`, in the engine's numbering: the
-    /// node every run starts under when the config says `"from_file"`.
-    base_patient_zero: Option<usize>,
+    /// The saved SDA the config's `seeded_sda` names, already proved against
+    /// its file. `None` for an unseeded or edge-edit run.
+    seeded_sda: Option<SdaGenome>,
+    /// What the base graph or saved SDA every run starts from hands on. `None`
+    /// with neither. Only one can be set, since a base graph is edge-edit's
+    /// and a saved SDA is SDA's.
+    hand_off: Option<HandOff>,
     /// The TOML document `config` was parsed from — the run's provenance
     /// record, written alongside its results.
     config_toml: String,
@@ -388,20 +559,8 @@ impl GraphEvolver {
         // config was named. A later `set_base_graph` call overwrites it: the
         // setter is the more specific instruction and it arrives second.
         let base = config_base_graph(Some(py), &config, Path::new(&config_path))?;
-        let mut evolver = Self {
-            config,
-            fitness_function: None,
-            base_graph: None,
-            min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
-            struct_match_reference: OnceLock::new(),
-            config_toml: text,
-        };
-        if let Some(base) = base {
-            evolver.install_base_graph(base);
-        }
-        Ok(evolver)
+        let seeded = config_seeded_sda(Some(py), &config, Path::new(&config_path))?;
+        Ok(Self::starting_from(config, text, base, seeded))
     }
 
     /// Build from configuration assembled in Python, rather than from a file.
@@ -429,16 +588,7 @@ impl GraphEvolver {
         parsed.validate().map_err(|err| config_error_to_py(&err))?;
         emit_load_warnings(py, "config", &parsed.load_warnings())?;
 
-        Ok(Self {
-            config: parsed,
-            fitness_function: None,
-            base_graph: None,
-            min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
-            struct_match_reference: OnceLock::new(),
-            config_toml: text,
-        })
+        Ok(Self::starting_from(parsed, text, None, None))
     }
 
     /// Register a Python callable as the objective, with the direction it is
@@ -610,9 +760,11 @@ impl GraphEvolver {
         graph.set_edges(&deduplicated);
         self.install_base_graph(BaseGraph {
             graph,
-            min_node_index,
-            prior_evaluations: 0,
-            patient_zero: None,
+            hand_off: HandOff {
+                min_node_index,
+                prior_evaluations: 0,
+                patient_zero: None,
+            },
         });
         Ok(())
     }
@@ -775,7 +927,7 @@ impl GraphEvolver {
                 dispatch::run_replicates(
                     &self.config,
                     &objectives,
-                    self.base_graph.as_ref(),
+                    self.starting_point(),
                     &seeds,
                     max_cores,
                 )
@@ -799,7 +951,7 @@ impl GraphEvolver {
             results.push(PyRunResult::from_erased(
                 outcome,
                 patient_zero,
-                self.prior_evaluations,
+                self.prior_evaluations(),
                 seed,
                 run_index,
                 self.config_toml.clone(),
@@ -811,30 +963,80 @@ impl GraphEvolver {
 }
 
 impl GraphEvolver {
+    /// An evolver for `config`, starting from the base graph or saved SDA it
+    /// names, if either.
+    fn starting_from(
+        config: Config,
+        config_toml: String,
+        base: Option<BaseGraph>,
+        seeded: Option<SeededSda>,
+    ) -> Self {
+        let mut evolver = Self {
+            config,
+            fitness_function: None,
+            base_graph: None,
+            min_node_index: None,
+            seeded_sda: None,
+            hand_off: None,
+            struct_match_reference: OnceLock::new(),
+            config_toml,
+        };
+        if let Some(base) = base {
+            evolver.install_base_graph(base);
+        }
+        if let Some(seeded) = seeded {
+            evolver.seeded_sda = Some(seeded.genome);
+            evolver.hand_off = Some(seeded.hand_off);
+        }
+        evolver
+    }
+
     /// Make `base` the graph every later run starts from, replacing whatever
     /// a previous base graph handed on.
     fn install_base_graph(&mut self, base: BaseGraph) {
         self.base_graph = Some(base.graph);
-        self.min_node_index = Some(base.min_node_index);
-        self.prior_evaluations = base.prior_evaluations;
-        self.base_patient_zero = base.patient_zero;
+        self.min_node_index = Some(base.hand_off.min_node_index);
+        self.hand_off = Some(base.hand_off);
     }
 
-    /// [`starting_patient_zero`] for the base graph this evolver holds.
+    /// What the runs before this one spent, as the file every run starts from
+    /// recorded it.
+    fn prior_evaluations(&self) -> usize {
+        match &self.hand_off {
+            Some(hand_off) => hand_off.prior_evaluations,
+            None => 0,
+        }
+    }
+
+    /// What every run starts from besides random genomes: the base graph or
+    /// the seeded SDA, whichever this evolver's representation has.
+    fn starting_point(&self) -> Option<StartingPoint<'_>> {
+        if let Some(graph) = &self.base_graph {
+            return Some(StartingPoint::BaseGraph(graph));
+        }
+        if let Some(genome) = &self.seeded_sda {
+            return Some(StartingPoint::SeededSda(genome));
+        }
+        None
+    }
+
+    /// [`starting_patient_zero`] for the base graph or saved SDA this evolver
+    /// holds.
     ///
     /// A list is refused or accepted where it is set, so a held base graph is
     /// read as a file here; `"from_file"` with none at all is refused here,
     /// the first point at which no file can still arrive.
     pub(crate) fn starting_patient_zero(&self) -> PyResult<Option<usize>> {
-        let input = match self.base_graph {
-            Some(_) => InputGraph::File {
-                source: "the base graph",
-                patient_zero: self.base_patient_zero,
-            },
-            None => InputGraph::Absent,
-        };
-        starting_patient_zero(&self.config, self.min_node_index, input)
-            .map_err(PyValueError::new_err)
+        let mut numbering = None;
+        let mut input = InputGraph::Absent;
+        if let Some(hand_off) = &self.hand_off {
+            numbering = Some(hand_off.min_node_index);
+            input = InputGraph::File {
+                source: "the file this run starts from",
+                patient_zero: hand_off.patient_zero,
+            };
+        }
+        starting_patient_zero(&self.config, numbering, input).map_err(PyValueError::new_err)
     }
 }
 
@@ -893,8 +1095,9 @@ pub struct RunSummary {
     pub history: Vec<GenerationStats>,
     /// Individuals scored over the whole run, the starting population included.
     pub evaluations: usize,
-    /// Individuals scored by the runs before this one, as its base-graph file
-    /// recorded them. 0 without a base graph, or one that recorded no run.
+    /// Individuals scored by the runs before this one, as its base-graph or
+    /// saved-SDA file recorded them. 0 without one, or one that recorded no
+    /// run.
     pub prior_evaluations: usize,
     /// The master seed the run was made with. Private: `save_logs` stamps it
     /// onto every row, which is the only way it is meant to be read.
@@ -1133,20 +1336,10 @@ pub fn run_many_from_toml(
     // printed to stderr rather than raised as a `UserWarning`.
     let base =
         config_base_graph(None, &config, Path::new(config_path)).map_err(|err| err.to_string())?;
+    let seeded =
+        config_seeded_sda(None, &config, Path::new(config_path)).map_err(|err| err.to_string())?;
 
-    let mut evolver = GraphEvolver {
-        config,
-        fitness_function: None,
-        base_graph: None,
-        min_node_index: None,
-        prior_evaluations: 0,
-        base_patient_zero: None,
-        struct_match_reference: OnceLock::new(),
-        config_toml: text.clone(),
-    };
-    if let Some(base) = base {
-        evolver.install_base_graph(base);
-    }
+    let evolver = GraphEvolver::starting_from(config, text.clone(), base, seeded);
 
     let seeds = dispatch::replicate_seeds(seed, n_runs);
 
@@ -1166,7 +1359,7 @@ pub fn run_many_from_toml(
         let outcome = dispatch::evolve(
             &evolver.config,
             &fitness,
-            evolver.base_graph.as_ref(),
+            evolver.starting_point(),
             run_seed,
         )
         .map_err(|err| err.to_string())?;
@@ -1186,7 +1379,7 @@ pub fn run_many_from_toml(
             best_genome_repr: outcome.best_genome_repr,
             history: outcome.history,
             evaluations: outcome.evaluations,
-            prior_evaluations: evolver.prior_evaluations,
+            prior_evaluations: evolver.prior_evaluations(),
             seed,
             run_index,
             config_toml: text.clone(),
@@ -1238,6 +1431,8 @@ fn get(m: &Bound<'_, PyModule>) -> PyResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use rand::SeedableRng;
 
     use crate::fitness::Fitness;
     use crate::graph::Graph;
@@ -1393,8 +1588,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
+            seeded_sda: None,
+            hand_off: None,
             struct_match_reference: OnceLock::new(),
             config_toml: String::new(),
         }
@@ -1587,7 +1782,7 @@ mod tests {
             .expect("a base graph was named, so one comes back");
 
         assert_eq!(base.graph.get_edge_list(), vec![(0, 1, 1), (1, 2, 1)]);
-        assert_eq!(base.min_node_index, 0);
+        assert_eq!(base.hand_off.min_node_index, 0);
     }
 
     #[test]
@@ -1903,6 +2098,157 @@ mod tests {
         assert_eq!(run(&differing).patient_zero, Some(4));
     }
 
+    /// An SDA run's result file, named by a second SDA run's `seeded_sda`: the
+    /// saved genome takes slot 0 and expresses to the file's own rows, every
+    /// other slot is what the same seed draws unseeded, and the file's patient
+    /// zero and evaluation count carry over as a base graph's do.
+    #[test]
+    fn a_saved_sda_takes_one_starting_slot_and_expresses_to_the_graph_it_was_saved_with() {
+        let sda_config = |genome_keys: &str| {
+            config_text_with_genome_keys(genome_keys)
+                .replace("type = \"edge_edit\"\ngene_length = 16\n", SDA_GENOME)
+                .replace(PYTHON_FITNESS, SIR_FITNESS)
+        };
+        let with_patient_zero = |text: String, value: &str| {
+            text.replace(
+                SIR_FITNESS,
+                &format!("{SIR_FITNESS}patient_zero = {value}\n"),
+            )
+        };
+        let seeded_config =
+            |genome_keys: &str| with_patient_zero(sda_config(genome_keys), "\"from_file\"");
+        let stage_one = folder_holding(
+            "seeded_sda_stage_one",
+            &with_patient_zero(sda_config(""), "3"),
+            None,
+        );
+        let [first] = <[_; 1]>::try_from(
+            run_many_from_toml(stage_one.to_str().expect("utf-8 path"), 5, 1)
+                .expect("stage one runs"),
+        )
+        .unwrap_or_else(|_| panic!("one run returns one summary"));
+        let saved = stage_one.with_file_name("best_individual.txt");
+        first
+            .save_results(saved.to_str().expect("utf-8 path"))
+            .expect("stage one's result saves");
+        let file = std::fs::read_to_string(&saved).expect("the result reads back");
+
+        let seeded = folder_holding(
+            "seeded_sda_stage_two",
+            &seeded_config("seeded_sda = \"base_graph.csv\""),
+            Some(&file),
+        );
+        Python::attach(|py| {
+            let mut evolver =
+                GraphEvolver::new(py, seeded.display().to_string()).expect("the seed is proved");
+            let Some(StartingPoint::SeededSda(genome)) = evolver.starting_point() else {
+                panic!("a seeded SDA config starts from its saved SDA");
+            };
+            let GenomeConfig::Sda(sda) = &evolver.config.genome else {
+                panic!("the fixture is an SDA config");
+            };
+
+            let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(11);
+            let (context, population) =
+                dispatch::sda_start(&evolver.config, sda, Some(genome), &mut rng)
+                    .expect("the seeded start builds");
+            let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(11);
+            let (_, unseeded) = dispatch::sda_start(&evolver.config, sda, None, &mut rng)
+                .expect("the unseeded start builds");
+
+            let on_file = graph_io::load_edge_file(&saved, 8, 1).expect("the result reloads");
+            assert_eq!(population[0].express(&context), on_file.to_graph(1));
+            assert_eq!(population[0].print(), first.best_genome_repr);
+            assert_eq!(population[1..], unseeded[1..]);
+
+            let [result] =
+                <[_; 1]>::try_from(evolver.run(py, 3, 1, None).expect("a seeded run completes"))
+                    .unwrap_or_else(|_| panic!("one run returns one result"));
+            assert_eq!(result.patient_zero, Some(3), "the file's node, from_file");
+            assert_eq!(result.prior_evaluations, first.evaluations);
+            let handed_on = seeded.with_file_name("stage_two.txt");
+            result
+                .save_results(handed_on.to_str().expect("utf-8 path"))
+                .expect("stage two's result saves");
+            let reloaded = graph_io::load_edge_file(&handed_on, 8, 1).expect("it reloads");
+            assert_eq!(reloaded.patient_zero, Some(3));
+            assert_eq!(reloaded.prior_evaluations, first.evaluations);
+        });
+
+        // One saved file, and a config that disagrees with the run that wrote
+        // it in each way the file can show.
+        let named = "seeded_sda = \"base_graph.csv\"";
+        let refusals = [
+            (
+                seeded_config(&named.replace("base_graph", "missing")),
+                "not an existing file",
+            ),
+            (
+                seeded_config(named).replace("num_states = 5", "num_states = 6"),
+                "num_states is 6",
+            ),
+            (
+                seeded_config(named)
+                    .replace("max_edge_multiplicity = 1", "max_edge_multiplicity = 2"),
+                "max_edge_multiplicity is 2",
+            ),
+            (
+                seeded_config(named).replace("network_size = 8", "network_size = 9"),
+                "network_size is 9",
+            ),
+            (
+                seeded_config(named).replace("max_resp_len = 3", "max_resp_len = 1"),
+                "max_resp_len is 1",
+            ),
+            (
+                seeded_config(&format!("{named}\ninit_state = 1")),
+                "does not give back the file's own edge rows",
+            ),
+            (
+                seeded_config(&format!("{named}\nmax_edges_per_node = 0.1")),
+                "dead under this run's max_edges_per_node = 0.1",
+            ),
+            (sda_config(named), "carries `# patient_zero = 3`"),
+        ];
+        for (index, (text, expected)) in refusals.into_iter().enumerate() {
+            let config_path =
+                folder_holding(&format!("seeded_sda_refused_{index}"), &text, Some(&file));
+            let config = Config::from_toml_str(&text).expect("the fixture parses");
+
+            Python::attach(|_| {
+                let message = config_seeded_sda(None, &config, &config_path)
+                    .expect_err(expected)
+                    .to_string();
+                assert!(message.contains("seeded_sda"), "{message}");
+                assert!(message.contains(expected), "{message}");
+            });
+        }
+
+        // Each loader raises the shared helper's warning itself, so the saved
+        // SDA's is checked here as well as the base graph's.
+        let differing = with_patient_zero(sda_config(named), "4");
+        let config_path = folder_holding("seeded_sda_differing", &differing, Some(&file));
+        let config = Config::from_toml_str(&differing).expect("the fixture parses");
+        Python::attach(|py| {
+            let messages = warnings_from(py, || {
+                config_seeded_sda(Some(py), &config, &config_path)
+                    .expect("a pin naming another node than the file's is honoured");
+            });
+            assert!(
+                messages
+                    .iter()
+                    .any(|message| message.contains("# patient_zero = 3")
+                        && message.contains("patient_zero = 4")),
+                "{messages:?}"
+            );
+        });
+
+        let unseeded = Config::from_toml_str(&sda_config("seeded_sda = \"\"")).expect("parses");
+        let resolved = config_seeded_sda(None, &unseeded, Path::new("config.toml"))
+            .expect("an empty seeded_sda names nothing");
+        assert!(resolved.is_none());
+    }
+
     #[test]
     fn a_base_graph_file_is_shifted_to_zero_on_the_way_in() {
         Python::attach(|py| {
@@ -2024,10 +2370,18 @@ mod tests {
                 .expect("a 1-indexed file");
             assert_eq!(evolver.min_node_index, Some(1));
             assert_eq!(
-                evolver.prior_evaluations, 42,
+                evolver.prior_evaluations(),
+                42,
                 "the file's run and its priors"
             );
-            assert_eq!(evolver.base_patient_zero, Some(1), "the file's node 2");
+            let handed_node = |evolver: &GraphEvolver| {
+                evolver
+                    .hand_off
+                    .as_ref()
+                    .expect("a base graph is installed")
+                    .patient_zero
+            };
+            assert_eq!(handed_node(&evolver), Some(1), "the file's node 2");
 
             // A list records no run, so a count or node left behind would hand
             // this run what the file's run did.
@@ -2035,8 +2389,8 @@ mod tests {
                 .set_base_graph(py, 8, vec![(0, 1, 1)], 0)
                 .expect("a 0-indexed list replaces it");
             assert_eq!(evolver.min_node_index, Some(0));
-            assert_eq!(evolver.prior_evaluations, 0);
-            assert_eq!(evolver.base_patient_zero, None);
+            assert_eq!(evolver.prior_evaluations(), 0);
+            assert_eq!(handed_node(&evolver), None);
 
             std::fs::remove_file(&path).expect("cleanup");
         });

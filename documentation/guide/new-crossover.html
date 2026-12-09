@@ -83,14 +83,14 @@ some_param = 0.5</code></pre>
     <tr><td>3a</td><td><code>get/src/config.rs:140</code></td>
         <td>The mirrored variant on <code>enum CrossoverConfig</code>, the one whose name becomes
             <code>type = "my_crossover"</code>.</td></tr>
-    <tr><td>3b</td><td><code>get/src/config.rs:952</code></td>
+    <tr><td>3b</td><td><code>get/src/config.rs:969</code></td>
         <td><b>The one that gets forgotten.</b> One <code>(operator, genome)</code> pair per
             representation your operator can honour.</td></tr>
-    <tr><td>4</td><td><code>get/src/dispatch.rs:738</code></td>
+    <tr><td>4</td><td><code>get/src/dispatch.rs:779</code></td>
         <td>The arm mapping your <code>CrossoverConfig</code> onto the engine variant.</td></tr>
     <tr><td>5</td><td><code>get/src/py_config.rs:309</code> and <code>:872</code></td>
         <td><b>Optional.</b> The Python-side variant, and its matching arm.</td></tr>
-    <tr><td>6</td><td><code>config.example.toml:221</code></td>
+    <tr><td>6</td><td><code>config.example.toml:233</code></td>
         <td><b>Optional, and the step people skip.</b> A commented-out <code>[crossover]</code>
             block. The shipped example is what a user copies from.</td></tr>
   </tbody>
@@ -128,7 +128,7 @@ Crossover::MyCrossover { some_param } =&gt; { /* recombine `first` and `second` 
 <pre><code class="language-rust">// step 3a: config.rs:140
 MyCrossover { some_param: f64 },
 
-// step 3b: config.rs:952
+// step 3b: config.rs:969
 (CrossoverConfig::MyCrossover { .. }, GenomeConfig::Sda(_)) =&gt; Ok(()),
 (CrossoverConfig::MyCrossover { .. }, GenomeConfig::EdgeEdit(_)) =&gt;
     Err(invalid("crossover", "edge-edit cannot honour my_crossover")),</code></pre>
@@ -144,7 +144,7 @@ MyCrossover { some_param: f64 },
 
 <h2>Step 4: Dispatch</h2>
 
-<pre><code class="language-rust">// step 4: dispatch.rs:738
+<pre><code class="language-rust">// step 4: dispatch.rs:779
 CrossoverConfig::MyCrossover { some_param } =&gt; {
     Crossover::MyCrossover { some_param: *some_param }
 }</code></pre>
@@ -163,7 +163,7 @@ CrossoverConfig::MyCrossover { some_param } =&gt; {
 
 <p>
   Step 6 is a commented-out <code>[crossover]</code> block in
-  <code>config.example.toml:221</code>. <b>It is the step people skip</b>, and it costs nothing
+  <code>config.example.toml:233</code>. <b>It is the step people skip</b>, and it costs nothing
   mechanically: the example file is simply what a user copies from, so an operator missing from it
   is one most people never find. The test suite parses and validates that file, so a block that does
   not parse fails the build rather than a user's afternoon.

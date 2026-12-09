@@ -91,8 +91,9 @@ impl GraphEvolver {
     ) -> PyResult<Box<dyn Fitness>> {
         let objective = self.configured_objective(run_seed, py)?;
 
-        // Set after building: a pinned node in the config is in the base
-        // graph's numbering, and a base-graph file's node is not in the config.
+        // Set after building: a pinned node in the config is in the numbering
+        // of the file the run starts from, and that file's node is not in the
+        // config.
         if let Some(node) = self.starting_patient_zero()? {
             objective.set_patient_zero(node);
         }
@@ -380,38 +381,23 @@ pub(crate) fn edge_edit_start<R: Rng + ?Sized>(
 /// panic crosses the FFI as an opaque `PanicException`.
 ///
 /// Also `ValueError` if the necrotic bounds leave no living SDA to be found.
+///
+/// `seeded` is a saved SDA that takes the first slot. It is not checked here:
+/// the loader has already proved it expresses to its file's graph under this
+/// config and is alive.
 pub(crate) fn sda_start<R: Rng + ?Sized>(
     config: &Config,
     sda: &SdaGenomeConfig,
+    seeded: Option<&SdaGenome>,
     rng: &mut R,
 ) -> PyResult<(SdaContext, Vec<SdaGenome>)> {
-    if sda.init_state >= sda.num_states {
-        return Err(PyValueError::new_err(format!(
-            "init_state ({}) must be less than num_states ({}); \
-             SdaGenome::run indexes its response table with it",
-            sda.init_state, sda.num_states,
-        )));
-    }
-
-    let cap = config.max_edge_multiplicity;
-    let dimensions =
-        SdaDimensions::from_edge_multiplicity_cap(sda.num_states, cap, sda.max_resp_len)
-            .map_err(PyValueError::new_err)?;
-
-    let context = SdaContext {
-        num_nodes: config.network_size,
-        init_state: sda.init_state,
-        max_edge_multiplicity: cap,
-        init_char_mutation_rate: sda.init_char_mutation_rate,
-        transition_vs_response_rate: sda.transition_vs_response_rate,
-        mutation: sda_mutation(&sda.mutation),
-        necrotic_bounds: NecroticBounds {
-            min_edges_per_node: sda.min_edges_per_node,
-            max_edges_per_node: sda.max_edges_per_node,
-            min_weight_per_node: sda.min_weight_per_node,
-            max_weight_per_node: sda.max_weight_per_node,
-        },
-    };
+    let context = sda_context(config, sda)?;
+    let dimensions = SdaDimensions::from_edge_multiplicity_cap(
+        sda.num_states,
+        config.max_edge_multiplicity,
+        sda.max_resp_len,
+    )
+    .map_err(PyValueError::new_err)?;
 
     let mut population = Vec::with_capacity(config.population_size);
     for _ in 0..config.population_size {
@@ -422,7 +408,44 @@ pub(crate) fn sda_start<R: Rng + ?Sized>(
             rng,
         )?);
     }
+
+    // Drawn and then replaced, as edge-edit's unedited individual is, so every
+    // other slot holds what an unseeded run with the same seed would.
+    if let Some(seeded) = seeded
+        && !population.is_empty()
+    {
+        population[0] = seeded.clone();
+    }
     Ok((context, population))
+}
+
+/// The context an SDA is expressed against under this config.
+///
+/// `ValueError` for an `init_state` outside the automaton, which expression
+/// would otherwise index the response table with.
+pub(crate) fn sda_context(config: &Config, sda: &SdaGenomeConfig) -> PyResult<SdaContext> {
+    if sda.init_state >= sda.num_states {
+        return Err(PyValueError::new_err(format!(
+            "init_state ({}) must be less than num_states ({}); \
+             SdaGenome::run indexes its response table with it",
+            sda.init_state, sda.num_states,
+        )));
+    }
+
+    Ok(SdaContext {
+        num_nodes: config.network_size,
+        init_state: sda.init_state,
+        max_edge_multiplicity: config.max_edge_multiplicity,
+        init_char_mutation_rate: sda.init_char_mutation_rate,
+        transition_vs_response_rate: sda.transition_vs_response_rate,
+        mutation: sda_mutation(&sda.mutation),
+        necrotic_bounds: NecroticBounds {
+            min_edges_per_node: sda.min_edges_per_node,
+            max_edges_per_node: sda.max_edges_per_node,
+            min_weight_per_node: sda.min_weight_per_node,
+            max_weight_per_node: sda.max_weight_per_node,
+        },
+    })
 }
 
 /// How many random SDAs in a row may be dead before a run gives up.
@@ -492,6 +515,16 @@ pub(crate) fn replicate_seeds(master: u64, n_runs: usize) -> Vec<u64> {
     seeds
 }
 
+/// What a run starts from besides random genomes, each belonging to one
+/// representation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum StartingPoint<'a> {
+    /// The graph every edge-edit script is applied to.
+    BaseGraph(&'a Graph),
+    /// A saved SDA that takes one slot of the starting population.
+    SeededSda(&'a SdaGenome),
+}
+
 /// Run one evolution and hand back its result with the genome type erased.
 ///
 /// **All randomness derives from `seed`.** The population is drawn first, then
@@ -499,12 +532,12 @@ pub(crate) fn replicate_seeds(master: u64, n_runs: usize) -> Vec<u64> {
 /// which the evolver would use to re-seed its own ChaCha8 and thereby replay the
 /// exact draws that just built the population.
 ///
-/// `base_graph` reaches only the edge-edit arm: an SDA genome generates its
-/// graph rather than editing one.
+/// Each arm reads only its own representation's `start`; the loaders build a
+/// base graph for edge-edit alone and a seeded SDA for SDA alone.
 pub(crate) fn evolve<F: Fitness>(
     config: &Config,
     fitness: &F,
-    base_graph: Option<&Graph>,
+    start: Option<StartingPoint<'_>>,
     seed: u64,
 ) -> PyResult<ErasedOutcome> {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
@@ -515,6 +548,10 @@ pub(crate) fn evolve<F: Fitness>(
     // here before an evolver can be named at all.
     match &config.genome {
         GenomeConfig::EdgeEdit(edge_edit) => {
+            let base_graph = match start {
+                Some(StartingPoint::BaseGraph(graph)) => Some(graph),
+                _ => None,
+            };
             let (genome_context, population) =
                 edge_edit_start(config, edge_edit, base_graph, &mut rng)?;
             Ok(run_strategy(
@@ -528,7 +565,11 @@ pub(crate) fn evolve<F: Fitness>(
             ))
         }
         GenomeConfig::Sda(sda) => {
-            let (genome_context, population) = sda_start(config, sda, &mut rng)?;
+            let seeded = match start {
+                Some(StartingPoint::SeededSda(genome)) => Some(genome),
+                _ => None,
+            };
+            let (genome_context, population) = sda_start(config, sda, seeded, &mut rng)?;
             Ok(run_strategy(
                 config,
                 genome_context,
@@ -589,7 +630,7 @@ fn effective_concurrency(max_cores: Option<usize>, n_runs: usize) -> usize {
 pub(crate) fn run_replicates(
     config: &Config,
     objectives: &[Box<dyn Fitness>],
-    base_graph: Option<&Graph>,
+    start: Option<StartingPoint<'_>>,
     seeds: &[u64],
     max_cores: Option<usize>,
 ) -> PyResult<Vec<ErasedOutcome>> {
@@ -604,7 +645,7 @@ pub(crate) fn run_replicates(
     if matches!(config.fitness, FitnessConfig::Python) {
         let mut outcomes = Vec::with_capacity(seeds.len());
         for (objective, &seed) in objectives.iter().zip(seeds) {
-            outcomes.push(evolve(config, objective, base_graph, seed)?);
+            outcomes.push(evolve(config, objective, start, seed)?);
         }
         return Ok(outcomes);
     }
@@ -621,7 +662,7 @@ pub(crate) fn run_replicates(
         seeds
             .par_iter()
             .zip(objectives.par_iter())
-            .map(|(&seed, objective)| evolve(config, objective, base_graph, seed))
+            .map(|(&seed, objective)| evolve(config, objective, start, seed))
             .collect::<PyResult<Vec<ErasedOutcome>>>()
     })
 }
@@ -928,8 +969,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
+            seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         }
@@ -1389,8 +1430,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
+            seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         }
@@ -1665,7 +1706,7 @@ mod tests {
         };
 
         let (context, population) =
-            sda_start(&evolver.config, sda, &mut test_rng()).expect("valid SDA dimensions");
+            sda_start(&evolver.config, sda, None, &mut test_rng()).expect("valid SDA dimensions");
 
         assert_eq!(population.len(), 4);
         assert_eq!(context.num_nodes, 8);
@@ -1691,7 +1732,7 @@ mod tests {
         let GenomeConfig::Sda(sda) = &unset.config.genome else {
             panic!("the fixture above configures an sda genome");
         };
-        let (_, population) = sda_start(&unset.config, sda, &mut test_rng()).unwrap();
+        let (_, population) = sda_start(&unset.config, sda, None, &mut test_rng()).unwrap();
         let dimensions = SdaDimensions::from_edge_multiplicity_cap(40, 3, 3).unwrap();
         let mut rng = test_rng();
         for genome in &population {
@@ -1706,7 +1747,7 @@ mod tests {
         let GenomeConfig::Sda(sda) = &biased.config.genome else {
             panic!("the fixture above configures an sda genome");
         };
-        let (_, population) = sda_start(&biased.config, sda, &mut test_rng()).unwrap();
+        let (_, population) = sda_start(&biased.config, sda, None, &mut test_rng()).unwrap();
         let mut zeros = 0;
         let mut total = 0;
         for genome in &population {
@@ -1741,7 +1782,8 @@ mod tests {
             let GenomeConfig::Sda(sda) = &evolver.config.genome else {
                 panic!("the fixture above configures an sda genome");
             };
-            let (context, population) = sda_start(&evolver.config, sda, &mut test_rng()).unwrap();
+            let (context, population) =
+                sda_start(&evolver.config, sda, None, &mut test_rng()).unwrap();
             assert_eq!(population.len(), evolver.config.population_size);
 
             let mut count = 0;
@@ -1777,7 +1819,7 @@ mod tests {
             panic!("the fixture above configures an sda genome");
         };
 
-        let message = sda_start(&evolver.config, sda, &mut test_rng())
+        let message = sda_start(&evolver.config, sda, None, &mut test_rng())
             .expect_err("no graph has between 8 and 9 edges")
             .to_string();
         for part in ["min_edges_per_node = 1.01", "max_edges_per_node = 1.1"] {
@@ -2165,7 +2207,7 @@ mod tests {
         let outcomes = run_replicates(
             &config,
             &objectives_for(&config, &seeds),
-            Some(&base_graph),
+            Some(StartingPoint::BaseGraph(&base_graph)),
             &seeds,
             max_cores,
         )
@@ -2243,8 +2285,8 @@ mod tests {
                 fitness_function: None,
                 base_graph: None,
                 min_node_index: None,
-                prior_evaluations: 0,
-                base_patient_zero: None,
+                seeded_sda: None,
+                hand_off: None,
                 struct_match_reference: Default::default(),
                 config_toml: String::new(),
             };
@@ -2537,8 +2579,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
+            seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: config_toml.clone(),
         };
@@ -2577,8 +2619,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
+            seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         }
@@ -2686,8 +2728,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
+            seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: String::new(),
         };
@@ -2734,8 +2776,8 @@ mod tests {
                 fitness_function: None,
                 base_graph: None,
                 min_node_index: None,
-                prior_evaluations: 0,
-                base_patient_zero: None,
+                seeded_sda: None,
+                hand_off: None,
                 struct_match_reference: Default::default(),
                 config_toml: String::new(),
             };
@@ -2813,8 +2855,8 @@ mod tests {
             fitness_function: None,
             base_graph: None,
             min_node_index: None,
-            prior_evaluations: 0,
-            base_patient_zero: None,
+            seeded_sda: None,
+            hand_off: None,
             struct_match_reference: Default::default(),
             config_toml: config_toml.clone(),
         };

@@ -728,8 +728,9 @@ class RunResult:
         ...
     @property
     def prior_evaluations(self) -> int:
-        """Individuals scored by the runs before this one, as its base-graph file
-        recorded them. 0 without a base graph, or one that recorded no run.
+        """Individuals scored by the runs before this one, as its base-graph or
+        saved-SDA file recorded them. 0 without one, or one that recorded no
+        run.
         """
         ...
     @property

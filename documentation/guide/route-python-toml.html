@@ -169,7 +169,9 @@ best.save_results("best_individual.txt")</code></pre>
   <code># min_node_index = N</code> line says where its numbering starts, which is the numbering
   results come back in. Use <code>evolver.set_base_graph_from_file("base_graph.csv")</code> after
   construction instead when the file is selected dynamically. See
-  <a href="data-and-inputs.html">Data &amp; Inputs</a>.
+  <a href="data-and-inputs.html">Data &amp; Inputs</a>. An SDA <code>[genome]</code> can likewise
+  name an earlier SDA run's result file with <code>seeded_sda</code>, which has no setter; see
+  <a href="data-and-inputs.html#saved-sda">Start an SDA Run from a Saved SDA</a>.
 </div>
 
 <h2>Reading a Result</h2>
@@ -185,7 +187,7 @@ best.save_results("best_individual.txt")</code></pre>
     <tr><td><code>patient_zero_sweeps</code></td><td>Each patient zero sweep as <code>(iteration, evaluations, node)</code>: the mating events and evaluations before it, and the node it chose. Empty when the run made none.</td></tr>
     <tr><td><code>history</code></td><td>Per logged iteration: <code>iteration</code>, <code>best_fitness</code>, <code>mean_fitness</code>, <code>std_dev</code>, <code>ci_95</code>, <code>evaluations</code>.</td></tr>
     <tr><td><code>evaluations</code></td><td>Individuals scored over the whole run, the starting population included.</td></tr>
-    <tr><td><code>prior_evaluations</code></td><td>Individuals scored by the runs before this one, as its base-graph file recorded them. 0 without a base graph, or one that recorded no run.</td></tr>
+    <tr><td><code>prior_evaluations</code></td><td>Individuals scored by the runs before this one, as its base-graph or saved-SDA file recorded them. 0 without one, or one that recorded no run.</td></tr>
     <tr><td><code>config_toml</code></td><td>The configuration this run used, as text.</td></tr>
   </tbody>
 </table>

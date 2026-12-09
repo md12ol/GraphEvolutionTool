@@ -256,6 +256,22 @@ pub struct SdaGenomeConfig {
     /// character is uniform over the whole alphabet. Mutation is never biased.
     #[serde(default)]
     pub zero_probability: Option<f64>,
+    /// A result file an SDA run wrote, whose genome takes one slot of the
+    /// starting population; every other slot is a fresh random SDA. Left out
+    /// or `""`, every slot is random.
+    ///
+    /// Resolved relative to the config file's own directory, like edge-edit's
+    /// `base_graph`, so a config assembled in Python has no such key. The run
+    /// is refused unless the genome, expressed under this config, gives back
+    /// the file's own edge rows, and unless it is alive under the necrotic
+    /// bounds below.
+    ///
+    /// The file's evaluation counts become the run's prior evaluations, and
+    /// its patient zero is the node the run starts under when
+    /// `patient_zero = "from_file"`; a pinned `patient_zero` is read in the
+    /// file's numbering. Results are still written 0-indexed.
+    #[serde(default)]
+    pub seeded_sda: Option<String>,
     /// With any of these four set, an SDA whose network falls outside them is
     /// dead. Each undirected edge counts once.
     #[serde(default)]
@@ -441,8 +457,9 @@ impl SirParams {
 /// The forms `patient_zero` is written in, as one parse error names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatientZero {
-    /// `patient_zero = N`: every epidemic starts at node N. In the base
-    /// graph's numbering when the run has one, 0-based otherwise.
+    /// `patient_zero = N`: every epidemic starts at node N. In the numbering
+    /// of the base graph or saved SDA the run starts from when it has one,
+    /// 0-based otherwise.
     Node(usize),
     /// `patient_zero = "random"`: a fresh node per epidemic, whatever an
     /// input file carries.
@@ -1271,10 +1288,18 @@ impl Config {
         }
 
         // An edge-edit run may be given a base graph, by this config or later
-        // by a setter, and a pinned node is then read in that graph's
-        // numbering, so its range is checked where the graph is loaded.
+        // by a setter, and an SDA run may name a saved SDA. A pinned node is
+        // then read in that file's numbering, so its range is checked where
+        // the file is loaded, as is whether the file carries a node to take.
+        let may_have_an_input_file = match &self.genome {
+            GenomeConfig::EdgeEdit(_) => true,
+            GenomeConfig::Sda(sda) => sda
+                .seeded_sda
+                .as_deref()
+                .is_some_and(|named| !named.is_empty()),
+        };
         if let Some(PatientZero::Node(patient_zero)) = sir.patient_zero
-            && !matches!(self.genome, GenomeConfig::EdgeEdit(_))
+            && !may_have_an_input_file
             && patient_zero >= self.network_size
         {
             return Err(invalid(
@@ -1286,13 +1311,12 @@ impl Config {
             ));
         }
 
-        if sir.patient_zero == Some(PatientZero::FromFile)
-            && !matches!(self.genome, GenomeConfig::EdgeEdit(_))
-        {
+        if sir.patient_zero == Some(PatientZero::FromFile) && !may_have_an_input_file {
             return Err(invalid(
                 "patient_zero",
-                "is \"from_file\", but an sda genome reads no input file to take a node from; \
-                 pin a node, or write \"random\" for a fresh node per epidemic",
+                "is \"from_file\", but this sda run names no seeded_sda to take a node from; \
+                 name a saved SDA with seeded_sda in a config.toml, pin a node, or write \
+                 \"random\" for a fresh node per epidemic",
             ));
         }
 
@@ -2137,6 +2161,7 @@ num_epidemics  = 30
             init_char_mutation_rate: default_init_char_mutation_rate(),
             transition_vs_response_rate: default_transition_vs_response_rate(),
             zero_probability: None,
+            seeded_sda: None,
             min_edges_per_node: None,
             max_edges_per_node: None,
             min_weight_per_node: None,
@@ -2438,19 +2463,37 @@ num_epidemics  = 30
     #[test]
     fn an_sda_patient_zero_outside_the_network_or_from_a_file_is_rejected() {
         // The fixture's network_size is 100, so 100 is one past the last node.
-        // SDA takes no base graph, so nothing later could renumber the pin,
-        // and no file could supply a node.
-        let sda_with = |value: &str| {
-            Config::from_toml_str(&format!("{}patient_zero = {value}\n", sda_config_text("")))
-                .expect("the fixture parses")
+        // With no saved SDA, nodes are numbered from 0 and no file could
+        // supply a node.
+        let sda_with = |genome_extra: &str, value: &str| {
+            Config::from_toml_str(&format!(
+                "{}patient_zero = {value}\n",
+                sda_config_text(genome_extra)
+            ))
+            .expect("the fixture parses")
         };
-        assert_eq!(validation_field(&sda_with("100")), "patient_zero");
-        assert_eq!(validation_field(&sda_with("\"from_file\"")), "patient_zero");
-        sda_with("99")
+        let no_saved_sda = ["", "\nseeded_sda = \"\""];
+        for genome_extra in no_saved_sda {
+            for value in ["100", "\"from_file\""] {
+                assert_eq!(
+                    validation_field(&sda_with(genome_extra, value)),
+                    "patient_zero",
+                    "{genome_extra:?} with {value}"
+                );
+            }
+        }
+        sda_with("", "99")
             .validate()
             .expect("the last node is a legal patient zero");
 
-        // An edge-edit pin waits for the base graph that decides its numbering.
+        // A pin waits for the file that decides its numbering, and
+        // `"from_file"` for the file that may carry a node: a saved SDA, or an
+        // edge-edit base graph.
+        for value in ["100", "\"from_file\""] {
+            sda_with("\nseeded_sda = \"seed.txt\"", value)
+                .validate()
+                .expect("a 1-indexed saved SDA of 100 nodes has a node 100, and may carry one");
+        }
         config_with_fitness(&format!("{SIR_BASE}patient_zero = 100\n"))
             .validate()
             .expect("a 1-indexed base graph of 100 nodes has a node 100");
