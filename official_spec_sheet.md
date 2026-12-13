@@ -275,6 +275,7 @@ pub trait Fitness: Send + Sync {
     fn evaluate(&self, graph: &Graph) -> f64;
     fn direction(&self) -> Direction { Direction::Minimize }
     fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> { /* par_iter over evaluate */ }
+    fn set_patient_zero(&self, _node: usize) {}
 }
 ```
 
@@ -302,6 +303,12 @@ genome produced it and leaves a run that looks converged.
 **`±inf` is allowed.** `+inf` under `Minimize` is the sanctioned way to say "this individual is
 invalid, never select it". Removing it would push users toward a magic large number, which is
 worse because it stays silently comparable.
+
+**`set_patient_zero` moves every later epidemic to one node**, in the engine's numbering. The three
+SIR objectives (§5.2) honour it; every other objective ignores it, which is the default. It takes
+`&self` because the objective reaches the evolver read-only: GET sets a run's starting patient zero,
+when it has one, through it once the objective is built, and a sweep (§5.2) sets each candidate
+node, then the one it keeps.
 
 ### 5.1 Where the conversion happens — one gate, named `express_and_score`
 
@@ -741,10 +748,14 @@ number of edges, and a minimum and a maximum total weight. Each bound is multipl
 `network_size` and compared with the expressed graph's edge count or its total weight.
 
 - **A dead individual scores 10% worse than the worst living individual**, taken in engine
-  orientation, where lower is better.
-- **The starting population is redrawn until every member is alive.**
+  orientation, where lower is better. The dead score follows the worst living score as the
+  population changes, so it is always 10% worse.
+- **Every random member of the starting population is redrawn until it is alive.** A saved SDA
+  (§6) cannot be redrawn, so a dead one is refused when the config is loaded.
 - **A mating event is never repeated because its children are dead.** They take the dead score and
-  the run moves on.
+  the run moves on. A dead child counts as one evaluation (§6), though the objective never sees it.
+- **If every individual is dead, the run goes on.** The dead keep their last score, and the
+  statistics of a log row taken then cover them.
 - **Off unless the bounds are set**, and a config that sets them for any other genome is rejected
   (§7).
 
@@ -782,8 +793,19 @@ monotone guarantee only under a deterministic objective, such as §5.4's.
 
 **A saved SDA is the second exception.** When the SDA genome's `seeded_sda` names a saved SDA, it
 takes one slot of generation 0 and every other slot is a fresh random SDA. Left out, or set to `""`,
-every slot is random. There is no separate switch, because a saved SDA has no job besides seeding;
-a value that is not an existing file is rejected at load (§7).
+every slot is random. There is no separate switch, because a saved SDA has no job besides seeding.
+The value names a result file an SDA run wrote, read from the config file's own directory unless it
+is absolute, and the file is read and checked when the config file is loaded; a configuration built
+in Python has no such key, having no file to resolve it against. It is refused unless it exists, its
+`# nodes` equals `network_size`, and its `# genome` block holds an SDA with this run's `num_states`,
+an alphabet of `max_edge_multiplicity + 1` characters and no response longer than `max_resp_len`.
+That SDA, expressed under this config, must give back the file's own edge rows: the printed genome
+does not record `init_state`, so the comparison is what proves the run that wrote it used the same
+one. A saved SDA that is dead under this run's necrotic bounds (§5.5) is refused too, since it
+cannot be redrawn. The file hands on what a base graph's does (§6.4): its `# evaluations` plus
+`# prior_evaluations` become the run's prior evaluations, and its `# patient_zero` is the node the
+run starts under when `patient_zero = "from_file"`, with a pinned `patient_zero` read in the file's
+numbering. The run's results are still written 0-indexed.
 
 **Every value has one source of truth.** `SharedEvolutionContext` carries only the genome
 context, the rates, `max_mutations` and the selection strategy. Population size is
@@ -947,7 +969,9 @@ grounds that the new number is a fresh sample of the same individual and that fr
 lets a lucky draw persist; here nothing but the two new children is ever rescored, so a score can
 stand for thousands
 of events — and the bias compounds in the worst available direction, since a lucky score makes an
-individual both likelier to be selected and less likely to be replaced.
+individual both likelier to be selected and less likely to be replaced. The exception is a dead
+individual (§5.5), which was never measured: its score follows the worst living score, and no
+objective is called to move it.
 
 The reason it stands is cost, and it is the same reason this strategy draws a scope at all: rescoring
 per event is the `O(population)` work that scope-local replacement exists to avoid, and against a
@@ -998,7 +1022,11 @@ Every run produces two things: a **convergence log** and a **best individual**.
 a weighted edge list, and its fitness.
 
 **The evaluation count and the patient zero travel with the output.** A run reports how many
-evaluations it spent (§6), in the log and with the result. A run whose patient zero is pinned, taken
+evaluations it spent (§6), in the log and with the result. With the result it also reports
+`prior_evaluations`, what the runs before it spent as the base graph or saved SDA it started from
+recorded them, and 0 without one or for a file that records no run. The output file carries both
+counts, and a later run that starts from it reports their sum as its own `prior_evaluations`, while
+its `evaluations` counts only what it spent itself. A run whose patient zero is pinned, taken
 from its input file or swept has exactly one when it ends, and that node is written with the best
 individual; a run that draws a fresh node per epidemic records none. A swept run's result also lists
 every sweep it made, in order: the mating events and the evaluations before it, and the node it
@@ -1126,7 +1154,8 @@ named exception:
 - `0.0 <= fill_or_clear_probability <= 1.0`, edge-edit only (§3.1)
 - `max_evaluations >= population_size`, since the starting population is scored before any
   breeding; and a config gives exactly one of `max_evaluations` and the strategy's own count (§6)
-- `seeded_sda`, when non-empty, names an existing file, SDA only (§6)
+- `seeded_sda`, SDA only, is not checked here: the file it names is read and checked when the
+  config file is loaded (§6)
 - a pinned `patient_zero` is a node of the network (§5.2): `< network_size` here for an SDA config
   with no `seeded_sda`; beside a base graph or saved SDA, in that file's numbering, checked when it
   is loaded; and for an edge-edit run given no base graph, `< network_size` when the run starts,
@@ -1224,10 +1253,11 @@ Three things this requires, each of which fails silently if missed:
 - **A forwarding `impl Fitness for Box<dyn Fitness>`**, which must live beside the trait — the
   orphan rule rejects it anywhere else. It exists because `Evolver::run<F>` needs `F: Fitness`, and
   a `Box` holding a `Fitness` is not itself one until said so.
-- **Every method forwarded, including the defaulted ones.** `direction` and `evaluate_batch`
-  both have defaults, so omitting either compiles and is wrong: a maximizing objective would
-  silently run backwards, and a Python objective would fall back to the per-individual rayon
-  fan-out that §8 exists to prevent.
+- **Every method forwarded, including the three defaulted ones.** `direction`, `evaluate_batch`
+  and `set_patient_zero` have defaults, so omitting any one compiles and is wrong: a maximizing
+  objective would silently run backwards, a Python objective would fall back to the per-individual
+  rayon fan-out that §8 exists to prevent, and an SIR objective would keep the patient zero it was
+  built with, so neither a hand-off file's node nor a sweep (§5.2) would reach it.
 - **A factory, not a value.** Replicates need per-run objective instances (§8.1), so the erasing
   match must be re-run once per replicate rather than producing one shared box — a single boxed
   objective handed to `n` concurrent runs is exactly the shared-counter bug §8.1 warns about.
@@ -1384,8 +1414,9 @@ through setters before `run`:
   usually not 128 anyway.
 - **An edge-edit base graph.** Not a config value: it is either data the user brings or the output
   of a previous run. Since `run` already returns `(u, v, multiplicity)` triples, the two
-  representations **stack with no new data format** — evolve a topology with SDA, then refine it
-  with edge-edit.
+  representations **stack with no new data format**: evolve a topology with SDA, then refine it
+  with edge-edit. The output file carries the run's patient zero, when it has one, and both
+  evaluation counts beside the edges, and the next stage reads them as §6.4 describes.
 - **The reference set for §5.4's structural-distance objective**, `set_fitness_targets(...)`. Same
   reasoning as the base graph: bulk graph data, not a config value.
 
@@ -1431,7 +1462,8 @@ edge warns, a negative weight is rejected, a missing file is a loud error, and a
 warning with an empty graph. Floating-point weights are out of scope for now.
 
 **Every caller-supplied edge file carries `# nodes = N`, and there is no inference fallback.**
-A line beginning `#` is a comment; only `nodes` is read from one, so
+A line beginning `#` is a comment; only `nodes`, `min_node_index`, `patient_zero`, `evaluations`,
+`prior_evaluations` and a `genome` block are read from one, so
 every file that already existed stays syntactically valid and line 1 never becomes permanently
 special-cased. A file without the header is **rejected** — not inferred from `highest index + 1`,
 because two ways to reach a node count means one right and one quietly wrong by exactly the trailing
