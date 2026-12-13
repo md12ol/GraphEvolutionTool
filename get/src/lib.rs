@@ -1126,12 +1126,12 @@ impl RunSummary {
         let mut file = std::fs::File::create(filename)?;
         writeln!(
             file,
-            "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations"
+            "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations,num_dead"
         )?;
         for row in &self.history {
             writeln!(
                 file,
-                "{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{}",
                 row.iteration,
                 row.best_fitness,
                 row.mean_fitness,
@@ -1140,6 +1140,7 @@ impl RunSummary {
                 self.seed,
                 self.run_index,
                 row.evaluations,
+                row.num_dead,
             )?;
         }
         Ok(())

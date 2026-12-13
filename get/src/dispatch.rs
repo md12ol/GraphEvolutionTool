@@ -760,6 +760,7 @@ fn erase<G: Genome>(outcome: EvolutionOutcome<G>) -> ErasedOutcome {
             std_dev: row.std_dev,
             ci_95: row.ci_95,
             evaluations: row.evaluations,
+            num_dead: row.num_dead,
         });
     }
 
@@ -2813,7 +2814,7 @@ mod tests {
             let lines: Vec<&str> = contents.lines().collect();
             assert_eq!(
                 lines[0],
-                "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations",
+                "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations,num_dead",
             );
             assert_eq!(
                 lines.len(),
@@ -2822,9 +2823,10 @@ mod tests {
             );
             for line in &lines[1..] {
                 let fields: Vec<&str> = line.split(',').collect();
-                assert_eq!(fields.len(), 8);
+                assert_eq!(fields.len(), 9);
                 assert_eq!(fields[5], "3", "seed column carries the run's seed");
                 assert_eq!(fields[6], "0", "run_index column is the hard 0");
+                assert_eq!(fields[8], "0", "nobody is dead without the necrotic filter");
             }
         }
     }

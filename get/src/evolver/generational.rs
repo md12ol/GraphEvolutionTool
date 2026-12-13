@@ -144,7 +144,7 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
 
         self.history.clear();
         self.history
-            .push(generation_stats(0, evaluations, &fitnesses.logged()));
+            .push(generation_stats(0, evaluations, &fitnesses));
 
         for generation in 1..=self.context.num_generations {
             if let Some(budget) = self.context.max_evaluations
@@ -159,11 +159,8 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
             fitnesses.replace_all(scored.1);
             evaluations += self.population.len();
 
-            self.history.push(generation_stats(
-                generation,
-                evaluations,
-                &fitnesses.logged(),
-            ));
+            self.history
+                .push(generation_stats(generation, evaluations, &fitnesses));
         }
 
         self.outcome(graphs, fitnesses.all(), fitness.direction(), evaluations)
@@ -303,10 +300,12 @@ mod tests {
             let mut evolver = mortal_evolver(2, 3);
             let outcome = evolver.run(&LivingOnly(direction), 5);
 
+            assert_eq!(outcome.history[0].num_dead, 0);
             for row in &outcome.history[1..] {
                 assert_eq!(row.best_fitness, best, "{direction:?}");
                 assert_eq!(row.mean_fitness, mean, "{direction:?}");
                 assert_eq!(row.std_dev, 0.5, "{direction:?}");
+                assert_eq!(row.num_dead, 6, "{direction:?}");
             }
             assert_eq!(outcome.best_fitness_engine, best);
             // A dead child is still an evaluation.
@@ -324,6 +323,7 @@ mod tests {
         assert_eq!(outcome.history.len(), 4);
         for row in &outcome.history[1..] {
             assert_eq!(row.best_fitness, dead);
+            assert_eq!(row.num_dead, 8);
         }
         assert_eq!(outcome.best_fitness_engine, dead);
     }

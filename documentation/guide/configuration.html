@@ -298,8 +298,8 @@
 
 <ul>
   <li>A dead individual is never scored. It ranks 10% worse than the worst living one, counts as one
-      evaluation, and is left out of the logged statistics. If every individual is dead, the run goes
-      on and that row covers them all.</li>
+      evaluation, and is left out of the logged statistics, though each row's <code>num_dead</code>
+      counts it. If every individual is dead, the run goes on and that row covers them all.</li>
   <li>The starting population is redrawn until all of it is alive. After 10,000 dead draws in a row
       the run stops with an error naming the bounds.</li>
   <li>Each must be finite and not negative, no minimum may exceed its maximum, and bounds no network

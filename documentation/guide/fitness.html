@@ -452,7 +452,7 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
   the opening sweep has rescored it.
 </p>
 
-<pre><code class="language-text" data-no-tint>iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations</code></pre>
+<pre><code class="language-text" data-no-tint>iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations,num_dead</code></pre>
 
 <p>
   <code>seed</code> and <code>run_index</code> repeat on every row so that replicate logs can be
@@ -461,7 +461,9 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
   individuals scored since the run began, the starting population included, so runs of different
   population sizes can be plotted against the same budget. A dead SDA counts as one evaluation
   though the objective never sees it, and the four statistics cover only the living, or everyone when nobody
-  is alive.
+  is alive. <code>num_dead</code> is how many individuals the SDA's
+  <a href="configuration.html">dead bounds</a> mark dead when the row is taken, so a row whose
+  statistics cover penalised scores says so; it is 0 in a run without the bounds.
 </p>
 
 <div class="note">

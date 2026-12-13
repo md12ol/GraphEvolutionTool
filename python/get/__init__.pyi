@@ -811,6 +811,12 @@ class GenerationStats:
         """Population mean fitness at this iteration."""
         ...
     @property
+    def num_dead(self) -> int:
+        """Individuals the necrotic filter marks dead when the row is taken; 0
+        without the filter.
+        """
+        ...
+    @property
     def std_dev(self) -> float:
         """**Population** standard deviation, dividing by `n`. Zero for a
         population of one.

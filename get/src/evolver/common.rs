@@ -442,6 +442,18 @@ impl PopulationFitness {
         &self.fitnesses
     }
 
+    /// Individuals with no score of their own, which only the necrotic filter
+    /// produces.
+    pub(super) fn num_dead(&self) -> usize {
+        let mut dead = 0;
+        for score in &self.scores {
+            if score.is_none() {
+                dead += 1;
+            }
+        }
+        dead
+    }
+
     /// What a log row summarizes: the living, or everyone if nobody is alive.
     pub(super) fn logged(&self) -> Vec<f64> {
         let mut living = Vec::with_capacity(self.scores.len());
@@ -467,8 +479,9 @@ impl PopulationFitness {
 pub(super) fn generation_stats(
     iteration: usize,
     evaluations: usize,
-    fitnesses: &[f64],
+    population: &PopulationFitness,
 ) -> GenerationStats {
+    let fitnesses = population.logged();
     assert!(
         !fitnesses.is_empty(),
         "cannot summarize an empty population",
@@ -482,13 +495,13 @@ pub(super) fn generation_stats(
         }
     }
     let mut sum = 0.0;
-    for &f in fitnesses {
+    for &f in &fitnesses {
         sum += f;
     }
     let mean = sum / n;
 
     let mut sum_sq_dev = 0.0;
-    for &f in fitnesses {
+    for &f in &fitnesses {
         sum_sq_dev += (f - mean).powi(2);
     }
     let variance = sum_sq_dev / n;
@@ -507,6 +520,7 @@ pub(super) fn generation_stats(
         std_dev: variance.sqrt(),
         ci_95,
         evaluations,
+        num_dead: population.num_dead(),
     }
 }
 
@@ -679,10 +693,19 @@ mod tests {
         winner
     }
 
+    /// A population in which nobody is dead.
+    fn living(fitnesses: &[f64]) -> PopulationFitness {
+        let mut scores = Vec::with_capacity(fitnesses.len());
+        for &fitness in fitnesses {
+            scores.push(Some(fitness));
+        }
+        PopulationFitness::new(scores)
+    }
+
     #[test]
     fn generation_stats_computes_best_mean_and_population_deviation() {
         // mean 5, deviations -3,-1,1,3 -> variance (9+1+1+9)/4 = 5
-        let stats = generation_stats(7, 0, &[2.0, 4.0, 6.0, 8.0]);
+        let stats = generation_stats(7, 0, &living(&[2.0, 4.0, 6.0, 8.0]));
 
         assert_eq!(stats.iteration, 7);
         assert_eq!(stats.best_fitness, 2.0);
@@ -700,7 +723,7 @@ mod tests {
 
     #[test]
     fn a_single_individual_has_zero_deviation() {
-        let stats = generation_stats(0, 0, &[3.5]);
+        let stats = generation_stats(0, 0, &living(&[3.5]));
         assert_eq!(stats.best_fitness, 3.5);
         assert_eq!(stats.mean_fitness, 3.5);
         assert_eq!(stats.std_dev, 0.0);
@@ -718,7 +741,7 @@ mod tests {
         // What `express_and_score` hands over for natural scores 2, 4, 6, 8
         // under Maximize: negated, so the largest score is now the smallest.
         let oriented = [-2.0, -4.0, -6.0, -8.0];
-        let stats = generation_stats(1, 0, &oriented);
+        let stats = generation_stats(1, 0, &living(&oriented));
 
         // Lower-is-better, not the objective's units: the natural best is
         // 8.0 and it stays -8.0 here. The boundary is what turns it back.
@@ -728,7 +751,7 @@ mod tests {
         // Deviation is unchanged by negation, so it matches the minimizing case
         // — and now that is just true rather than a carve-out to defend. Same
         // for ci_95: it's a spread, not a location.
-        let minimized = generation_stats(1, 0, &[2.0, 4.0, 6.0, 8.0]);
+        let minimized = generation_stats(1, 0, &living(&[2.0, 4.0, 6.0, 8.0]));
         assert_eq!(stats.std_dev, minimized.std_dev);
         assert_eq!(stats.ci_95, minimized.ci_95);
         assert!(stats.std_dev > 0.0, "a negated deviation would be negative");
@@ -737,7 +760,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "cannot summarize an empty population")]
     fn generation_stats_rejects_an_empty_population() {
-        generation_stats(0, 0, &[]);
+        let mut population = living(&[1.0]);
+        population.replace_all(Vec::new());
+        generation_stats(0, 0, &population);
     }
 
     #[test]

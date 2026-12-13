@@ -261,11 +261,8 @@ impl<G: Genome> SteadyStateEvolver<G> {
             }
 
             if events_run % log_interval == 0 {
-                self.history.push(generation_stats(
-                    events_run,
-                    self.evaluations,
-                    &fitnesses.logged(),
-                ));
+                self.history
+                    .push(generation_stats(events_run, self.evaluations, fitnesses));
             }
 
             if !sweeps_fit || events_run == self.context.num_mating_events {
@@ -281,11 +278,8 @@ impl<G: Genome> SteadyStateEvolver<G> {
         }
 
         if events_run % log_interval != 0 {
-            self.history.push(generation_stats(
-                events_run,
-                self.evaluations,
-                &fitnesses.logged(),
-            ));
+            self.history
+                .push(generation_stats(events_run, self.evaluations, fitnesses));
         }
     }
 
@@ -645,6 +639,7 @@ mod tests {
 
             let last = outcome.history.last().expect("row 0 is always logged");
             assert_eq!(last.mean_fitness, mean_of(&living), "{events} events");
+            assert_eq!(last.num_dead, 10 - living.len(), "{events} events");
         }
     }
 

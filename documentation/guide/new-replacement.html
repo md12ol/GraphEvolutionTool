@@ -87,7 +87,7 @@ replacement       = { type = "random" }   # or "worst", the default</code></pre>
         <td>the variant, and any parameters it needs</td></tr>
     <tr><td>2</td><td><code>get/src/evolver/replacement.rs:61</code></td>
         <td>the arm naming who the children overwrite; the match is exhaustive</td></tr>
-    <tr><td>3</td><td><code>get/src/config.rs:108</code>, <code>get/src/dispatch.rs:836</code>,
+    <tr><td>3</td><td><code>get/src/config.rs:108</code>, <code>get/src/dispatch.rs:837</code>,
         <code>get/src/py_config.rs:263</code> and <code>:817</code></td>
         <td>what a user names under <code>replacement</code>, the arm building it, and the Python
         mirror</td></tr>
@@ -149,7 +149,7 @@ where
 <pre><code class="language-rust">// step 3: config.rs:108
 Tournament { size: usize },
 
-// step 3: dispatch.rs:836
+// step 3: dispatch.rs:837
 ReplacementConfig::Tournament { size } =&gt; Replacement::Tournament { size: *size },
 
 // step 3: py_config.rs:263   (optional)

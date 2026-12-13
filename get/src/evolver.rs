@@ -115,6 +115,9 @@ pub struct GenerationStats {
     pub ci_95: f64,
     /// Individuals scored from the start of the run up to this row.
     pub evaluations: usize,
+    /// Individuals the necrotic filter marks dead when the row is taken; 0
+    /// without the filter.
+    pub num_dead: usize,
 }
 
 /// The result of an evolution run.
