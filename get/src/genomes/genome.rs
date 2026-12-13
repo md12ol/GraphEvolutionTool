@@ -205,7 +205,7 @@ pub enum EdgeEditMutation {
 pub enum SdaMutation {
     /// Redraw exactly one of: the initial character, one transition's target
     /// state, or that transition's response — chosen by the two rates on
-    /// [`SdaContext`].
+    /// [`SdaContext`]. A redrawn initial character always changes.
     #[default]
     RedrawOne,
     // ADD A MUTATION STEP 1 (for SDA) — a variant here, plus any parameters it reads:

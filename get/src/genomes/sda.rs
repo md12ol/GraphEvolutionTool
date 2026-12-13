@@ -130,7 +130,7 @@ impl SdaGenome {
     /// Build a random genome whose response characters start biased toward
     /// zero: each is `0` with probability `zero_probability` and uniform over
     /// the non-zero characters otherwise. `init_char` stays uniform, and
-    /// mutation redraws uniformly over the whole alphabet.
+    /// mutation ignores the bias.
     ///
     /// Returns an error if `zero_probability` is outside `0.0..=1.0`.
     pub fn random_with_zero_probability<R: Rng + ?Sized>(
@@ -408,7 +408,17 @@ impl SdaGenome {
         }
 
         if rng.random_bool(context.init_char_mutation_rate) {
-            self.init_char = rng.random_range(0..num_chars) as u8;
+            // Drawn from the other characters, so the redraw always changes
+            // the genome. A one-character alphabet (cap 0, reachable only
+            // through the Rust API) has no other, and the redraw is a no-op.
+            if num_chars > 1 {
+                let current = self.init_char as usize;
+                let mut drawn = rng.random_range(0..num_chars - 1);
+                if drawn >= current {
+                    drawn += 1;
+                }
+                self.init_char = drawn as u8;
+            }
             return;
         }
 
@@ -969,11 +979,16 @@ mod tests {
         }
     }
 
-    /// Mutate a fresh genome `calls` times under `context`, returning the
-    /// running totals of what changed.
-    fn totals_after_mutating(context: &SdaContext, calls: usize) -> (usize, usize, usize) {
+    /// Mutate a fresh genome with alphabet `cap + 1` `calls` times under
+    /// `context`, returning the running totals of what changed.
+    fn totals_after_mutating(
+        cap: u32,
+        context: &SdaContext,
+        calls: usize,
+    ) -> (usize, usize, usize) {
         let mut rng = StdRng::seed_from_u64(3);
-        let mut genome = SdaGenome::random_with_edge_multiplicity_cap(10, 2, 2, &mut rng).unwrap();
+        let mut genome =
+            SdaGenome::random_with_edge_multiplicity_cap(10, cap, 2, &mut rng).unwrap();
 
         let (mut init_chars, mut transitions, mut responses) = (0, 0, 0);
         for _ in 0..calls {
@@ -1058,17 +1073,24 @@ mod tests {
     /// the halves it excludes never move across 200 calls.
     #[test]
     fn the_init_char_rate_decides_whether_the_initial_character_can_move() {
-        let (init_chars, transitions, responses) =
-            totals_after_mutating(&mutation_context(1.0, 0.5), 200);
-        assert!(init_chars > 0, "init_char should be redrawn at rate 1.0");
-        assert_eq!(
-            (transitions, responses),
-            (0, 0),
-            "at rate 1.0 every mutation returns after init_char, touching nothing else"
-        );
+        // Every init_char redraw moves it, at two characters as at more; a
+        // one-character alphabet has nowhere to move it and must not panic.
+        for (cap, expected_moves) in [(0, 0), (1, 200), (3, 200)] {
+            let (init_chars, transitions, responses) =
+                totals_after_mutating(cap, &mutation_context(1.0, 0.5), 200);
+            assert_eq!(
+                init_chars, expected_moves,
+                "cap {cap}: at rate 1.0 every call should move init_char"
+            );
+            assert_eq!(
+                (transitions, responses),
+                (0, 0),
+                "cap {cap}: at rate 1.0 every mutation returns after init_char, touching nothing else"
+            );
+        }
 
         let (init_chars, transitions, responses) =
-            totals_after_mutating(&mutation_context(0.0, 0.5), 200);
+            totals_after_mutating(2, &mutation_context(0.0, 0.5), 200);
         assert_eq!(init_chars, 0, "init_char must never move at rate 0.0");
         assert!(
             transitions > 0 && responses > 0,
@@ -1080,11 +1102,13 @@ mod tests {
     fn the_transition_vs_response_rate_decides_which_half_of_the_table_moves() {
         // init_char is switched off in both cases, so the only choice left is
         // the one under test.
-        let (_, transitions, responses) = totals_after_mutating(&mutation_context(0.0, 1.0), 200);
+        let (_, transitions, responses) =
+            totals_after_mutating(2, &mutation_context(0.0, 1.0), 200);
         assert!(transitions > 0, "targets should be redrawn at rate 1.0");
         assert_eq!(responses, 0, "no response may move at rate 1.0");
 
-        let (_, transitions, responses) = totals_after_mutating(&mutation_context(0.0, 0.0), 200);
+        let (_, transitions, responses) =
+            totals_after_mutating(2, &mutation_context(0.0, 0.0), 200);
         assert_eq!(transitions, 0, "no target may move at rate 0.0");
         assert!(responses > 0, "responses should be redrawn at rate 0.0");
     }
