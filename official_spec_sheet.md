@@ -57,7 +57,7 @@ its own `max_edge_multiplicity`; `1` makes it a simple unweighted graph.
 | Behaviour | Consequence |
 |---|---|
 | `set_edge` **clamps** to the cap rather than rejecting | Feeding a cap-5 result into a cap-1 run silently collapses every weight to 1 (§8, base graph) |
-| Self-loops and out-of-range vertices are **silently ignored** by `set_edge` and `weight` | Genome expression relies on this: a decoded vertex pair is never validated before use |
+| Self-loops and out-of-range vertices are **silently ignored** by `set_edge` and `weight` | Genome expression does not rely on this: every edge-edit operation checks its own vertices before it edits, and SDA expression names only pairs inside the graph |
 | `degree` counts **distinct neighbours**, not edge copies | On a multigraph the two differ, and the edit operations pick neighbours rather than copies |
 | `get_neighbour_at_index` wraps modulo the degree | Lets an arbitrary 32-bit neighbour index always name a real neighbour. `None` only for an isolated or invalid node |
 | `get_edge_list` returns each edge once, `u < v`, row-major | The shape the Python `run` returns. SDA expression writes in a different order, along diagonals (§3.2) |
@@ -106,15 +106,15 @@ A `Vec` of genes, each a struct of typed fields, drawn when the gene is made:
 | `op` | the operation weights | every gene |
 | `a`, `b` | two vertices, uniform over `0..n` | `a` by every operation but `Null`; `b` by `Toggle`, `Add`, `Delete` and `Swap` |
 | `i`, `j` | two neighbour indices, uniform over the full 32-bit range, reduced modulo the neighbour count when applied | `Hop`, `Swap` and the three `Local*` |
-| `increase` | a direction flag, uniform over false and true; true adds a copy | `Toggle` and `LocalToggle` |
+| `increase` | a direction flag, uniform over false and true; on an edge neither absent nor at the cap, true adds a copy and false removes one | `Toggle` and `LocalToggle` |
 | `fill_or_clear` | true with probability `fill_or_clear_probability` (default `0.0`) | `Add` and `Delete` only |
 
 Every field is drawn for every gene, whatever its operation, so changing a gene's operation never
 leaves a field out of range. Each vertex field is exactly uniform, and a neighbour index is uniform
 to within `degree / 2³²`, on any network size.
 
-Expression clones `context.base_graph` and applies every gene in order. Unknown opcodes and
-zero-node graphs are skipped. The genome is a *script*, not a graph — the same genome expressed
+Expression clones `context.base_graph` and applies every gene in order. On a zero-node graph
+every gene is a no-op. The genome is a *script*, not a graph: the same genome expressed
 against a different base graph gives a different result.
 
 The nine operations, all no-ops when their preconditions fail:
@@ -126,13 +126,13 @@ The nine operations, all no-ops when their preconditions fail:
 | `LocalAdd` / `LocalDelete` / `LocalToggle` | add one copy up to the cap, remove one copy, or toggle by `increase`, but the far endpoint is reached by a **two-hop walk** from `a` (neighbour `i`, then its neighbour `j`), rejecting a walk that returns to the start or passes a node with fewer than 2 neighbours. The endpoint may already be joined to `a`. `fill_or_clear` never applies to them |
 | `Hop` | move an edge: add one copy of `a` to its two-hop endpoint, which may already be an edge below the cap, then drop one copy of the edge to the intermediate neighbour. Only if the new copy actually took |
 | `Swap` | 2-opt rewire. Given two non-adjacent vertices `a` and `b`, each with at least 3 neighbours, and one neighbour each (`i`, `j`), move one copy of each edge to cross-connect, but only if all four vertices are distinct and neither of the two would-be edges already exists. A third check, `has_edge(first_neighbour, second_neighbour)`, guards a pair the swap never creates: it is an anti-clustering guard, not a would-be edge. Requires ≥ 4 nodes |
+| `Null` | deliberate no-op; weight it to 0 to make every gene do something |
 
 Two thresholds guard these operations, and they answer different questions. The **two-hop walk**
 needs its middle vertex to have at least 2 neighbours, because it must have somewhere to go besides
 back to the start. **Swap** needs each of its two vertices to have at least 3 neighbours; that bound
 is inherited from the original code, every published run used it, and no paper in the lineage
 defines or explains it. Each is named at its definition in the code, and neither is configurable.
-| `Null` | deliberate no-op; weight it to 0 to make every gene do something |
 
 Five of the nine (`Swap`, `Hop`, the three `Local*`) are **inert on an empty base graph** — they
 need existing structure to walk. A from-scratch edge-edit run therefore does nothing until
@@ -148,6 +148,13 @@ disables an operation outright.
 **Crossover:** two-point, over genes. Draw two distinct cut points uniformly over the shared prefix
 and swap the segment between them — see the crossover contract below, shared with SDA (§3.2). A
 shared length under two genes has no interior segment and is left alone.
+
+**Printing and reading back.** `print` writes `EdgeEditGenome(<count> ops): [<gene> ...]`, each gene
+one space-separated token `op:a,b,i,j,increase,fill_or_clear`, the operation by name and the two
+flags as `0` or `1`, so the text carries every field of every gene. `EdgeEditGenome::parse_genes`
+reads that text back into the same genes, for `new_with_operators` to rebuild the genome. Malformed
+text, including a count that disagrees with the genes listed, fails with a message naming the
+problem.
 
 ### 3.2 `SdaGenome` — a self-driving automaton generating a graph from scratch
 
@@ -253,7 +260,8 @@ mean nothing for that representation, and nothing would report it.
 
 What "one mutation" *is* belongs to the representation:
 
-- **edge-edit** — reroll one gene, opcode drawn from the operation mix (§3.1's operation weights).
+- **edge-edit**: reroll one whole gene, its operation drawn from the operation mix (§3.1's operation
+  weights) and every other field redrawn with it.
 - **SDA**: redraw either `init_char`, one transition target, or one response. Both choices are
   user-configurable (§7): `init_char_mutation_rate` (default `0.04`, matching previous work) picks
   `init_char` versus the rest, and `transition_vs_response_rate` (default `0.5`) then splits the
@@ -782,13 +790,13 @@ directly testable from a hand-built population.
 
 **The starting population.** Generation 0 is `population_size` genomes drawn at random, for both
 representations, **except** that when edge-edit has a base graph set (§8's `set_base_graph`), one
-slot is filled with the identity genome instead: every gene `Null`, which expresses to exactly the
+slot is filled with a genome of only `NULL_GENE`s instead: every gene `Null`, so it expresses to exactly the
 supplied base graph. A config switch, `seed_base_graph`, on by default, turns this off, and every
-slot is then a random edit script. Without the identity genome, a seeded run's generation 0 contains
+slot is then a random edit script. Without the `NULL_GENE` genome, a seeded run's generation 0 contains
 nothing near the graph the user supplied, and a run can return something worse than its own input if
 nothing beats
-it by chance. The guarantee this buys is a **soft floor under a stochastic objective** — §6.2 rescores
-elites every generation, so a bad draw can still evict the identity individual — and a genuine
+it by chance. The guarantee this buys is a **soft floor under a stochastic objective** (§6.2 rescores
+elites every generation, so a bad draw can still evict that individual), and a genuine
 monotone guarantee only under a deterministic objective, such as §5.4's.
 
 **A saved SDA is the second exception.** When the SDA genome's `seeded_sda` names a saved SDA, it
@@ -1438,8 +1446,8 @@ GIL, with the Python adapter re-acquiring it per batch.
 3. **Cap narrowing must be rejected**, because `set_edge` clamps and piping a cap-5 result into a
    cap-1 run silently collapses every weight (this is the main stacking trap).
 4. **With no base graph supplied the run starts from an empty graph**, which leaves five of the nine
-   opcodes inert until `Add`/`Toggle` build some structure (§3.1); with one supplied, generation 0
-   also seeds the identity genome (§6).
+   operations inert until `Add`/`Toggle` build some structure (§3.1); with one supplied, generation 0
+   also seeds a genome of `NULL_GENE`s (§6).
 
 Checks 1–3 **reject**, raising an error that names the offending value. They do not clamp and do not
 drop. `Graph::set_edge` stays permissive by contrast, and deliberately: the nine operations apply
