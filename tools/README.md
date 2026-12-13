@@ -181,3 +181,59 @@ test in `get/src/graph_io.rs`, each expecting the same 0-based graph, so
 MUTAG: 188 graphs, 3371 nodes, 3721 edges converted and loaded back
 through `get` with zero node-count or edge-count mismatches, matching the
 dataset's own file counts and its published graph count.
+
+## `dublin_to_get.py`
+
+Converts the weighted Dublin contact network the earlier epidemic code used into
+one GET edge file, to give an edge-edit run as its base graph.
+
+```bash
+python3 tools/dublin_to_get.py dublin_graph.dat dublin.csv
+python3 tools/dublin_to_get.py raw_network.txt dublin.csv
+```
+
+It reads either old file and tells them apart by their first two lines, not by
+name:
+
+- `raw_network.txt`: `u v weight` per line, tab-separated, one undirected edge
+  per line, nodes counted from 0.
+- `dublin_graph.dat`: a `nodes edges total_weight` line, a line counting the
+  edges of weight 1 to 5, then row `i` lists node `i`'s neighbours, each
+  repeated as many times as the edge's weight.
+
+The output is `# nodes = N`, `# min_node_index = 0`, then `u,v,weight` per edge
+with `u < v`, sorted, so both inputs write the same bytes. It prints the node
+count and the largest weight: the run needs `network_size` equal to the first
+and `max_edge_multiplicity` at least the second. The weights are kept; there is
+no option to flatten them.
+
+**It is a base graph, never a `struct_match` reference.** `struct_match` is
+unweighted by construction, so this file has no place in a reference folder.
+
+**`raw_network.txt` is taken as 200 nodes, the Dublin network's count.** It
+states no node count, and a node with no edges appears on no line, so a count
+taken from the highest index could be short. `--nodes N` gives another count for
+it, and an edge on a node past the count is refused. `dublin_graph.dat` states
+its own, and `--nodes`, if given, must agree.
+
+### What it refuses
+
+Anything that would need a guess is refused with the line it is on, and no file
+is written: a field that is not a whole number, a line with the wrong number of
+fields, a self-loop, a negative index, a weight below 1, an edge given twice
+(whether or not the weights agree), a raw file with no edge on node 0 (which
+would read the same counted from 0 or from 1), a `.dat` whose two rows give one
+edge different weights, a `.dat` whose rows disagree with its header's node,
+edge, total-weight or per-weight counts, and a file that fits neither format.
+
+### Tests
+
+`test_dublin_to_get.py` converts `testdata/dublin_tiny/`, one six-node network
+with an isolated node written in both formats, checks both write the same file,
+and runs every refusal above. Its round trip loads the result through `get` as a
+base graph and skips without the built module.
+
+### Verified against the real files
+
+The old `raw_network.txt` and `dublin_graph.dat` both convert to the same file:
+200 nodes, none isolated, 714 edges, total weight 1210 (2026-12-13).
