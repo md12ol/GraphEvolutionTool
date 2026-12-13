@@ -568,15 +568,27 @@ This is inherent to combining incremental scoring with a stochastic objective: t
 trade it for a different distortion rather than removing it. **Prefer
 generational when the objective is stochastic and the comparison needs to be fair.**
 
-`patient_zero` may be pinned by the user, and must be a real node — validated against
-`network_size` in §7. Unset, a fresh node is drawn per epidemic.
+**One key, `[fitness] patient_zero`, says where epidemics start, in one of four forms.** A node
+index such as `4` pins it, `"random"` draws a fresh node per epidemic, `"from_file"` takes the
+`# patient_zero` line of the base graph or saved SDA the run starts from (§6.4), and
+`{ sweeps = N }` chooses it over the population (below). Omitted, it draws a fresh node per
+epidemic, except beside an input file that carries a node, where it is refused, naming the choices,
+rather than resolved either way. A file's node is used only under `"from_file"`, which is refused
+when there is no file or the file carries no node; a pin that differs from the file's node is
+honoured, with a load warning.
+
+A pin is read in the numbering of the base graph or saved SDA the run starts from when there is
+one, and 0-based otherwise, so a node copied from a result file's `# patient_zero` line names the
+same node. It must be a real node, so its range is checked where that file is loaded, or against
+`network_size` when the run has none (§7).
 
 **Patient zero can be optimised over the population.** A sweep tries every node as patient zero:
 the whole population is scored under each node, the node with the best total is kept, and the
 population is rescored under it. From then on the run has one patient zero, used for every epidemic
-until the next sweep. `patient_zero_updates` sets how many sweeps a run makes, evenly spaced: `2`
-is the start and the halfway point, `1` is the start only, and `0`, the default, is no sweep. The
-evolver runs the sweep (§6.3), and the node it chose is run state, not configuration.
+until the next sweep. `{ sweeps = N }` sets how many sweeps a run makes, at least one, evenly spaced
+from the start: `2` is the start and the halfway point, `1` is the start only. Sweeps are
+steady-state only, and a generational config that asks for them is refused (§7). The evolver runs
+the sweep (§6.3), and the node it chose is run state, not configuration.
 
 **Each candidate node is scored as one ordinary batch.** It takes the next batch seed, and every
 population member faces that seed, so the candidates are compared under different seeds. A seed
@@ -789,8 +801,8 @@ argument. The same seed must mean the same thing in both strategies.
 **A run can be budgeted in fitness evaluations.** One evaluation is one individual scored at
 `express_and_score` (§5.1), so the starting population, every child, and every individual scored
 during a patient zero sweep (§5.2) count alike. A run sized by `max_evaluations` treats it as an
-exact upper bound: it stops before the generation or mating event that would take the count past
-it, so it finishes at or under the budget and never over. An evaluation is not a fixed amount of
+exact upper bound: it stops before the generation, mating event or patient zero sweep that would
+take the count past it, so it finishes at or under the budget and never over. An evaluation is not a fixed amount of
 compute, since a re-rolled epidemic costs more; that is the accepted cost of the unit.
 
 ### 6.1 Scope, selection and replacement
@@ -946,11 +958,17 @@ alters the trajectory of every seeded steady-state run that exists, so it wants 
 Until then this paragraph is what makes the sheet honest about the difference.
 
 **Patient zero sweeps (§5.2) happen between events.** The first follows the scoring of the starting
-population. The rest are evenly spaced along whatever sizes the run: along the evaluation budget
-when `max_evaluations` is set, and along `num_mating_events` otherwise, so two sweeps fall at the
-start and at the halfway point either way. Spaced along a budget, a sweep never falls near its end.
-A sweep costs `network_size × population_size` evaluations plus the rescore, so a config whose
-sweeps alone would consume the whole budget draws a warning. The rescore under the chosen node is
+population (under a fresh node per epidemic) and precedes the log's row 0, so every logged row is
+scored under a chosen node unless the run ends before its first sweep; a sweep that falls due at a
+logged event likewise runs before that row.
+The rest are evenly spaced along whatever sizes the run: along the evaluation budget when
+`max_evaluations` is set, and along `num_mating_events` otherwise, so two sweeps fall at the start
+and at the halfway point either way. A sweep costs `(network_size + 1) × population_size`
+evaluations, the population under every node and then under the chosen one, and one that would
+take the count past `max_evaluations` is not run: the run ends before it, as it does before a
+mating event that would pass it. Every event costs the same, so this is known at load, and a config
+whose runs all end at a sweep, either before one or with too little of the budget left for a mating
+event after the last, draws a warning naming `patient_zero`. The rescore under the chosen node is
 the one place steady-state rescores individuals it did not just breed.
 
 **Logging cadence:** the starting population as iteration 0, then one row per `population_size`
@@ -980,14 +998,18 @@ Every run produces two things: a **convergence log** and a **best individual**.
 a weighted edge list, and its fitness.
 
 **The evaluation count and the patient zero travel with the output.** A run reports how many
-evaluations it spent (§6), in the log and with the result. A run whose patient zero is pinned or
-swept has exactly one when it ends, and that node is written with the best individual; a run that
-draws a fresh node per epidemic records none.
+evaluations it spent (§6), in the log and with the result. A run whose patient zero is pinned, taken
+from its input file or swept has exactly one when it ends, and that node is written with the best
+individual; a run that draws a fresh node per epidemic records none. A swept run's result also lists
+every sweep it made, in order: the mating events and the evaluations before it, and the node it
+chose, numbered like the best individual's edges. Only the last of those nodes reaches the output
+file.
 
 **The output file is the hand-off between stages.** A later run names the file as its base graph
-and starts under the file's patient zero. Its own `patient_zero_updates` decides whether that node
-is replaced: `0` keeps it. A config that pins a different `patient_zero` from the file's is
-refused. What is handed on is the best of the **final population**, not the best the run ever saw.
+and starts under the file's patient zero when its config says `patient_zero = "from_file"`.
+Any other form sets that node aside, and a pin naming a different node is honoured with a load
+warning; a config that leaves `patient_zero` out beside a file carrying a node is refused, naming
+the choices. What is handed on is the best of the **final population**, not the best the run ever saw.
 Chaining runs, and pairing one stage's replicates with the next stage's, is the caller's business.
 
 Everything in the log is in **engine orientation** while inside the engine; the Python boundary
@@ -1053,8 +1075,9 @@ gene_length = 256
 type           = "epi_spread"
 infection_rate = 0.05
 num_epidemics  = 30           # epidemics averaged per evaluation
-# patient_zero = 0            optional; omit for a random node per epidemic
-# patient_zero_updates = 0    sweeps that optimise patient zero over the population (§5.2)
+# patient_zero = 0            a pin, in the base graph's numbering when one is set; or "random",
+#                             "from_file" or { sweeps = N }, steady-state only; omitted, random,
+#                             but refused beside an input file carrying a node (§5.2)
 # min_epidemic_length = 3     re-roll outbreaks shorter than this; 1 disables
 # max_epidemic_retries = 5    attempts before keeping whatever came out
 ```
@@ -1067,10 +1090,9 @@ invocation*, while the config describes the experiment.
 The SDA genome takes `num_states`, `max_resp_len` and `init_state` (default 0) — **not**
 `num_chars`, which is derived from the edge cap (§3.2).
 
-**One of the key names above is a proposal:** `patient_zero_updates`. Whoever implements it chooses
-its final name and corrects this section in the same pull request. `max_evaluations`,
-`zero_probability`, `seeded_sda`, `fill_or_clear_probability`, `seed_base_graph` and the four
-necrotic bounds are settled.
+**`patient_zero` is one key with four forms** (§5.2): a node index, `"random"`, `"from_file"`, or
+the inline table `{ sweeps = N }`. Any other string, a negative number, a table with any key but
+`sweeps`, or a count below 1 is refused when the config is parsed, naming the forms.
 
 The three SIR objectives share their parameters; only `epi_prof_match` adds a target. Flatten the
 shared block rather than triplicating it, so the TOML stays flat and the Rust stays DRY.
@@ -1079,7 +1101,7 @@ shared block rather than triplicating it, so the TOML stays flat and the Rust st
 validation: missing fields, wrong types, unknown keys. **One exception:**
 `[fitness]`'s variants `#[serde(flatten)]` their shared SIR block, and `deny_unknown_fields` cannot
 fire through a flatten, so a misspelled key there is silently ignored rather than rejected. `seed` and
-a misplaced `target_profile` are caught by name; nothing else in that block is. A second construction path from Python
+`patient_zero_updates`, neither of them a key, and a misplaced `target_profile` are caught by name; nothing else in that block is. A second construction path from Python
 (§8) bypasses serde entirely, so unless validation is an explicit `Config::validate` that **both
 front ends call**, the Python path silently accepts configurations the TOML path rejects. That is
 the worse direction, because Python is the path users actually take.
@@ -1105,7 +1127,14 @@ named exception:
 - `max_evaluations >= population_size`, since the starting population is scored before any
   breeding; and a config gives exactly one of `max_evaluations` and the strategy's own count (§6)
 - `seeded_sda`, when non-empty, names an existing file, SDA only (§6)
-- `patient_zero < network_size` when pinned — a node index that isn't in the network
+- a pinned `patient_zero` is a node of the network (§5.2): `< network_size` here for an SDA config
+  with no `seeded_sda`; beside a base graph or saved SDA, in that file's numbering, checked when it
+  is loaded; and for an edge-edit run given no base graph, `< network_size` when the run starts,
+  since a setter can supply one until then
+- `patient_zero = "from_file"` is rejected for an SDA config with no `seeded_sda`, which has no file
+  to take a node from
+- `patient_zero = { sweeps = N }` is rejected for a generational config, naming the key and the
+  evolver, since sweeps fall between steady-state mating events (§6.3)
 - `0.0 <= crossover_rate <= 1.0`, `0.0 <= mutation_rate <= 1.0`, `0.0 <= infection_rate <= 1.0` —
   they are probabilities
 - `num_epidemics >= 1`
@@ -1117,8 +1146,9 @@ named exception:
   only (§4), probabilities like the others above
 - `0.0 <= zero_probability <= 1.0` when set, SDA only (§3.2)
 - the necrotic bounds are rejected for any genome but SDA (§5.5)
-- a warning, not an error: patient zero sweeps that would by themselves consume the whole of
-  `max_evaluations` (§6.3)
+- a warning, not an error: a steady-state config under `max_evaluations` whose runs all end at a
+  patient zero sweep, before one that would pass the budget or with too little of it left for a
+  mating event after the last (§6.3)
 - base-graph and reference-set file loaders (§5.4, §8): self-loops, out-of-range or malformed
   edges, and a weight above `max_edge_multiplicity` are rejected before anything is built, the same
   eager-and-named-field shape as everything else in this list
@@ -1226,7 +1256,8 @@ replicate runs without stale results from the previous one hanging off it.
 ### 8.1 Replicate runs
 
 Research use is `n` runs at identical parameters, so run count is a user parameter and `run`
-returns a **list** of results, one per replicate.
+returns a **list** of results, one per replicate. Each replicate makes its own patient zero sweeps
+(§6.3), so each result carries its own sweep record and the node it ended under (§6.4).
 
 **Seeding: one master seed, not `n` of them.** The master seed seeds a generator whose output
 stream *is* the per-run seed list — run `i` takes draw `i`. One parameter, fully reproducible, and
