@@ -73,6 +73,9 @@ pub struct SteadyStateContext {
     pub max_evaluations: Option<usize>,
     /// Which members of the scope a mating event's children overwrite.
     pub replacement: Replacement,
+    /// Mating events between log rows, at least 1. Row 0 is the starting
+    /// population, and a run ending between rows logs a closing one.
+    pub log_interval: usize,
     /// How many times the run re-chooses patient zero over the population,
     /// evenly spaced from the start: `2` is the start and the halfway point.
     /// Spaced along `max_evaluations` when it is set, and along

@@ -145,6 +145,8 @@ num_epidemics  = 30
 #                             # fitness evaluations, which the run never exceeds
 # replacement       = { type = "worst" }   # the default; keeps the scope's best
 # replacement       = { type = "random" }  # uniform; the scope's best can be overwritten
+# log_interval      = 500     # mating events between log rows; omitted,
+#                             # population_size. Steady-state only
 #
 # [scope]
 # # Steady-state needs at least 4 — two parents and the two they replace must

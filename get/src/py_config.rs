@@ -231,7 +231,7 @@ pub enum PyEvolutionConfig {
         /// Budget in fitness evaluations; the run never exceeds it.
         max_evaluations: Option<usize>,
     },
-    #[pyo3(constructor = (num_mating_events = None, replacement = None, *, max_evaluations = None))]
+    #[pyo3(constructor = (num_mating_events = None, replacement = None, *, max_evaluations = None, log_interval = None))]
     SteadyState {
         /// Mating events to run; exactly one of this and `max_evaluations`.
         num_mating_events: Option<usize>,
@@ -240,6 +240,8 @@ pub enum PyEvolutionConfig {
         replacement: Option<PyReplacementConfig>,
         /// Budget in fitness evaluations; the run never exceeds it.
         max_evaluations: Option<usize>,
+        /// Mating events between log rows; `None` means `population_size`.
+        log_interval: Option<usize>,
     },
     // ADD A STRATEGY STEP 6 — the Python-side variant, if the strategy should be
     // selectable from Python, plus its arm in `to_toml_value` below writing
@@ -588,6 +590,7 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "max_mutations" => Some("config.max_mutations"),
         "elite_count" => Some("config.evolution.elite_count"),
         "max_evaluations" => Some("config.evolution.max_evaluations"),
+        "log_interval" => Some("config.evolution.log_interval"),
         "tournament_size" => Some("config.selection.tournament_size"),
         "size" => Some("config.scope.size"),
         "operation_weights" => Some("config.genome.operation_weights"),
@@ -768,6 +771,7 @@ impl PyEvolutionConfig {
                 num_mating_events,
                 replacement,
                 max_evaluations,
+                log_interval,
             } => {
                 table.insert(
                     "type".to_string(),
@@ -783,6 +787,12 @@ impl PyEvolutionConfig {
                 // than this recording a choice the caller never made.
                 if let Some(replacement) = replacement {
                     table.insert("replacement".to_string(), replacement.to_toml_value()?);
+                }
+                if let Some(log_interval) = log_interval {
+                    table.insert(
+                        "log_interval".to_string(),
+                        integer("log_interval", *log_interval)?,
+                    );
                 }
             } // ADD A STRATEGY STEP 6 — the matching arm for your variant:
               //
@@ -1353,6 +1363,7 @@ mod tests {
             num_mating_events: None,
             max_evaluations: Some(100_000),
             replacement: Some(PyReplacementConfig::Worst {}),
+            log_interval: Some(500),
         };
         config.genome = PyGenomeConfig::Sda {
             num_states: 12,
@@ -1390,9 +1401,11 @@ mod tests {
                 num_mating_events,
                 max_evaluations,
                 replacement,
+                log_interval,
             } => {
                 assert_eq!(num_mating_events, None);
                 assert_eq!(max_evaluations, Some(100_000));
+                assert_eq!(log_interval, Some(500));
                 // Named explicitly by the fixture, so this checks the mirror
                 // renders it rather than that the default filled it in.
                 match replacement {

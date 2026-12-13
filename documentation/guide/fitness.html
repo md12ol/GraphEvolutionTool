@@ -434,8 +434,9 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
 
 <p>
   One row per logged iteration: every generation for
-  <a href="variation.html#generational">generational</a>, every <code>population_size</code> events
-  for <a href="variation.html#steady-state">steady-state</a>. Both log the starting population as
+  <a href="variation.html#generational">generational</a>, every <code>log_interval</code> mating
+  events for <a href="variation.html#steady-state">steady-state</a>, <code>population_size</code>
+  unless the config sets it. Both log the starting population as
   iteration 0, so the two share an axis; a steady-state run with patient zero sweeps logs it after
   the opening sweep has rescored it.
 </p>

@@ -305,11 +305,12 @@ the two evolution strategies cannot drift apart on what a mutation means.</figca
 </div>
 
 <p>
-  <b>Logging cadence:</b> the starting population as iteration 0, then one row per
-  <code>population_size</code> events, a "generation equivalent", and a closing row when the run
-  ends between two of them, so the last row always carries the final evaluation count and
-  <code>history.len() == num_mating_events.div_ceil(population_size) + 1</code> for a run that is not
-  stopped early by <code>max_evaluations</code>. Logging every event would give a 100,000-row history.
+  <b>Logging cadence:</b> the starting population as iteration 0, then one row every
+  <code>[evolution] log_interval</code> events, <code>population_size</code> when it is unset (a
+  "generation equivalent"), and a closing row when the run ends between two of them, whether
+  <code>num_mating_events</code> or <code>max_evaluations</code> stopped it. So the last row always
+  carries the final evaluation count, and a run of <code>n</code> events logs
+  <code>n.div_ceil(log_interval) + 1</code> rows. Logging every event would give a 100,000-row history.
   A patient zero sweep that falls due on a logged event runs before that row, so with sweeps on,
   iteration 0 is the starting population as the opening sweep rescored it, and its evaluation count
   includes that sweep.

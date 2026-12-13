@@ -122,7 +122,8 @@
 population and logs a row.
 <a href="variation.html#steady-state">Steady-state</a> runs the same stages in the same order, but
 one mating event expresses and scores only the two new children, and logs once every
-<code>population_size</code> events rather than every iteration.
+<code>log_interval</code> events, <code>population_size</code> by default, rather than every
+iteration.
 <b>*</b> marks a stage you choose rather than one that is fixed: the genome you express, the
 objective you score against, the loop's shape, and each of scope, selection, replacement, crossover
 and mutation. Every one is set from the config and has an

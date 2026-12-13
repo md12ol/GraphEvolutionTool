@@ -255,7 +255,15 @@ class EvolutionConfig:
 
         One event touches one scope, not the whole population.
         """
-        def __init__(self, num_mating_events: int | None=None, replacement: ReplacementConfig | None=None, *, max_evaluations: int | None=None) -> None:
+        def __init__(self, num_mating_events: int | None=None, replacement: ReplacementConfig | None=None, *, max_evaluations: int | None=None, log_interval: int | None=None) -> None:
+            ...
+        @property
+        def log_interval(self) -> int | None:
+            """Mating events between log rows, at least 1; `None` means `population_size`.
+
+            Row 0 is always the starting population, and a run ending between two
+            rows logs a closing one.
+            """
             ...
         @property
         def max_evaluations(self) -> int | None:
