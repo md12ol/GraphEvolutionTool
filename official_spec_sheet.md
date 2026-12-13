@@ -58,21 +58,18 @@ its own `max_edge_multiplicity`; `1` makes it a simple unweighted graph.
 |---|---|
 | `set_edge` **clamps** to the cap rather than rejecting | Feeding a cap-5 result into a cap-1 run silently collapses every weight to 1 (§8, base graph) |
 | Self-loops and out-of-range vertices are **silently ignored** by `set_edge` and `weight` | Genome expression does not rely on this: every edge-edit operation checks its own vertices before it edits, and SDA expression names only pairs inside the graph |
-| `degree` counts **distinct neighbours**, not edge copies | On a multigraph the two differ, and the edit operations pick neighbours rather than copies |
-| `get_neighbour_at_index` wraps modulo the degree | Lets an arbitrary 32-bit neighbour index always name a real neighbour. `None` only for an isolated or invalid node |
+| `neighbour_count` counts **distinct neighbours**, not edge copies | On a multigraph the two differ, and the edit operations pick neighbours rather than copies |
+| `get_neighbour_at_index` wraps modulo the neighbour count | Lets an arbitrary 32-bit neighbour index always name a real neighbour. `None` only for an isolated or invalid node |
 | `get_edge_list` returns each edge once, `u < v`, row-major | The shape the Python `run` returns. SDA expression writes in a different order, along diagonals (§3.2) |
 
 `add_edge` adds one parallel edge, saturating at the cap, and reports whether the multiplicity
 actually changed. `remove_edge` removes one copy.
 
-**Undirected is a decision, and it is scheduled to change.** A directed mode is wanted and sequenced
-for 1.0, so the symmetry above describes what exists rather than what is intended permanently. The
-shape agreed: the edge-editing operations act on edges running from the first node to the second,
-decided per operation; a flag inside `Graph` is preferred if it is sufficient, and a second graph
-type is the fallback. The epidemic logic, the edit operations and the config all change together,
-because a directed graph scored by a symmetric simulation is a silently wrong run rather than a
-compile error. This section is amended again when that lands; until then every clause above holds
-as written.
+**Undirected is a decision.** `set_edge` writes both `adjacency[u][v]` and `adjacency[v][u]`, so
+every graph is symmetric and a network with asymmetric transmission cannot be expressed. The
+epidemic logic and the edit operations both assume it, so neither can change without the other: a
+directed graph scored by a symmetric simulation would be a silently wrong run rather than a compile
+error.
 
 ---
 
@@ -224,29 +221,25 @@ A future genome's crossover must state which of these two shapes it follows, or 
 Each genome offers **one** crossover operator today, and both offer the *same* one: two-point, over
 genes for edge-edit and over states for SDA (§3).
 
-**Operator selection is built, and it is deliberately asymmetric: crossover is shared, mutation is
-per genome.**
+**Operator selection is built, and it is asymmetric: crossover is shared, mutation is per genome.**
 
-- **Crossover moves onto the genome's context, exactly as mutation is, scheduled for 1.0.** Each
-  genome's context carries the operator, `EdgeEditContext` and `SdaContext` alike,
-  `EdgeEditGenome::crossover` and `SdaGenome::crossover` each match on it and delegate to an
-  inherent method, and the engine-level enum and its `recombine` dispatch point go. A
-  representation offers the operators it can express and config validation refuses an invalid
-  pairing. `crossover_rate` stays engine-level, because the rate is an engine property even when
-  the operator is not.
+- **One `Crossover` enum for every genome.** It is chosen once per run under `[crossover]`,
+  `two_point` when omitted, and `Crossover::recombine` hands each pair to `Genome::crossover`, which
+  is what two-point means for every representation. `Config::validate_crossover` pairs the operator
+  with the selected genome, so an operator a representation cannot honour is refused at load; with
+  one operator there is nothing to refuse. `crossover_rate` is engine-level as well.
 
-  **Why per genome.** An engine-level operator needs a method on the `Genome` trait and an
-  implementation in every representation, and `Genome` is documented, committed public API, so every
-  new operator would be a semver-breaking change for third-party implementors while forcing every
-  representation to implement operators that may be meaningless for it. Per-genome, an operator is
-  purely additive inside one representation. The cost accepted is that a shared `TwoPoint` is the
-  same logic named twice, which mutation already pays.
+  **What sharing costs.** A second operator needs a second method on the `Genome` trait and an
+  implementation in every representation, and `Genome` is documented public API, so each new
+  crossover operator is a breaking change for third-party implementors and obliges every
+  representation to implement an operator that may be meaningless for it.
 - **One mutation enum *per genome*.** Their mutations share no shape at all: edge-edit rerolls a
   gene, SDA redraws `init_char` or a transition. A shared `MutationConfig` would therefore carry
   variants that are dead for one genome from its first release, and a config would accept them.
 
-**Adding an operator follows `Selection`, once per genome**: one new variant plus one match arm,
-mapping onto a `config.toml` field, for crossover and mutation alike.
+**Adding a mutation operator follows `Selection`, once per genome**: one new variant plus one match
+arm, mapping onto a `config.toml` field. Adding a crossover operator also needs the `Genome` method
+above.
 
 **Mutation is two independent rolls, both owned by the engine, never by the genome:**
 
@@ -720,14 +713,14 @@ silently compute a different quantity than the reference statistics were compute
 objective is the first place in the sheet where an objective constrains the graph configuration
 rather than accepting whatever `Graph` produces.
 
-**The reference set arrives through a Python setter, `set_fitness_targets(...)`, not the config.**
-Same pattern as `set_base_graph` (§8): the config names the objective, the setter carries the bulk
-graph data. A reference set is hundreds of graphs and tens of thousands of numbers — inline TOML was
-considered and rejected, since `target_profile` (§7) is already close to the readable limit at ten
-numbers, four orders of magnitude short of this; a file-path config field was also rejected, since
-it would move validation out of serde at `run` time instead of parse time, precisely what §7 exists
-to prevent. Nothing user-supplied is deserialized either way, so §7's "serde *is* the validation"
-still holds.
+**The reference set arrives as a folder of edge files, named by the config's `reference_folder`.**
+The config names the objective and the folder; the graphs stay on disk until the objective is
+built. A reference set is hundreds of graphs and tens of thousands of numbers, so it is not inline
+TOML: `target_profile` (§7) is already close to the readable limit at ten numbers, four orders of
+magnitude short of this. `Config::validate` checks only that the name is not blank; an unreadable
+folder, an empty one or a file that does not parse is reported when the run starts, which makes
+`reference_folder` the one named exception to §7's check-at-load rule. Nothing user-supplied is
+deserialized, so §7's "serde *is* the validation" still holds.
 
 **Reference graphs, and any base graph supplied for edge-edit seeding, may use a caller's own node
 indexing.** Each graph's lowest node index, declared by its edge file or passed to the in-memory
@@ -844,7 +837,7 @@ match arm to extend:
 |---|---|---|
 | `Scope` | which individuals may this event touch at all? | `Global` · `RandomSubset { size }` |
 | `Selection` | which of them become parents? | `Best` · `Tournament { tournament_size }` |
-| `Replacement` | which of them do the children overwrite? | `Worst` |
+| `Replacement` | which of them do the children overwrite? | `Worst` · `Random` |
 
 Every combination is legal; there is deliberately no scheme-by-strategy rejection table. The two
 shipped strategies are two points in that space:
@@ -950,8 +943,8 @@ protecting the scope's top N would guarantee nothing under `Scope::RandomSubset`
   replaceable members in the worst-case draw. Without it the redraw can fail to terminate. §7 states
   the same rule where it lists validation.
 
-`PyRunResult::best_fitness` stays the best of the **final population**, which is correct again once
-elitism restores the guarantee that the best cannot be discarded.
+`PyRunResult::best_fitness` is the best of the **final population**; with elitism shielding the top
+N, the best cannot be discarded, so it is the best the run found.
 - **Diversity-preserving.** A globally poor individual survives until it happens to be drawn.
 - **Cheap** — `O(k log k)` per event rather than an `O(population)` scan for the global worst,
   which matters at 100,000 events. Choosing `Scope::Global` here is legal and gives that cost back.
@@ -971,8 +964,8 @@ Scoring is incremental: only the two new children are evaluated per event, in on
 and cheap for a native objective; for a Python-backed one it means one FFI hop per *event*
 instead of per generation, which makes steady-state a poor fit for Python fitness.
 
-**An individual that is not replaced keeps the fitness it was born with, and that is intended for
-now.** It is the opposite of what §6.2 argues for. §6.2 rescores elites every generation on the
+**An individual that is not replaced keeps the fitness it was born with.**
+It is the opposite of what §6.2 argues for. §6.2 rescores elites every generation on the
 grounds that the new number is a fresh sample of the same individual and that freezing the old one
 lets a lucky draw persist; here nothing but the two new children is ever rescored, so a score can
 stand for thousands
@@ -981,13 +974,9 @@ individual both likelier to be selected and less likely to be replaced. The exce
 individual (§5.5), which was never measured: its score follows the worst living score, and no
 objective is called to move it.
 
-The reason it stands is cost, and it is the same reason this strategy draws a scope at all: rescoring
-per event is the `O(population)` work that scope-local replacement exists to avoid, and against a
-Python-backed objective it is one FFI hop per individual per event. **Both owners want both
-strategies to rescore**, in the narrow form — rescore the parents the event selected, two more
-evaluations rather than `O(population)` — and that change is deliberately not in this release: it
-alters the trajectory of every seeded steady-state run that exists, so it wants a version boundary.
-Until then this paragraph is what makes the sheet honest about the difference.
+The reason is cost, and it is the same reason this strategy draws a scope at all: rescoring per
+event is the `O(population)` work that scope-local replacement exists to avoid, and against a
+Python-backed objective it is one FFI hop per individual per event.
 
 **Patient zero sweeps (§5.2) happen between events.** The first follows the scoring of the starting
 population (under a fresh node per epidemic) and precedes the log's row 0, so every logged row is
@@ -1088,6 +1077,10 @@ num_generations = 500
 elite_count     = 1
 # max_evaluations = 100000    a budget in fitness evaluations; a run never exceeds it (§6)
 
+[scope]                       # global | random_subset
+type = "global"
+# size = 6                    random_subset only; distinct members per event (§6.1)
+
 [selection]                   # tournament
 type            = "tournament"
 tournament_size = 5
@@ -1149,6 +1142,8 @@ named exception:
 
 - `init_state < num_states`
 - `1 <= max_edge_multiplicity <= 255`
+- `1 <= [scope] size <= population_size` for `random_subset`, under either strategy: a scope of
+  nobody has no parents to draw, and distinct individuals cannot be drawn from fewer
 - `[scope] size >= 4` **for steady-state only**, because a steady-state event needs two parents
   and the two individuals they replace to be distinct. `tournament_size` has no floor beyond 1,
   and a tournament may legitimately exceed the population because it samples with replacement.
@@ -1216,9 +1211,7 @@ registered (§8).
 A pyo3 extension module (`abi3-py38`). The user fills typed configuration objects in Python and
 passes them to an evolver. A hand-written TOML file is the other way in.
 
-**How the user obtains it: `pip install`, from PyPI.** Four points, all binding:
-
-- **Pip installability is first-release scope**, not a later convenience.
+**How the user obtains it: `pip install`, from PyPI.** Three points, all binding:
 - **Wheels are built for the three platforms**, not source-only. Requiring a Rust toolchain to
   install contradicts the promise this section opens with.
 - **Built with maturin**, as an `abi3-py38` wheel — the ABI tag this section already names, so one
@@ -1380,8 +1373,8 @@ Two further constraints make parallel replicates correct rather than merely fast
 2. **Results are collected in run order**, never completion order, or the same master seed yields
    differently ordered output on different machines.
 
-Runtime configuration that cannot live in a config file is selected by config and delivered
-through setters before `run`:
+Runtime configuration beyond scalar settings is selected by config and arrives in one of three
+ways: through a setter before `run`, as an inline config value, or as files a config field names:
 
 - **A Python fitness callable, with its direction.** Config says `type = "python"`; the callable
   and its `Direction` are registered together, since nothing can infer whether the user's function
@@ -1425,8 +1418,9 @@ through setters before `run`:
   representations **stack with no new data format**: evolve a topology with SDA, then refine it
   with edge-edit. The output file carries the run's patient zero, when it has one, and both
   evaluation counts beside the edges, and the next stage reads them as §6.4 describes.
-- **The reference set for §5.4's structural-distance objective**, `set_fitness_targets(...)`. Same
-  reasoning as the base graph: bulk graph data, not a config value.
+- **The reference set for §5.4's structural-distance objective**, a folder of edge files named by
+  `reference_folder`. Bulk graph data like the base graph, so the config carries the folder's name
+  rather than the graphs, and no setter is involved (§5.4).
 
 Two structural rules keep the parallelism real: expression happens in parallel *before* any Python
 is called — never call Python from inside a rayon closure — and the long Rust portion releases the
@@ -1455,13 +1449,13 @@ randomly drawn gene fields and must be no-ops when their preconditions fail, so 
 `set_edge` fallible would turn that into an error path in all nine. Permissiveness that is right for
 engine-generated indices is wrong for caller-supplied data at the boundary.
 
-**A base graph or a reference set (§5.4) may also arrive from a file, not just a setter call.**
+**A base graph may arrive from a file as well as from a setter call, and a reference set (§5.4)
+arrives only as files.**
 One edge per line, `start,end,weight`, comma-delimited, any line ending; a **bulk reference set is
 one such file per graph in a folder**, read in a fixed and reported order. An edge file declares its
 own lowest node index (§5.4). A caller whose own data is not 0-indexed does not have to renumber it
 by hand — every index shifts to 0 once on the way in, and only the run's evolved output graph shifts
-back on the way out (§5.4, §6), though which numbering it shifts back into is one of the two questions
-§5.4 leaves open. Validated
+back on the way out (§5.4, §6), into the base graph's numbering (§5.4). Validated
 eagerly, whole-file, before anything is built — the same shape as checks 1–3 above: a self-loop
 (`start == end`) or a malformed row is rejected outright, an out-of-range or over-cap edge is
 rejected outright and names the offending line, a repeated edge (canonicalized as
@@ -1492,16 +1486,15 @@ Three consequences, all deliberate:
 - **GET writes the format it reads.** The run output of §6.4 is a loadable edge file, so a run's
   winner is meant to go straight back in as the next run's base graph. `GraphEvolver` has
   `set_base_graph` and `set_base_graph_from_file`, and the config's `base_graph` key names one for
-  the TOML and the CLI. The setter remains the route for a file numbered from anything but the
-  declared lowest index. The file declares its own lowest node index, so a written file records it
+  the TOML and the CLI. The file declares its own lowest node index, so a written file records it
   and a file without the header is an error.
 
 ---
 
-## 9. Open decisions — none
+## 9. Open decisions
 
-**None.** Every design question raised while writing this sheet is settled. What remains is
-implementation, and the sequencing for that lives in a separate document.
+The open design questions are the open issues labelled `needs-ruling` on GitHub, in
+`md12ol/GraphEvolutionTool`. A ruling on one that changes the design is written into this sheet.
 
 Where this sheet and the code disagree,
 **this sheet is the intent** — that is the one place the usual "the repo wins" rule is inverted,
