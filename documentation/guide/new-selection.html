@@ -106,10 +106,10 @@ pressure = 1.8</code></pre>
 <table>
   <thead><tr><th>Step</th><th>Where</th><th>What</th></tr></thead>
   <tbody>
-    <tr><td>1</td><td><code>get/src/evolver/common.rs:76</code></td>
+    <tr><td>1</td><td><code>get/src/evolver/common.rs:80</code></td>
         <td>A variant on <code>enum Selection</code>, carrying any parameters the scheme reads out
             of the config.</td></tr>
-    <tr><td>2</td><td><code>get/src/evolver/common.rs:160</code></td>
+    <tr><td>2</td><td><code>get/src/evolver/common.rs:184</code></td>
         <td>The arm in <code>Selection::pick</code> that actually chooses parents.</td></tr>
     <tr><td>3</td><td><code>get/src/config.rs:121</code></td>
         <td>The mirrored variant on <code>enum SelectionConfig</code>. This is the one whose name
@@ -133,10 +133,10 @@ pressure = 1.8</code></pre>
   it:
 </p>
 
-<pre><code class="language-rust">// step 1: evolver/common.rs:76
+<pre><code class="language-rust">// step 1: evolver/common.rs:80
 Roulette { pressure: f64 },
 
-// step 2: evolver/common.rs:160
+// step 2: evolver/common.rs:184
 Selection::Roulette { pressure } =&gt; {
     let mut parents = Vec::with_capacity(count);
     for _ in 0..count {
@@ -150,9 +150,11 @@ Selection::Roulette { pressure } =&gt; {
   <ul>
     <li><b>Pick only from <code>scope</code>.</b> Returning a population index that is not in the
         scope silently ignores the <code>[scope]</code> section the user configured.</li>
-    <li><b>Compare through <code>rank</code>.</b> It orders better-first with ties broken by lower
-        index, which is what keeps a run reproducible when two individuals score identically.
-        Comparing the raw <code>f64</code> yourself reintroduces the tie.</li>
+    <li><b>Compare through <code>rank</code> or <code>ranked</code>.</b> They order better-first by
+        fitness alone and leave a tie in the order it was drawn, which is random, so no index wins
+        every tie. Never break a tie by index yourself: the same low slots would then win every tie.
+        <code>ranked</code> sorts a scope stably, which is how <code>best</code> and the
+        <code>worst</code> replacement read one ranking per event.</li>
     <li><b>Take every random value from <code>rng</code>.</b> Any other source of randomness breaks
         seeded reproducibility, and it breaks it in the way that is hardest to notice: the run still
         works, it just cannot be repeated.</li>

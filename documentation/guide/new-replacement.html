@@ -43,8 +43,11 @@
 
 <div class="callout">
   <p>
-    <b>A policy may consume randomness.</b> <code>worst</code> reads the scope's fitnesses and
-    nothing else; <code>random</code> draws from the run's seeded stream. Either is reproducible from
+    <b>A policy may consume randomness.</b> <code>worst</code> draws nothing of its own: it ranks
+    the scope through <code>ranked</code>, as <code>best</code> selection does, so a tie keeps the
+    random order the scope drew and the two read one ranking, which never makes a tied member both a
+    parent and one of the replaced. <code>random</code> draws from the run's seeded stream. Either is
+    reproducible from
     a seed, but adding or removing a drawing policy changes what every later draw in the run sees, so
     runs are only comparable against others using the same policy.
   </p>
@@ -80,7 +83,7 @@ replacement       = { type = "random" }   # or "worst", the default</code></pre>
 <table>
   <thead><tr><th>Step</th><th>Where</th><th>What</th></tr></thead>
   <tbody>
-    <tr><td>1</td><td><code>get/src/evolver/replacement.rs:15</code></td>
+    <tr><td>1</td><td><code>get/src/evolver/replacement.rs:16</code></td>
         <td>the variant, and any parameters it needs</td></tr>
     <tr><td>2</td><td><code>get/src/evolver/replacement.rs:61</code></td>
         <td>the arm naming who the children overwrite; the match is exhaustive</td></tr>
@@ -105,7 +108,7 @@ replacement       = { type = "random" }   # or "worst", the default</code></pre>
   the victims:
 </p>
 
-<pre><code class="language-rust">// step 1: evolver/replacement.rs:15
+<pre><code class="language-rust">// step 1: evolver/replacement.rs:16
 Tournament { size: usize },
 
 // step 2: evolver/replacement.rs:61

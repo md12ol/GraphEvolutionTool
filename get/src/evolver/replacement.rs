@@ -1,14 +1,15 @@
 //! Who a breeding event's children overwrite. Steady-state only — generational
 //! rebuilds its whole population and never asks.
 
-use super::common::rank;
+use super::common::ranked;
 use rand::Rng;
 
 /// Which members of a scope are replaced by the children bred within it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Replacement {
-    /// The scope's least fit members, worst first. Self-elitist: the scope's
-    /// best is never overwritten, whatever scheme chose the parents.
+    /// The scope's least fit members, worst first, ranked as `Selection` ranks
+    /// them. Self-elitist: the scope's best is never overwritten, whatever
+    /// scheme chose the parents.
     Worst,
     /// Distinct members of the scope, drawn uniformly.
     Random,
@@ -39,8 +40,7 @@ impl Replacement {
 
         match self {
             Replacement::Worst => {
-                let mut ranked = scope.to_vec();
-                ranked.sort_by(|&a, &b| rank(fitnesses, a, b));
+                let ranked = ranked(scope, fitnesses);
 
                 let mut victims = Vec::with_capacity(count);
                 for offset in 1..=count {
@@ -69,6 +69,8 @@ impl Replacement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::evolver::common::Selection;
+    use crate::evolver::scope::Scope;
     use rand::SeedableRng;
     use rand_chacha::ChaCha8Rng;
 
@@ -101,15 +103,33 @@ mod tests {
     }
 
     #[test]
-    fn ties_are_broken_by_lower_index_so_a_draw_is_reproducible() {
-        // Two individuals at 4.0: the higher index is the worse of the pair,
-        // matching the ordering selection uses everywhere else.
-        let fitnesses = [4.0, 4.0, 1.0];
-        let scope = [0, 1, 2];
+    fn a_tie_keeps_the_order_the_scope_drew_for_selection_and_replacement_alike() {
+        // Every member tied, so the scope's drawn order is the whole ranking.
+        let fitnesses = [3.0; 6];
+        let mut rng = rng();
+        let mut scope = Vec::new();
+        let mut the_lowest_index_was_replaced = false;
 
-        assert_eq!(
-            Replacement::Worst.pick(&scope, &fitnesses, 1, &mut rng()),
-            vec![1]
+        for _ in 0..50 {
+            Scope::RandomSubset { size: 4 }.draw_into(6, &mut scope, &mut rng);
+            let parents = Selection::Best.pick(&scope, &fitnesses, 2, &mut rng);
+            let replaced = Replacement::Worst.pick(&scope, &fitnesses, 2, &mut rng);
+
+            assert_eq!(parents, [scope[0], scope[1]], "scope {scope:?}");
+            assert_eq!(replaced, [scope[3], scope[2]], "scope {scope:?}");
+            for parent in &parents {
+                assert!(
+                    !replaced.contains(parent),
+                    "{parent} is both a parent and replaced",
+                );
+            }
+            if replaced.contains(scope.iter().min().unwrap()) {
+                the_lowest_index_was_replaced = true;
+            }
+        }
+        assert!(
+            the_lowest_index_was_replaced,
+            "the lowest index won every tie"
         );
     }
 

@@ -179,9 +179,13 @@ the two evolution strategies cannot drift apart on what a mutation means.</figca
 <p>
   Each axis owns its own parameters and neither reads the other:
   <code>size</code> belongs to <code>[scope]</code>, <code>tournament_size</code> to
-  <code>[selection]</code>. Ordering is by fitness with ties broken by <b>lower index</b>, so an
-  event's outcome depends only on which indices were drawn, not on the order the generator produced
-  them. Arity is fixed at <b>2 parents, 2 children, 2 replaced</b>.
+  <code>[selection]</code>. Ordering is by fitness, and a <b>tie breaks at random</b>: a lower index
+  carries no advantage. The scope comes back in a random order and the ranking keeps that order among
+  tied members, so <code>best</code> and <code>worst</code> read one ranking per event and a tie never
+  makes a member both a parent and one of the replaced; a <code>tournament</code> pick keeps the first
+  drawn of its tied entrants. The order is drawn from the run's seeded generator, so a seeded run
+  still repeats exactly. The elites a generation carries forward and the reported best still break a
+  tie by lower index. Arity is fixed at <b>2 parents, 2 children, 2 replaced</b>.
 </p>
 
 <div class="note">

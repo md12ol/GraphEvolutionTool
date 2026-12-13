@@ -297,7 +297,9 @@ class ScopeConfig:
     """The slice of the population one breeding event draws from."""
 
     class Global(ScopeConfig):
-        """Every individual is a candidate. Consumes no randomness."""
+        """Every individual is a candidate, shuffled from the run's seeded
+        generator each event, because the order is what breaks a fitness tie.
+        """
         def __init__(self) -> None:
             ...
 
@@ -317,16 +319,17 @@ class SelectionConfig:
     """Parent-selection strategy."""
 
     class Best(SelectionConfig):
-        """Takes the scope's fittest, in rank order.
+        """Takes the scope's fittest, in rank order, a tie in the random order
+        the scope drew.
 
-        Consumes no randomness — the scope did the drawing.
+        Consumes no randomness of its own: the scope did the drawing.
         """
         def __init__(self) -> None:
             ...
 
     class Tournament(SelectionConfig):
         """Draws `tournament_size` members of the scope with replacement and takes the
-        best, once per parent.
+        best, the first drawn of a tie, once per parent.
         """
         def __init__(self, tournament_size: int) -> None:
             ...

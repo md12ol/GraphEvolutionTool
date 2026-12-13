@@ -105,7 +105,8 @@
   <thead><tr><th><code>type</code></th><th>Key</th><th>What it does</th></tr></thead>
   <tbody>
     <tr><td><code>"global"</code></td><td>none</td>
-        <td>Every individual is a candidate. Consumes no randomness.</td></tr>
+        <td>Every individual is a candidate, shuffled from the run's seeded generator each event,
+            because the order is what breaks a fitness tie.</td></tr>
     <tr><td><code>"random_subset"</code></td><td><code>size</code></td>
         <td><code>size</code> distinct individuals, drawn uniformly without replacement. At least 1
             and at most <code>population_size</code>, and <b>at least 4 under steady-state</b>,
@@ -131,11 +132,11 @@
   <thead><tr><th><code>type</code></th><th>Key</th><th>What it does</th></tr></thead>
   <tbody>
     <tr><td><code>"best"</code></td><td>none</td>
-        <td>Takes the scope's fittest, in rank order. Consumes no randomness; the scope did the
-            drawing.</td></tr>
+        <td>Takes the scope's fittest, in rank order, a tie in the random order the scope drew.
+            Consumes no randomness of its own; the scope did the drawing.</td></tr>
     <tr><td><code>"tournament"</code></td><td><code>tournament_size</code></td>
         <td>Draws <code>tournament_size</code> members of the scope <b>with</b> replacement and takes
-            the best, once per parent. At least 1.</td></tr>
+            the best, the first drawn of a tie, once per parent. At least 1.</td></tr>
   </tbody>
 </table>
 </div>

@@ -754,7 +754,8 @@ mod tests {
     #[test]
     fn two_sweeps_choose_at_the_start_and_halfway_and_every_later_batch_uses_the_choice() {
         // Walk(20) is the first individual, so a sweep tries nodes 0..21 and
-        // costs 22 batches of 8.
+        // costs 22 batches of 8. A tie can replace it, so the seed is one
+        // where the first slot holds a Walk(20) again by the halfway sweep.
         let network_size = 21;
         let sweep = |iteration, evaluations, node| PatientZeroSweep {
             iteration,
@@ -800,7 +801,7 @@ mod tests {
                 batches: Mutex::new(Vec::new()),
             };
 
-            let outcome = evolver.run(&fitness, 11);
+            let outcome = evolver.run(&fitness, 4);
 
             let mut expected_batches = vec![usize::MAX];
             for (node, events_under_it) in plan {
@@ -1003,7 +1004,7 @@ mod tests {
         }
         assert_eq!(
             values,
-            vec![11, 10, 11, 11, 11, 11, 11, 10],
+            vec![11, 11, 10, 11, 11, 10, 10, 11],
             "final population"
         );
 
@@ -1016,10 +1017,10 @@ mod tests {
             vec![
                 (0, 21.0, 24.5),
                 (8, 20.0, 21.25),
-                (16, 19.0, 19.5),
-                (24, 16.0, 18.0),
-                (32, 12.0, 13.625),
-                (40, 11.0, 11.75)
+                (16, 18.0, 19.25),
+                (24, 16.0, 17.0),
+                (32, 12.0, 13.375),
+                (40, 11.0, 11.625)
             ],
             "history"
         );
