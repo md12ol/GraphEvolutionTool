@@ -142,9 +142,10 @@ whole population shares one pointer rather than a copy of the weights, and a blo
 anything else is rejected at load with a message naming the earlier relative reading. `0.0`
 disables an operation outright.
 
-**Crossover:** two-point, over genes. Draw two distinct cut points uniformly over the shared prefix
-and swap the segment between them — see the crossover contract below, shared with SDA (§3.2). A
-shared length under two genes has no interior segment and is left alone.
+**Crossover:** two-point, over genes. Draw two distinct cut points uniformly over the shared prefix,
+never the pair that spans all of it, and swap the segment between them, as the crossover contract
+below states for both genomes (§3.2). A shared length under two genes leaves no pair to draw and is
+left alone.
 
 **Printing and reading back.** `print` writes `EdgeEditGenome(<count> ops): [<gene> ...]`, each gene
 one space-separated token `op:a,b,i,j,increase,fill_or_clear`, the operation by name and the two
@@ -201,16 +202,17 @@ genome and to no other.
 
 **Crossover:** two-point over **states** — swap a contiguous band of states, transitions and
 responses together. Swapping state 0 also swaps `init_char`, since together they determine the
-automaton's first transition.
+automaton's first transition. Any band of states can cross, the last state included, except the band
+of every state.
 
 **Crossover contract, shared by both genomes.** Both genomes draw two distinct cut points
-uniformly over the shared prefix
-(`min(self.len(), other.len())`) and swap the segment between them element-wise — the sampling is
-identical, not merely similar. **The one place they still diverge is deliberate, not a bug:** at a
-shared length of 1, SDA always crosses — swapping state 0, and `init_char` with it — while edge-edit
-never crosses at all. SDA's state 0 carries `init_char`, which edge-edit's gene-level representation
-has no equivalent of, so SDA's crossover has one more thing it is allowed to disturb at the boundary.
-A future genome's crossover must state which of these two shapes it follows, or name a third.
+uniformly over the shared prefix (`min(self.len(), other.len())`), except the one pair
+`(0, shared length)` that spans all of it, and swap the segment between them element-wise; the
+sampling is identical, not merely similar. With both parents the same length, that pair would swap
+them whole and change nothing, so it is never drawn; every other band can cross, the last state or
+gene included, and each is equally likely. A shared length of 1 has no other pair, so neither genome
+crosses at all: SDA does not swap state 0 and `init_char` there, and edge-edit does not swap its one
+gene. A future genome's crossover must state whether it follows this contract, or name its own.
 
 ---
 
@@ -259,7 +261,9 @@ What "one mutation" *is* belongs to the representation:
   user-configurable (§7): `init_char_mutation_rate` (default `0.04`, matching previous work) picks
   `init_char` versus the rest, and `transition_vs_response_rate` (default `0.5`) then splits the
   remainder between a transition target and a response. Carried on `SdaContext`, not on the genome —
-  the same reasoning that keeps `init_state` off the genome (§3.2).
+  the same reasoning that keeps `init_state` off the genome (§3.2). An `init_char` redraw draws
+  uniformly from the characters other than the current one, so it always changes `init_char`; under
+  a binary alphabet (`max_edge_multiplicity = 1`) that is a flip.
 
 Both rates are config fields because an internal probability shaping a run defaults to
 user-editable, and a private constant needs justifying rather than the reverse.
@@ -444,15 +448,16 @@ transmitting. So an outbreak that infects nobody beyond patient zero has `length
 `length = 6`, `spread = 6`, and `profile = [1, 1, 1, 1, 1, 1, 0]`.
 
 **Short epidemics are re-rolled.** An outbreak that burns out in fewer than
-`min_epidemic_length` timesteps is discarded and re-simulated, up to `max_epidemic_retries` attempts;
+`min_epidemic_length` timesteps is discarded and re-simulated, up to `max_epidemic_retries` times
+after the first attempt, so one epidemic takes at most `max_epidemic_retries + 1` simulations;
 whatever the final attempt produces is kept regardless. Both are config fields, defaulting to
-`max_epidemic_retries = 5` and `min_epidemic_length = 3`.
+`max_epidemic_retries = 4` and `min_epidemic_length = 3`.
 
 ```
 attempts = 0
 repeat
     run = sir_sim(graph, params, rng);  attempts += 1
-until run.length >= min_epidemic_length or attempts >= max_epidemic_retries
+until run.length >= min_epidemic_length or attempts > max_epidemic_retries
 ```
 
 **Why it exists:** a fizzled outbreak carries no information about the graph. It reports that the
@@ -465,12 +470,12 @@ interchangeable with raising `num_epidemics`, and the two do different jobs. Thi
 deliberately, and is why both values are exposed rather than hardcoded.
 
 **Disabling it** is `min_epidemic_length = 1`: every epidemic has `length >= 1` under the
-convention above, so nothing is ever re-rolled. `max_epidemic_retries = 1` gives one attempt and is
-equivalent. Both must be at least 1 (§7).
+convention above, so nothing is ever re-rolled. `max_epidemic_retries = 0` gives one attempt and is
+equivalent. `min_epidemic_length` must be at least 1; `max_epidemic_retries` may be 0 (§7).
 
 **Seed epidemics by position, using the same scheme as replicate seeding (§8.1).** The batch seed
 seeds a generator whose output stream *is* the epidemic seed list, and epidemic `i` attempt `a`
-takes draw `i × max_epidemic_retries + a`. Not a second mechanism — the identical one, applied to a
+takes draw `i × (max_epidemic_retries + 1) + a`. Not a second mechanism: the identical one, applied to a
 different index, and it inherits §8.1's reasoning wholesale, including why the index must not be
 folded in with `xor`.
 
@@ -483,7 +488,7 @@ asking for 50 replicates leaves the first 30 unchanged.
 
 The property this preserves is worth stating precisely, because "the re-roll breaks CRN" is the
 easy misreading. **Every graph in the batch draws from an identical pool of dice** —
-`h(batch, i, 1) … h(batch, i, max_epidemic_retries)` are the same for all of them, and none is
+`h(batch, i, 0) … h(batch, i, max_epidemic_retries)` are the same for all of them, and none is
 graph-specific. What differs between graphs is only *which* of those common draws each one stops
 on, and that is what a retry **is**. The randomness is common; the stopping rule is
 outcome-dependent, deliberately.
@@ -851,8 +856,13 @@ Answering *who breeds* and *who dies* from a single draw would make one paramete
 tournament, a replacement pool and a distinctness guarantee simultaneously, and would leave a scheme
 with no tournament no way to say how large a pool it wanted.
 
-Ordering is by fitness, ties broken by **lower index**, so an event's outcome depends only on which
-indices were drawn and not on the order the RNG produced them.
+Ordering is by fitness, and **a tie breaks uniformly at random** among the tied members, for
+selection and replacement alike; a lower index carries no advantage. One event ranks its scope
+once, so `Best` and `Worst` read the same tie-break and a tie never makes one member both a parent
+and one of the replaced. A `Tournament` pick keeps whichever of its tied entrants was drawn first.
+The tie-break draws on the run's seeded generator, so a seeded run still repeats exactly. Outside an
+event, the elites a generation copies forward and the reported best still break a tie by lower
+index.
 
 **Each axis owns its own parameters.** `size` belongs to `[scope]`, `tournament_size` to
 `[selection]`, and neither reads the other. `elite_count` stays out of `Replacement`: "who survives
@@ -992,11 +1002,12 @@ whose runs all end at a sweep, either before one or with too little of the budge
 event after the last, draws a warning naming `patient_zero`. The rescore under the chosen node is
 the one place steady-state rescores individuals it did not just breed.
 
-**Logging cadence:** the starting population as iteration 0, then one row per `population_size`
-events — a "generation equivalent". A run whose last event falls between two rows, whether
-`max_evaluations` or `num_mating_events` stopped it, logs one closing row stamped with that event,
-so the last row always carries the result's evaluation count. So
-`history.len() == num_mating_events.div_ceil(population_size) + 1`.
+**Logging cadence:** the starting population as iteration 0, then one row every `log_interval`
+mating events; omitted, `log_interval` is `population_size`, a "generation equivalent". The interval
+counts events whether `num_mating_events` or `max_evaluations` sizes the run. A run whose last event
+falls between two rows, whether `max_evaluations` or `num_mating_events` stopped it, logs one
+closing row stamped with that event, so the last row always carries the result's evaluation count.
+So `history.len() == num_mating_events.div_ceil(log_interval) + 1`.
 Logging every event would give a 100,000-row history; the iteration-0 row is what makes a log
 self-contained, and without it a run shorter than one interval produced nothing at all.
 
@@ -1005,7 +1016,7 @@ self-contained, and without it a run shorter than one interval produced nothing 
 Every run produces two things: a **convergence log** and a **best individual**.
 
 **The log** — one row per logged iteration, which is every generation for generational and every
-`population_size` events for steady-state:
+`log_interval` mating events for steady-state (§6.3):
 
 | Column | |
 |---|---|
@@ -1014,6 +1025,7 @@ Every run produces two things: a **convergence log** and a **best individual**.
 | `mean_fitness` | population mean |
 | `std_dev` | **population** deviation (divides by `n` — these are all the individuals there are, not a sample, so a single individual has deviation zero) |
 | `ci_95` | 95% confidence interval half-width on the mean — see the caveat below |
+| `num_dead` | individuals in the population that the necrotic filter (§5.5) marks dead at that iteration; 0 in a run without the filter |
 
 **The best individual** — the most fit genome (via `Genome::print`), the network it expressed as
 a weighted edge list, and its fitness.
@@ -1076,6 +1088,7 @@ type            = "generational"
 num_generations = 500
 elite_count     = 1
 # max_evaluations = 100000    a budget in fitness evaluations; a run never exceeds it (§6)
+# log_interval = 500          steady_state only; events per log row; omitted, population_size (§6.3)
 
 [scope]                       # global | random_subset
 type = "global"
@@ -1108,7 +1121,7 @@ num_epidemics  = 30           # epidemics averaged per evaluation
 #                             "from_file" or { sweeps = N }, steady-state only; omitted, random,
 #                             but refused beside an input file carrying a node (§5.2)
 # min_epidemic_length = 3     re-roll outbreaks shorter than this; 1 disables
-# max_epidemic_retries = 5    attempts before keeping whatever came out
+# max_epidemic_retries = 4    re-runs of a short outbreak after the first; 0 disables
 ```
 
 **No seed appears in the config.** One master seed is supplied to the Python `run` call and
@@ -1157,6 +1170,8 @@ named exception:
 - `0.0 <= fill_or_clear_probability <= 1.0`, edge-edit only (§3.1)
 - `max_evaluations >= population_size`, since the starting population is scored before any
   breeding; and a config gives exactly one of `max_evaluations` and the strategy's own count (§6)
+- `log_interval >= 1`, steady-state only, and refused in a generational config, naming the key and
+  the evolver: rows fall every `log_interval` mating events (§6.3)
 - `seeded_sda`, SDA only, is not checked here: the file it names is read and checked when the
   config file is loaded (§6)
 - a pinned `patient_zero` is a node of the network (§5.2): `< network_size` here for an SDA config
@@ -1170,8 +1185,9 @@ named exception:
 - `0.0 <= crossover_rate <= 1.0`, `0.0 <= mutation_rate <= 1.0`, `0.0 <= infection_rate <= 1.0` —
   they are probabilities
 - `num_epidemics >= 1`
-- `min_epidemic_length >= 1` and `max_epidemic_retries >= 1` — defaulting to 3 and 5;
-  `min_epidemic_length = 1` disables the re-roll rather than being an error (§5.2)
+- `min_epidemic_length >= 1`, defaulting to 3; `min_epidemic_length = 1` disables the re-roll
+  rather than being an error (§5.2). `max_epidemic_retries` defaults to 4 and has no floor: 0 runs
+  each epidemic once
 - `elite_count < population_size` — equal means no breeding happens and the run is a fixed point
 - base graph node count and cap narrowing (§8)
 - `0.0 <= init_char_mutation_rate <= 1.0` and `0.0 <= transition_vs_response_rate <= 1.0` — SDA
