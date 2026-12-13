@@ -283,7 +283,8 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
 
 <p>
   An outbreak shorter than <code>min_epidemic_length</code> is discarded and re-simulated, up to
-  <code>max_epidemic_retries</code> attempts; whatever the final attempt produces is kept
+  <code>max_epidemic_retries</code> times after the first attempt, so one epidemic takes at most
+  <code>max_epidemic_retries + 1</code> simulations; whatever the final attempt produces is kept
   regardless. It exists because a fizzled outbreak reports the dice, not the graph. Without it a
   large share of evaluations return near-nothing and selection chases noise.
 </p>
@@ -294,7 +295,15 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
   raising <code>num_epidemics</code>. Accepted deliberately, which is why both values are exposed
   rather than hardcoded. To switch it off set
   <code>min_epidemic_length = 1</code>; <code>0</code> is a validation error, not an off switch.
+  <code>max_epidemic_retries = 0</code> also switches it off, by running each epidemic once.
 </div>
+
+<p>
+  Before v0.95 <code>max_epidemic_retries</code> counted every attempt, the first included. A config
+  that sets it to <code>N</code> now sets it to <code>N - 1</code>, and then replays the same
+  epidemics draw for draw; a config that leaves it out needs no change, since the default moved
+  from 5 attempts to 4 retries, which is the same five simulations.
+</p>
 
 <h3>SIR Parameters</h3>
 
@@ -321,8 +330,9 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
             <a href="configuration.html">Configuration</a>.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Re-roll threshold; <code>1</code> disables.</td></tr>
-    <tr><td><code>max_epidemic_retries</code></td><td><code>5</code></td>
-        <td>Attempts before keeping whatever came out.</td></tr>
+    <tr><td><code>max_epidemic_retries</code></td><td><code>4</code></td>
+        <td>Re-runs of a short outbreak after the first attempt; <code>0</code> runs each
+        epidemic once.</td></tr>
   </tbody>
 </table>
 </div>
@@ -365,7 +375,8 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
   So the objective holds a run seed plus an <b>atomic evaluation counter</b>: each batch increments
   it once and derives that batch's epidemic seed from the pair. Within the batch, epidemic
   <code>i</code> attempt <code>a</code> takes draw
-  <code>i × max_epidemic_retries + a</code>, position-indexed, which is what keeps the
+  <code>i × (max_epidemic_retries + 1) + a</code>, counting the first attempt as
+  <code>a = 0</code>, position-indexed, which is what keeps the
   <a href="#reroll">re-roll</a> compatible with common random numbers and makes scoring
   <b>order-independent</b> across parallel workers.
 </p>

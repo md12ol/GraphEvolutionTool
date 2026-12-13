@@ -442,7 +442,7 @@ pub struct SirParams {
     /// Outbreaks shorter than this are re-rolled; 1 disables the re-roll.
     #[serde(default = "default_min_epidemic_length")]
     pub min_epidemic_length: usize,
-    /// Attempts before keeping whatever came out.
+    /// Re-runs of a short outbreak after the first attempt; 0 runs each once.
     #[serde(default = "default_max_epidemic_retries")]
     pub max_epidemic_retries: usize,
 }
@@ -599,14 +599,14 @@ fn default_max_mutations() -> usize {
 }
 
 // Both need an explicit function: `#[serde(default)]` yields 0 on a `usize`,
-// and zero retries means no epidemic is ever run.
+// a rejected minimum length and a retry count that quietly ends the re-roll.
 
 fn default_min_epidemic_length() -> usize {
     3
 }
 
 fn default_max_epidemic_retries() -> usize {
-    5
+    4
 }
 
 /// Failure while loading a [`Config`].
@@ -1304,13 +1304,6 @@ impl Config {
             ));
         }
 
-        if sir.max_epidemic_retries == 0 {
-            return Err(invalid(
-                "max_epidemic_retries",
-                "must be at least 1, or no epidemic is ever run",
-            ));
-        }
-
         // Sweeps fall between steady-state mating events, and a generational
         // run has no point to put them, so it would ignore the key in silence.
         if let Some(PatientZero::Sweeps(count)) = sir.patient_zero
@@ -1621,11 +1614,11 @@ num_epidemics  = 30
     #[test]
     fn omitted_retry_settings_default_to_the_cpp_constants() {
         // Both need explicit default fns: `#[serde(default)]` on a `usize`
-        // gives 0, and zero retries would run no epidemic at all.
+        // gives 0, and zero retries would quietly turn the re-roll off.
         match fitness_of(&config_text("")) {
             FitnessConfig::EpiSpread { sir } => {
                 assert_eq!(sir.min_epidemic_length, 3);
-                assert_eq!(sir.max_epidemic_retries, 5);
+                assert_eq!(sir.max_epidemic_retries, 4);
                 assert_eq!(sir.patient_zero, None);
             }
             other => panic!("expected epi_spread, got {other:?}"),
@@ -2486,13 +2479,12 @@ num_epidemics  = 30
         config_with_fitness(&format!("{SIR_BASE}min_epidemic_length = 1\n"))
             .validate()
             .expect("min_epidemic_length = 1 disables the re-roll and is legal");
-    }
 
-    #[test]
-    fn a_zero_max_epidemic_retries_is_rejected() {
-        let config = config_with_fitness(&format!("{SIR_BASE}max_epidemic_retries = 0\n"));
-
-        assert_eq!(validation_field(&config), "max_epidemic_retries");
+        // Retries count re-runs after the first attempt, so 0 still runs each
+        // epidemic once.
+        config_with_fitness(&format!("{SIR_BASE}max_epidemic_retries = 0\n"))
+            .validate()
+            .expect("max_epidemic_retries = 0 runs each epidemic once and is legal");
     }
 
     /// A generational run would ignore the sweeps without a word, and the

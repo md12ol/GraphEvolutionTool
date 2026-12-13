@@ -112,7 +112,7 @@ num_epidemics  = 30
                               # file's own node.
                               # { sweeps = N } is steady-state only; see setup B
 # min_epidemic_length  = 3    # outbreaks shorter than this are re-simulated,
-# max_epidemic_retries = 5    # up to this many times. Set length 1 to disable.
+# max_epidemic_retries = 4    # up to this many more times; 0 or length 1 disables.
 
 # ADD AN OBJECTIVE STEP 5 — an example block for your objective, commented out
 # beneath this one. This file is what a user copies from, so an objective

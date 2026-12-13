@@ -116,7 +116,7 @@ fn main() {
             },
             num_epidemics: 12,
             min_epidemic_length: 1,
-            max_epidemic_retries: 1,
+            max_epidemic_retries: 0,
         },
         SEED,
     );

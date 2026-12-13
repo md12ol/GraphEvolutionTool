@@ -45,7 +45,7 @@ pub struct PySirParams {
     /// Outbreaks shorter than this are re-rolled; 1 disables the re-roll.
     #[pyo3(get, set)]
     pub min_epidemic_length: usize,
-    /// Attempts before keeping whatever came out.
+    /// Re-runs of a short outbreak after the first attempt; 0 runs each once.
     #[pyo3(get, set)]
     pub max_epidemic_retries: usize,
 }
@@ -58,7 +58,7 @@ impl PySirParams {
         num_epidemics,
         patient_zero = None,
         min_epidemic_length = 3,
-        max_epidemic_retries = 5,
+        max_epidemic_retries = 4,
     ))]
     pub fn new(
         infection_rate: f64,

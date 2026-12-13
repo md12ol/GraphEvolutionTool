@@ -629,7 +629,7 @@ class SirParams:
     Nothing is range-checked here; every field is checked when the config is
     handed to an evolver.
     """
-    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | Sweeps | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
+    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | Sweeps | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=4) -> None:
         ...
     @property
     def infection_rate(self) -> float:
@@ -637,7 +637,7 @@ class SirParams:
         ...
     @property
     def max_epidemic_retries(self) -> int:
-        """Attempts before keeping whatever came out."""
+        """Re-runs of a short outbreak after the first attempt; 0 runs each once."""
         ...
     @property
     def min_epidemic_length(self) -> int:
