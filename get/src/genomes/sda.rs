@@ -1,8 +1,6 @@
 //! The self-driving-automaton representation: the genome, the checked
 //! dimensions it is built to, and the default mutation rates.
 
-use std::num::NonZeroUsize;
-
 use rand::Rng;
 
 use super::genome::{Genome, SdaContext, SdaMutation};
@@ -495,7 +493,8 @@ impl Genome for SdaGenome {
     /// Two-point crossover over states: swap the half-open segment
     /// `[start, end)` between the parents, leaving states outside it untouched.
     /// Swapping state 0 also swaps `init_char`, since together they determine
-    /// the automaton's first transition.
+    /// the automaton's first transition. The segment is never every shared
+    /// state, so below two shared states nothing crosses.
     ///
     /// A transition stores a *target state index*, so a swapped band means
     /// anything only against a state table of the same size. `num_states` is a
@@ -503,13 +502,10 @@ impl Genome for SdaGenome {
     /// `shared_length` guards the positions indexed, not the values carried.
     fn crossover<R: Rng + ?Sized>(&mut self, other: &mut Self, rng: &mut R) {
         // States past the shorter automaton's length have no counterpart to swap.
-        let Some(shared_length) =
-            NonZeroUsize::new(self.transitions.len().min(other.transitions.len()))
-        else {
+        let shared_length = self.transitions.len().min(other.transitions.len());
+        let Some((start, end)) = super::two_distinct_cut_points(shared_length, rng) else {
             return;
         };
-
-        let (start, end) = super::two_distinct_cut_points(shared_length, rng);
 
         if start == 0 {
             std::mem::swap(&mut self.init_char, &mut other.init_char);
@@ -1172,6 +1168,12 @@ mod tests {
                 assert!(right.transitions[state].iter().all(|&t| t >= 200));
             }
 
+            // Equal-length parents swapped whole would change nothing.
+            assert!(
+                swapped.len() < num_states,
+                "trial {trial_seed} swapped every state"
+            );
+
             // The swapped set must be a single contiguous run, if non-empty.
             if let (Some(&first), Some(&last)) = (swapped.first(), swapped.last()) {
                 let mut expected = Vec::new();
@@ -1197,30 +1199,24 @@ mod tests {
     }
 
     #[test]
-    fn crossover_at_one_shared_state_always_swaps_it_and_init_char() {
-        // The deliberate divergence from EdgeEditGenome, which declines here.
-        // One shared state forces the cut points to (0, 1), so state 0 is
-        // always the segment — and init_char travels with it, which is the
-        // thing edge-edit's genes have no equivalent of.
+    fn crossover_declines_at_a_single_shared_state() {
+        // The only band of one state is the whole automaton, which crossover
+        // never swaps, so neither state 0 nor init_char may move.
         let mut rng = StdRng::seed_from_u64(3);
+        let mut left = SdaGenome::random_with_edge_multiplicity_cap(1, 2, 2, &mut rng).unwrap();
+        let mut right = SdaGenome::random_with_edge_multiplicity_cap(1, 2, 2, &mut rng).unwrap();
+        left.init_char = 0;
+        right.init_char = 2;
+        let left_before = left.clone();
+        let right_before = right.clone();
 
-        for _ in 0..25 {
-            let mut left = SdaGenome::random_with_edge_multiplicity_cap(1, 2, 2, &mut rng).unwrap();
-            let mut right =
-                SdaGenome::random_with_edge_multiplicity_cap(1, 2, 2, &mut rng).unwrap();
-            left.init_char = 0;
-            right.init_char = 2;
-            let left_before = left.clone();
-            let right_before = right.clone();
-
+        // Checked after every call: an even number of swaps would land back
+        // on the starting genomes and read as though nothing had happened.
+        for attempt in 0..25 {
             left.crossover(&mut right, &mut rng);
 
-            assert_eq!(left.init_char, 2, "init_char must travel with state 0");
-            assert_eq!(right.init_char, 0);
-            assert_eq!(left.transitions, right_before.transitions);
-            assert_eq!(right.transitions, left_before.transitions);
-            assert_eq!(left.responses, right_before.responses);
-            assert_eq!(right.responses, left_before.responses);
+            assert_eq!(left, left_before, "attempt {attempt}");
+            assert_eq!(right, right_before, "attempt {attempt}");
         }
     }
 

@@ -341,8 +341,9 @@ class CrossoverConfig:
     """Recombination operator."""
 
     class TwoPoint(CrossoverConfig):
-        """Two cut points, the middle segment exchanged. The only operator that
-        ships.
+        """Two cut points, the middle segment exchanged. Never the whole genome,
+        so a pair sharing fewer than two genes or states does not cross. The
+        only operator that ships.
         """
         def __init__(self) -> None:
             ...

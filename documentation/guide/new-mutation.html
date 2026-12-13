@@ -90,9 +90,9 @@ mutation    = { type = "my_mutation", some_param = 0.5 }</code></pre>
   <tbody>
     <tr><td>1</td><td><code>get/src/genomes/genome.rs:198</code></td>
         <td>A variant on <code>enum EdgeEditMutation</code>, plus any parameters it reads.</td></tr>
-    <tr><td>2</td><td><code>get/src/genomes/edge_edit.rs:434</code></td>
+    <tr><td>2</td><td><code>get/src/genomes/edge_edit.rs:427</code></td>
         <td>The arm in <code>EdgeEditGenome::mutate</code> that performs it.</td></tr>
-    <tr><td>3</td><td><code>get/src/config.rs:227</code> and
+    <tr><td>3</td><td><code>get/src/config.rs:228</code> and
         <code>get/src/dispatch.rs:792</code></td>
         <td>The mirrored variant on <code>enum EdgeEditMutationConfig</code>, and the arm mapping it
             onto the engine enum.</td></tr>
@@ -107,12 +107,12 @@ mutation    = { type = "my_mutation", some_param = 0.5 }</code></pre>
 <pre><code class="language-rust">// step 1: genomes/genome.rs:198
 MyMutation { some_param: f64 },
 
-// step 2: genomes/edge_edit.rs:434
+// step 2: genomes/edge_edit.rs:427
 EdgeEditMutation::MyMutation { some_param } =&gt; {
     // exactly one change to `self.genes`
 }
 
-// step 3a: config.rs:227
+// step 3a: config.rs:228
 MyMutation { some_param: f64 },
 
 // step 3b: dispatch.rs:792
@@ -134,9 +134,9 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
   <tbody>
     <tr><td>1</td><td><code>get/src/genomes/genome.rs:211</code></td>
         <td>A variant on <code>enum SdaMutation</code>, plus any parameters it reads.</td></tr>
-    <tr><td>2</td><td><code>get/src/genomes/sda.rs:527</code></td>
+    <tr><td>2</td><td><code>get/src/genomes/sda.rs:523</code></td>
         <td>The arm in <code>SdaGenome::mutate</code> that performs it.</td></tr>
-    <tr><td>3</td><td><code>get/src/config.rs:300</code> and
+    <tr><td>3</td><td><code>get/src/config.rs:301</code> and
         <code>get/src/dispatch.rs:806</code></td>
         <td>The mirrored variant on <code>enum SdaMutationConfig</code>, and the arm mapping it onto
             the engine enum.</td></tr>
@@ -151,10 +151,10 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
 <pre><code class="language-rust">// step 1: genomes/genome.rs:211
 MyMutation { some_param: f64 },
 
-// step 2: genomes/sda.rs:527
+// step 2: genomes/sda.rs:523
 SdaMutation::MyMutation { some_param } =&gt; self.my_mutation(context, rng),
 
-// step 3a: config.rs:300
+// step 3a: config.rs:301
 MyMutation { some_param: f64 },
 
 // step 3b: dispatch.rs:806

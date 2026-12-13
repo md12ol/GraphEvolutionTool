@@ -134,7 +134,8 @@ pub enum SelectionConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CrossoverConfig {
-    /// Swap one contiguous band between the parents.
+    /// Swap one contiguous band between the parents, never all of what they
+    /// share.
     #[default]
     TwoPoint,
     // ADD A CROSSOVER STEP 3 — a variant here, matching the one added to
