@@ -707,11 +707,13 @@ fn run_strategy<G: Genome, F: Fitness>(
             num_mating_events,
             max_evaluations,
             replacement: replacement_config,
+            log_interval,
         } => {
             let type_context = SteadyStateContext {
                 num_mating_events: num_mating_events.unwrap_or(usize::MAX),
                 max_evaluations: *max_evaluations,
                 replacement: replacement(replacement_config),
+                log_interval: log_interval.unwrap_or(config.population_size),
                 patient_zero_updates: config.fitness.sir().map_or(0, config::SirParams::sweeps),
             };
             let mut evolver = SteadyStateEvolver::new(shared, type_context, population);
@@ -758,6 +760,7 @@ fn erase<G: Genome>(outcome: EvolutionOutcome<G>) -> ErasedOutcome {
             std_dev: row.std_dev,
             ci_95: row.ci_95,
             evaluations: row.evaluations,
+            num_dead: row.num_dead,
         });
     }
 
@@ -2764,13 +2767,21 @@ mod tests {
     #[test]
     fn save_logs_writes_one_row_per_logged_iteration_plus_a_header() {
         // Row count is `num_generations + 1` under generational and
-        // `num_mating_events.div_ceil(population_size) + 1` under steady-state.
-        // `GENERATIONAL` and `STEADY_STATE` are `runnable`'s fixtures:
-        // population_size 6, num_generations 3, num_mating_events 12 — 4 and
-        // 3 rows respectively, and 6 * 4 and 6 + 2 * 12 evaluations.
-        for (evolution, expected_rows, expected_evaluations) in
-            [(GENERATIONAL, 4, 24), (STEADY_STATE, 3, 30)]
-        {
+        // `events.div_ceil(log_interval) + 1` under steady-state, the interval
+        // defaulting to population_size. `GENERATIONAL` and `STEADY_STATE` are
+        // `runnable`'s fixtures: population_size 6, num_generations 3,
+        // num_mating_events 12, so 4 and 3 rows, and 6 * 4 and 6 + 2 * 12
+        // evaluations. An interval of 5 logs events 0, 5, 10 and a closing 12;
+        // a budget of 25 stops after 9 events, logging 0, 4, 8 and a closing 9.
+        let every_five = format!("{STEADY_STATE}log_interval = 5\n");
+        let budget =
+            "[evolution]\ntype = \"steady_state\"\nmax_evaluations = 25\nlog_interval = 4\n";
+        for (evolution, expected_rows, expected_evaluations) in [
+            (GENERATIONAL, 4, 24),
+            (STEADY_STATE, 3, 30),
+            (every_five.as_str(), 4, 30),
+            (budget, 4, 24),
+        ] {
             let mut evolver = GraphEvolver {
                 config: runnable(evolution, EDGE_EDIT),
                 fitness_function: None,
@@ -2803,7 +2814,7 @@ mod tests {
             let lines: Vec<&str> = contents.lines().collect();
             assert_eq!(
                 lines[0],
-                "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations",
+                "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations,num_dead",
             );
             assert_eq!(
                 lines.len(),
@@ -2812,9 +2823,10 @@ mod tests {
             );
             for line in &lines[1..] {
                 let fields: Vec<&str> = line.split(',').collect();
-                assert_eq!(fields.len(), 8);
+                assert_eq!(fields.len(), 9);
                 assert_eq!(fields[5], "3", "seed column carries the run's seed");
                 assert_eq!(fields[6], "0", "run_index column is the hard 0");
+                assert_eq!(fields[8], "0", "nobody is dead without the necrotic filter");
             }
         }
     }

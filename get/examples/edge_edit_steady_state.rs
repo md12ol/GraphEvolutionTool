@@ -116,7 +116,7 @@ fn main() {
             },
             num_epidemics: 12,
             min_epidemic_length: 1,
-            max_epidemic_retries: 1,
+            max_epidemic_retries: 0,
         },
         SEED,
     );
@@ -135,6 +135,7 @@ fn main() {
         // scope's best is never among them, the population's best individual
         // is never discarded and no explicit elitism is needed.
         replacement: Replacement::Worst,
+        log_interval: POPULATION_SIZE,
         // Patient zero stays wherever the objective was built to start it.
         // `2` would re-choose it over the population at the start and halfway.
         patient_zero_updates: 0,

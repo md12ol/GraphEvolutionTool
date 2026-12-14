@@ -236,21 +236,19 @@ impl<G: Genome> SteadyStateEvolver<G> {
     }
 
     /// Run every mating event and every patient zero sweep that falls due
-    /// between them, logging one row every `population_size` events, row 0
+    /// between them, logging one row every `log_interval` events, row 0
     /// included, and a closing row for a run that ends between them.
     ///
     /// A sweep due at a logged event runs before that row, so the row carries
     /// its evaluations. A run of `n` events ends with
-    /// `n.div_ceil(population_size) + 1` rows, the last carrying the final
+    /// `n.div_ceil(log_interval) + 1` rows, the last carrying the final
     /// evaluation count.
     fn evolve<F, R>(&mut self, fitness: &F, fitnesses: &mut PopulationFitness, rng: &mut R)
     where
         F: Fitness,
         R: Rng + ?Sized,
     {
-        // Non-zero: `run` has already failed on an empty population, which has
-        // no living individual to score.
-        let log_interval = self.population.len();
+        let log_interval = self.context.log_interval;
         let mut events_run = 0;
 
         loop {
@@ -263,11 +261,8 @@ impl<G: Genome> SteadyStateEvolver<G> {
             }
 
             if events_run % log_interval == 0 {
-                self.history.push(generation_stats(
-                    events_run,
-                    self.evaluations,
-                    &fitnesses.logged(),
-                ));
+                self.history
+                    .push(generation_stats(events_run, self.evaluations, fitnesses));
             }
 
             if !sweeps_fit || events_run == self.context.num_mating_events {
@@ -283,11 +278,8 @@ impl<G: Genome> SteadyStateEvolver<G> {
         }
 
         if events_run % log_interval != 0 {
-            self.history.push(generation_stats(
-                events_run,
-                self.evaluations,
-                &fitnesses.logged(),
-            ));
+            self.history
+                .push(generation_stats(events_run, self.evaluations, fitnesses));
         }
     }
 
@@ -319,7 +311,13 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
         type_context: Self::TypeContext,
         population: Vec<G>,
     ) -> Self {
-        // The config layer rejects this first; this catches direct construction.
+        // The config layer rejects these first, except an interval left to
+        // default to a `population_size` of 0, which nothing bounds below.
+        assert!(
+            type_context.log_interval >= 1,
+            "log_interval must be at least 1: it is the mating events between two log rows, \
+             and population_size when the config leaves it unset",
+        );
         // `Scope::Global` is unchecked here, so a population below
         // `MIN_SCOPE_SIZE` reaches the run and every parent is overwritten by
         // its own children.
@@ -421,6 +419,7 @@ mod tests {
             num_mating_events: 0,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            log_interval: size,
             patient_zero_updates: 0,
         };
 
@@ -445,6 +444,7 @@ mod tests {
             num_mating_events: events,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            log_interval: size,
             patient_zero_updates: 0,
         };
         let population = (0..size).map(|i| Walk(i + 20)).collect();
@@ -466,6 +466,7 @@ mod tests {
             num_mating_events: events,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            log_interval: size,
             patient_zero_updates: 0,
         };
         SteadyStateEvolver::new(shared, context, (0..size).map(Mortal).collect())
@@ -638,6 +639,7 @@ mod tests {
 
             let last = outcome.history.last().expect("row 0 is always logged");
             assert_eq!(last.mean_fitness, mean_of(&living), "{events} events");
+            assert_eq!(last.num_dead, 10 - living.len(), "{events} events");
         }
     }
 
@@ -657,6 +659,7 @@ mod tests {
             num_mating_events: 0,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            log_interval: 10,
             patient_zero_updates: 0,
         };
         SteadyStateEvolver::new(shared, context, (0..10).map(Val).collect());
@@ -678,6 +681,7 @@ mod tests {
             num_mating_events: 0,
             max_evaluations: None,
             replacement: Replacement::Worst,
+            log_interval: 3,
             patient_zero_updates: 0,
         };
         SteadyStateEvolver::new(shared, context, (0..3).map(Val).collect());
@@ -754,7 +758,8 @@ mod tests {
     #[test]
     fn two_sweeps_choose_at_the_start_and_halfway_and_every_later_batch_uses_the_choice() {
         // Walk(20) is the first individual, so a sweep tries nodes 0..21 and
-        // costs 22 batches of 8.
+        // costs 22 batches of 8. A tie can replace it, so the seed is one
+        // where the first slot holds a Walk(20) again by the halfway sweep.
         let network_size = 21;
         let sweep = |iteration, evaluations, node| PatientZeroSweep {
             iteration,
@@ -800,7 +805,7 @@ mod tests {
                 batches: Mutex::new(Vec::new()),
             };
 
-            let outcome = evolver.run(&fitness, 11);
+            let outcome = evolver.run(&fitness, 4);
 
             let mut expected_batches = vec![usize::MAX];
             for (node, events_under_it) in plan {
@@ -868,26 +873,31 @@ mod tests {
     }
 
     #[test]
-    fn the_starting_population_is_row_zero_then_one_per_population_size_events() {
+    fn the_starting_population_is_row_zero_then_one_per_log_interval_events() {
         let population_size = 10;
-        for events in [0, 9, 10, 25, 60] {
-            let mut evolver = walk_evolver(population_size, events);
-            let outcome = evolver.run(&NodeCount, 5);
+        // The population size is the default interval; 3 is not a divisor of it.
+        for interval in [population_size, 3] {
+            for events in [0, 9, 10, 25, 60] {
+                let mut evolver = walk_evolver(population_size, events);
+                evolver.context.log_interval = interval;
+                let outcome = evolver.run(&NodeCount, 5);
 
-            assert_eq!(
-                outcome.history.len(),
-                events.div_ceil(population_size) + 1,
-                "{events} events over a population of {population_size}",
-            );
-            // Rows are stamped with the event number they summarize, starting
-            // at 0 for the population before any breeding; a closing row
-            // carries the last event when it falls between intervals.
-            for (row, i) in outcome.history.iter().zip(0..) {
-                assert_eq!(row.iteration, (i * population_size).min(events));
-                // The starting population, then two children per event.
-                assert_eq!(row.evaluations, population_size + 2 * row.iteration);
+                assert_eq!(
+                    outcome.history.len(),
+                    events.div_ceil(interval) + 1,
+                    "{events} events, one row every {interval}",
+                );
+                // Rows are stamped with the event number they summarize,
+                // starting at 0 for the population before any breeding; a
+                // closing row carries the last event when it falls between
+                // intervals.
+                for (row, i) in outcome.history.iter().zip(0..) {
+                    assert_eq!(row.iteration, (i * interval).min(events));
+                    // The starting population, then two children per event.
+                    assert_eq!(row.evaluations, population_size + 2 * row.iteration);
+                }
+                assert_eq!(outcome.evaluations, population_size + 2 * events);
             }
-            assert_eq!(outcome.evaluations, population_size + 2 * events);
         }
     }
 
@@ -1003,7 +1013,7 @@ mod tests {
         }
         assert_eq!(
             values,
-            vec![11, 10, 11, 11, 11, 11, 11, 10],
+            vec![11, 11, 10, 11, 11, 10, 10, 11],
             "final population"
         );
 
@@ -1016,10 +1026,10 @@ mod tests {
             vec![
                 (0, 21.0, 24.5),
                 (8, 20.0, 21.25),
-                (16, 19.0, 19.5),
-                (24, 16.0, 18.0),
-                (32, 12.0, 13.625),
-                (40, 11.0, 11.75)
+                (16, 18.0, 19.25),
+                (24, 16.0, 17.0),
+                (32, 12.0, 13.375),
+                (40, 11.0, 11.625)
             ],
             "history"
         );

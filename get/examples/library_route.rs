@@ -140,18 +140,19 @@ fn write_results(
     let mut log = File::create(directory.join("run_log.csv"))?;
     writeln!(
         log,
-        "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations"
+        "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations,num_dead"
     )?;
     for row in &outcome.history {
         writeln!(
             log,
-            "{},{},{},{},{},{seed},{run_index},{}",
+            "{},{},{},{},{},{seed},{run_index},{},{}",
             row.iteration,
             outcome.direction.orient(row.best_fitness),
             outcome.direction.orient(row.mean_fitness),
             row.std_dev,
             row.ci_95,
             row.evaluations,
+            row.num_dead,
         )?;
     }
 

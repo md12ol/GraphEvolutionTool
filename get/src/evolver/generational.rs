@@ -5,7 +5,7 @@ use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
 use super::common::{
-    PopulationFitness, best_index, breed_pair, express_and_score, generation_stats, rank,
+    PopulationFitness, best_index, breed_pair, express_and_score, generation_stats, rank_by_index,
 };
 use super::{
     EvolutionOutcome, Evolver, GenerationStats, GenerationalContext, SharedEvolutionContext,
@@ -35,7 +35,7 @@ impl<G: Genome> GenerationalEvolver<G> {
 
         if self.context.elite_count > 0 {
             let mut by_rank: Vec<usize> = (0..population_size).collect();
-            by_rank.sort_by(|&a, &b| rank(fitnesses, a, b));
+            by_rank.sort_by(|&a, &b| rank_by_index(fitnesses, a, b));
             for &slot in &by_rank[..self.context.elite_count] {
                 next.push(self.population[slot].clone());
             }
@@ -144,7 +144,7 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
 
         self.history.clear();
         self.history
-            .push(generation_stats(0, evaluations, &fitnesses.logged()));
+            .push(generation_stats(0, evaluations, &fitnesses));
 
         for generation in 1..=self.context.num_generations {
             if let Some(budget) = self.context.max_evaluations
@@ -159,11 +159,8 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
             fitnesses.replace_all(scored.1);
             evaluations += self.population.len();
 
-            self.history.push(generation_stats(
-                generation,
-                evaluations,
-                &fitnesses.logged(),
-            ));
+            self.history
+                .push(generation_stats(generation, evaluations, &fitnesses));
         }
 
         self.outcome(graphs, fitnesses.all(), fitness.direction(), evaluations)
@@ -303,10 +300,12 @@ mod tests {
             let mut evolver = mortal_evolver(2, 3);
             let outcome = evolver.run(&LivingOnly(direction), 5);
 
+            assert_eq!(outcome.history[0].num_dead, 0);
             for row in &outcome.history[1..] {
                 assert_eq!(row.best_fitness, best, "{direction:?}");
                 assert_eq!(row.mean_fitness, mean, "{direction:?}");
                 assert_eq!(row.std_dev, 0.5, "{direction:?}");
+                assert_eq!(row.num_dead, 6, "{direction:?}");
             }
             assert_eq!(outcome.best_fitness_engine, best);
             // A dead child is still an evaluation.
@@ -324,6 +323,7 @@ mod tests {
         assert_eq!(outcome.history.len(), 4);
         for row in &outcome.history[1..] {
             assert_eq!(row.best_fitness, dead);
+            assert_eq!(row.num_dead, 8);
         }
         assert_eq!(outcome.best_fitness_engine, dead);
     }
@@ -599,7 +599,7 @@ mod tests {
         for individual in &evolver.population {
             values.push(individual.0);
         }
-        assert_eq!(values, vec![7, 9, 9, 8, 7, 7, 7, 6], "final population");
+        assert_eq!(values, vec![2, 3, 1, 2, 2, 3, 3, 1], "final population");
 
         let mut log = Vec::with_capacity(outcome.history.len());
         for row in &outcome.history {
@@ -609,30 +609,30 @@ mod tests {
             log,
             vec![
                 (0, 21.0, 24.5),
-                (1, 20.0, 22.125),
-                (2, 19.0, 20.875),
-                (3, 18.0, 19.875),
-                (4, 17.0, 18.75),
-                (5, 17.0, 17.75),
-                (6, 16.0, 16.625),
-                (7, 15.0, 16.375),
-                (8, 15.0, 15.75),
-                (9, 14.0, 15.5),
-                (10, 14.0, 15.125),
-                (11, 14.0, 14.625),
-                (12, 13.0, 13.875),
-                (13, 12.0, 13.5),
-                (14, 12.0, 13.125),
-                (15, 11.0, 11.875),
-                (16, 11.0, 11.375),
-                (17, 10.0, 10.75),
-                (18, 9.0, 10.5),
-                (19, 8.0, 9.375),
-                (20, 7.0, 8.5)
+                (1, 20.0, 21.625),
+                (2, 19.0, 20.5),
+                (3, 18.0, 19.125),
+                (4, 17.0, 18.125),
+                (5, 16.0, 17.125),
+                (6, 15.0, 16.5),
+                (7, 14.0, 15.25),
+                (8, 14.0, 14.5),
+                (9, 13.0, 14.0),
+                (10, 12.0, 12.75),
+                (11, 11.0, 12.25),
+                (12, 10.0, 12.0),
+                (13, 9.0, 10.5),
+                (14, 8.0, 9.5),
+                (15, 7.0, 9.25),
+                (16, 6.0, 8.125),
+                (17, 5.0, 6.375),
+                (18, 4.0, 5.25),
+                (19, 3.0, 4.125),
+                (20, 2.0, 3.125)
             ],
             "history"
         );
 
-        assert_eq!(outcome.best_fitness_engine, 7.0, "best fitness");
+        assert_eq!(outcome.best_fitness_engine, 2.0, "best fitness");
     }
 }

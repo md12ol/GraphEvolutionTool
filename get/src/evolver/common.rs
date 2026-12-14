@@ -64,14 +64,18 @@ impl Crossover {
 ///   strategy's best individual is never among those replaced.
 /// - **Sample with replacement** — rejecting a repeat draw quietly lowers
 ///   selection pressure.
-/// - **Compare through `rank`**, never a `Direction` of your own.
+/// - **Compare through `rank` or `ranked`**, never a `Direction` of your own,
+///   and leave a tie in the order it was drawn: never break one by index, or
+///   the same low slots win every tie.
 /// - **All randomness comes from `rng`**, never a thread RNG or the clock, or
 ///   two runs at one seed stop agreeing.
 #[derive(Debug, PartialEq)]
 pub enum Selection {
-    /// The fittest members of the scope, best first. Consumes no randomness.
+    /// The fittest members of the scope, best first, a tie in the order the
+    /// scope drew. Consumes no randomness of its own.
     Best,
-    /// Sample `tournament_size` members of the scope per pick, keep the best.
+    /// Sample `tournament_size` members of the scope per pick, keep the best,
+    /// the first drawn of a tie.
     Tournament { tournament_size: usize },
     // ADD A SELECTION STEP 1 — a variant here, plus any parameters the scheme
     // reads out of the file:
@@ -79,12 +83,33 @@ pub enum Selection {
     //     Roulette { pressure: f64 },
 }
 
-/// Order two individuals, better first, ties broken by lower index.
+/// Order two individuals by fitness alone, better first.
 ///
-/// The index tie-break makes a tournament's outcome depend on which indices
-/// were drawn, not the order the RNG produced them.
+/// A tie is `Equal`, left to the order the caller drew them in: that order is
+/// random, so a tie breaks at random and no index is favoured.
 pub(super) fn rank(fitnesses: &[f64], a: usize, b: usize) -> Ordering {
-    fitnesses[a].total_cmp(&fitnesses[b]).then(a.cmp(&b))
+    fitnesses[a].total_cmp(&fitnesses[b])
+}
+
+/// `scope` ordered better first, tied members in the order the scope drew
+/// them.
+///
+/// Selection and replacement both rank an event's scope through this, so they
+/// read one ranking: a tie never makes a member both a parent and one of the
+/// replaced.
+pub(super) fn ranked(scope: &[usize], fitnesses: &[f64]) -> Vec<usize> {
+    let mut ranked = scope.to_vec();
+    // `sort_by` is stable, which is what keeps the drawn order among ties.
+    ranked.sort_by(|&a, &b| rank(fitnesses, a, b));
+    ranked
+}
+
+/// Order two individuals, better first, a tie to the lower index.
+///
+/// For what no breeding event decides, the elites and the reported best, where
+/// a random tie-break would move seeded results for nothing.
+pub(super) fn rank_by_index(fitnesses: &[f64], a: usize, b: usize) -> Ordering {
+    rank(fitnesses, a, b).then(a.cmp(&b))
 }
 
 /// Index of the best individual in `fitnesses`, ties broken by lower index.
@@ -99,7 +124,7 @@ pub(super) fn best_index(fitnesses: &[f64]) -> usize {
 
     let mut best = 0;
     for candidate in 1..fitnesses.len() {
-        if rank(fitnesses, candidate, best) == Ordering::Less {
+        if rank_by_index(fitnesses, candidate, best) == Ordering::Less {
             best = candidate;
         }
     }
@@ -139,10 +164,9 @@ impl Selection {
                     scope.len(),
                 );
 
-                let mut ranked = scope.to_vec();
-                ranked.sort_by(|&a, &b| rank(fitnesses, a, b));
-                ranked.truncate(count);
-                ranked
+                let mut best = ranked(scope, fitnesses);
+                best.truncate(count);
+                best
             }
             Selection::Tournament { tournament_size } => {
                 assert!(*tournament_size > 0, "tournament_size must be at least 1");
@@ -169,7 +193,9 @@ impl Selection {
         }
     }
 
-    /// Draw `tournament_size` members of `scope` **with** replacement, best wins.
+    /// Draw `tournament_size` members of `scope` **with** replacement, best
+    /// wins. Only a strictly better entrant displaces the winner, so a tie goes
+    /// to the first drawn.
     fn tournament_winner<R>(
         scope: &[usize],
         fitnesses: &[f64],
@@ -416,6 +442,18 @@ impl PopulationFitness {
         &self.fitnesses
     }
 
+    /// Individuals with no score of their own, which only the necrotic filter
+    /// produces.
+    pub(super) fn num_dead(&self) -> usize {
+        let mut dead = 0;
+        for score in &self.scores {
+            if score.is_none() {
+                dead += 1;
+            }
+        }
+        dead
+    }
+
     /// What a log row summarizes: the living, or everyone if nobody is alive.
     pub(super) fn logged(&self) -> Vec<f64> {
         let mut living = Vec::with_capacity(self.scores.len());
@@ -441,8 +479,9 @@ impl PopulationFitness {
 pub(super) fn generation_stats(
     iteration: usize,
     evaluations: usize,
-    fitnesses: &[f64],
+    population: &PopulationFitness,
 ) -> GenerationStats {
+    let fitnesses = population.logged();
     assert!(
         !fitnesses.is_empty(),
         "cannot summarize an empty population",
@@ -456,13 +495,13 @@ pub(super) fn generation_stats(
         }
     }
     let mut sum = 0.0;
-    for &f in fitnesses {
+    for &f in &fitnesses {
         sum += f;
     }
     let mean = sum / n;
 
     let mut sum_sq_dev = 0.0;
-    for &f in fitnesses {
+    for &f in &fitnesses {
         sum_sq_dev += (f - mean).powi(2);
     }
     let variance = sum_sq_dev / n;
@@ -481,6 +520,7 @@ pub(super) fn generation_stats(
         std_dev: variance.sqrt(),
         ci_95,
         evaluations,
+        num_dead: population.num_dead(),
     }
 }
 
@@ -641,23 +681,31 @@ mod tests {
         );
     }
 
-    /// What a tournament should pick, written independently of `rank`.
+    /// What a tournament should pick, written independently of `rank`: the
+    /// fittest entrant, the first drawn of any tie.
     fn expected_winner(fitnesses: &[f64], entrants: &[usize]) -> usize {
         let mut winner = entrants[0];
         for &entrant in &entrants[1..] {
-            let better = fitnesses[entrant] < fitnesses[winner];
-            let tied = fitnesses[entrant] == fitnesses[winner];
-            if better || (tied && entrant < winner) {
+            if fitnesses[entrant] < fitnesses[winner] {
                 winner = entrant;
             }
         }
         winner
     }
 
+    /// A population in which nobody is dead.
+    fn living(fitnesses: &[f64]) -> PopulationFitness {
+        let mut scores = Vec::with_capacity(fitnesses.len());
+        for &fitness in fitnesses {
+            scores.push(Some(fitness));
+        }
+        PopulationFitness::new(scores)
+    }
+
     #[test]
     fn generation_stats_computes_best_mean_and_population_deviation() {
         // mean 5, deviations -3,-1,1,3 -> variance (9+1+1+9)/4 = 5
-        let stats = generation_stats(7, 0, &[2.0, 4.0, 6.0, 8.0]);
+        let stats = generation_stats(7, 0, &living(&[2.0, 4.0, 6.0, 8.0]));
 
         assert_eq!(stats.iteration, 7);
         assert_eq!(stats.best_fitness, 2.0);
@@ -675,7 +723,7 @@ mod tests {
 
     #[test]
     fn a_single_individual_has_zero_deviation() {
-        let stats = generation_stats(0, 0, &[3.5]);
+        let stats = generation_stats(0, 0, &living(&[3.5]));
         assert_eq!(stats.best_fitness, 3.5);
         assert_eq!(stats.mean_fitness, 3.5);
         assert_eq!(stats.std_dev, 0.0);
@@ -693,7 +741,7 @@ mod tests {
         // What `express_and_score` hands over for natural scores 2, 4, 6, 8
         // under Maximize: negated, so the largest score is now the smallest.
         let oriented = [-2.0, -4.0, -6.0, -8.0];
-        let stats = generation_stats(1, 0, &oriented);
+        let stats = generation_stats(1, 0, &living(&oriented));
 
         // Lower-is-better, not the objective's units: the natural best is
         // 8.0 and it stays -8.0 here. The boundary is what turns it back.
@@ -703,7 +751,7 @@ mod tests {
         // Deviation is unchanged by negation, so it matches the minimizing case
         // — and now that is just true rather than a carve-out to defend. Same
         // for ci_95: it's a spread, not a location.
-        let minimized = generation_stats(1, 0, &[2.0, 4.0, 6.0, 8.0]);
+        let minimized = generation_stats(1, 0, &living(&[2.0, 4.0, 6.0, 8.0]));
         assert_eq!(stats.std_dev, minimized.std_dev);
         assert_eq!(stats.ci_95, minimized.ci_95);
         assert!(stats.std_dev > 0.0, "a negated deviation would be negative");
@@ -712,7 +760,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "cannot summarize an empty population")]
     fn generation_stats_rejects_an_empty_population() {
-        generation_stats(0, 0, &[]);
+        let mut population = living(&[1.0]);
+        population.replace_all(Vec::new());
+        generation_stats(0, 0, &population);
     }
 
     #[test]
@@ -875,14 +925,15 @@ mod tests {
     }
 
     /// `Selection::Best` in one place: what it picks, in what order, that a
-    /// tie goes to the lower index, and that it touches no randomness.
+    /// tie keeps the scope's order, and that it touches no randomness.
     ///
     /// Measured against the mutation corpus, none of these assertions catches
-    /// anything `steady_state`'s tests do not already catch — reversing the
-    /// sort, adding an RNG draw and dropping `rank`'s tie-break all fail there
-    /// too. They are kept because a failure here names `Selection::Best`
-    /// rather than a whole steady-state run, and merged into one test because
-    /// four separate ones bought four names for a single unit of localization.
+    /// anything alone: reversing the sort and adding an RNG draw also fail
+    /// `steady_state`'s tests, and breaking `Best`'s ties by index also fails
+    /// `replacement`'s tie test. They are kept because a failure here names
+    /// `Selection::Best` rather than a whole steady-state run or both schemes
+    /// at once, and merged into one test because four separate ones bought four
+    /// names for a single unit of localization.
     #[test]
     fn best_selection_picks_the_fittest_of_its_scope_without_drawing() {
         // Scope deliberately unordered and missing index 1, the globally
@@ -902,11 +953,11 @@ mod tests {
             vec![3, 0, 4, 2]
         );
 
-        // A tie goes to the lower index, as everywhere else in the engine.
+        // A tie goes to whichever the scope drew first, not the lower index.
         let tied = [2.0, 2.0, 9.0];
         assert_eq!(
             Selection::Best.pick(&[2, 1, 0], &tied, 1, &mut rng),
-            vec![0]
+            vec![1]
         );
 
         // Steady-state draws its scope and then selects; if `Best` touched the
@@ -986,8 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tie_is_broken_toward_the_lower_index() {
-        // All equally fit, so the lowest drawn index must always win.
+    fn a_tie_goes_to_the_first_drawn_entrant() {
         let selection = Selection::Tournament { tournament_size: 5 };
         let population = population(6);
         let fitnesses = vec![2.5; 6];
@@ -996,10 +1046,22 @@ mod tests {
         let selected = selected_from_all(&selection, &population, &fitnesses, 40, &mut rng);
 
         let mut mirror = StdRng::seed_from_u64(17);
+        let mut a_higher_index_won = false;
         for winner in selected {
-            let lowest_drawn = (0..5).map(|_| mirror.random_range(0..6)).min().unwrap();
-            assert_eq!(winner, IndexGenome::new(lowest_drawn));
+            let mut entrants = Vec::with_capacity(5);
+            for _ in 0..5 {
+                entrants.push(mirror.random_range(0..6));
+            }
+            assert_eq!(winner, IndexGenome::new(entrants[0]));
+            if winner.index > *entrants.iter().min().unwrap() {
+                a_higher_index_won = true;
+            }
         }
+        // A lower-index tie-break would let the same low slots win every tie.
+        assert!(
+            a_higher_index_won,
+            "every tie went to the lowest index drawn"
+        );
     }
 
     #[test]

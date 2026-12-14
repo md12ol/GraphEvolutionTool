@@ -224,7 +224,7 @@ fn main() {
             // 1 disables the short-outbreak re-roll; every epidemic has
             // length >= 1, so nothing is ever re-rolled.
             min_epidemic_length: 1,
-            max_epidemic_retries: 1,
+            max_epidemic_retries: 0,
         },
         SEED,
     );

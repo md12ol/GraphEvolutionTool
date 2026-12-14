@@ -5,7 +5,7 @@ use rand::Rng;
 /// The candidates a single breeding event draws from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// Every individual is a candidate. Consumes no randomness.
+    /// Every individual is a candidate, in a shuffled order.
     Global,
     /// `size` distinct individuals, drawn uniformly without replacement.
     RandomSubset { size: usize },
@@ -16,8 +16,13 @@ pub enum Scope {
 }
 
 impl Scope {
-    /// Fill `out` with the distinct indices this event may touch, unordered.
-    /// `out` is cleared first, so any prior contents are discarded.
+    /// Fill `out` with the distinct indices this event may touch, in a random
+    /// order drawn from `rng`. `out` is cleared first, so any prior contents are
+    /// discarded.
+    ///
+    /// The order matters: selection and replacement keep it among members of
+    /// equal fitness, so it is the event's tie-break. An order that is not
+    /// random hands every tie to the same members.
     pub(super) fn draw_into<R>(&self, population_len: usize, out: &mut Vec<usize>, rng: &mut R)
     where
         R: Rng + ?Sized,
@@ -33,6 +38,12 @@ impl Scope {
                 for index in 0..population_len {
                     out.push(index);
                 }
+                // Fisher-Yates: each slot from the back takes a uniform pick
+                // of those not yet placed.
+                for last in (1..population_len).rev() {
+                    let pick = rng.random_range(0..=last);
+                    out.swap(last, pick);
+                }
             }
             Scope::RandomSubset { size } => {
                 assert!(*size > 0, "a scope of no individuals cannot breed");
@@ -43,6 +54,7 @@ impl Scope {
                     population_len,
                 );
 
+                // Left in the order drawn, which is already uniformly random.
                 while out.len() < *size {
                     let candidate = rng.random_range(0..population_len);
                     if !out.contains(&candidate) {
@@ -50,7 +62,7 @@ impl Scope {
                     }
                 }
             } // ADD A SCOPE STEP 2 — the arm filling `out` with the indices your
-              // scope covers. Push each index once.
+              // scope covers. Push each index once, in a random order.
               //
               //     Scope::Neighbourhood { radius } => { /* push indices around a random centre */ }
         }
@@ -65,20 +77,31 @@ mod tests {
     use rand::rngs::StdRng;
 
     #[test]
-    fn a_global_scope_is_every_index_and_consumes_no_randomness() {
+    fn a_global_scope_is_every_index_in_a_seeded_random_order() {
         let mut rng = StdRng::seed_from_u64(7);
-        let before = rng.random::<u64>();
-
         let mut out = Vec::new();
-        Scope::Global.draw_into(5, &mut out, &mut rng);
-        assert_eq!(out, vec![0, 1, 2, 3, 4]);
+        let mut orders = Vec::new();
 
-        // Same draw as if the scope had never run: it must not touch the stream.
-        let mut fresh = StdRng::seed_from_u64(7);
-        assert_eq!(before, fresh.random::<u64>());
-        let mut second = Vec::new();
-        Scope::Global.draw_into(5, &mut second, &mut fresh);
-        assert_eq!(fresh.random::<u64>(), rng.random::<u64>());
+        for _ in 0..20 {
+            Scope::Global.draw_into(5, &mut out, &mut rng);
+            let mut members = out.clone();
+            members.sort_unstable();
+            assert_eq!(members, vec![0, 1, 2, 3, 4]);
+            orders.push(out.clone());
+        }
+
+        // A tie keeps this order, so an unshuffled scope would hand every tie
+        // to the lower index.
+        assert!(
+            orders.iter().any(|order| order != &vec![0, 1, 2, 3, 4]),
+            "the global scope never left index order",
+        );
+
+        let mut replay = StdRng::seed_from_u64(7);
+        for order in &orders {
+            Scope::Global.draw_into(5, &mut out, &mut replay);
+            assert_eq!(&out, order, "the same seed drew a different order");
+        }
     }
 
     #[test]

@@ -1,8 +1,6 @@
 //! The self-driving-automaton representation: the genome, the checked
 //! dimensions it is built to, and the default mutation rates.
 
-use std::num::NonZeroUsize;
-
 use rand::Rng;
 
 use super::genome::{Genome, SdaContext, SdaMutation};
@@ -132,7 +130,7 @@ impl SdaGenome {
     /// Build a random genome whose response characters start biased toward
     /// zero: each is `0` with probability `zero_probability` and uniform over
     /// the non-zero characters otherwise. `init_char` stays uniform, and
-    /// mutation redraws uniformly over the whole alphabet.
+    /// mutation ignores the bias.
     ///
     /// Returns an error if `zero_probability` is outside `0.0..=1.0`.
     pub fn random_with_zero_probability<R: Rng + ?Sized>(
@@ -410,7 +408,17 @@ impl SdaGenome {
         }
 
         if rng.random_bool(context.init_char_mutation_rate) {
-            self.init_char = rng.random_range(0..num_chars) as u8;
+            // Drawn from the other characters, so the redraw always changes
+            // the genome. A one-character alphabet (cap 0, reachable only
+            // through the Rust API) has no other, and the redraw is a no-op.
+            if num_chars > 1 {
+                let current = self.init_char as usize;
+                let mut drawn = rng.random_range(0..num_chars - 1);
+                if drawn >= current {
+                    drawn += 1;
+                }
+                self.init_char = drawn as u8;
+            }
             return;
         }
 
@@ -495,7 +503,8 @@ impl Genome for SdaGenome {
     /// Two-point crossover over states: swap the half-open segment
     /// `[start, end)` between the parents, leaving states outside it untouched.
     /// Swapping state 0 also swaps `init_char`, since together they determine
-    /// the automaton's first transition.
+    /// the automaton's first transition. The segment is never every shared
+    /// state, so below two shared states nothing crosses.
     ///
     /// A transition stores a *target state index*, so a swapped band means
     /// anything only against a state table of the same size. `num_states` is a
@@ -503,13 +512,10 @@ impl Genome for SdaGenome {
     /// `shared_length` guards the positions indexed, not the values carried.
     fn crossover<R: Rng + ?Sized>(&mut self, other: &mut Self, rng: &mut R) {
         // States past the shorter automaton's length have no counterpart to swap.
-        let Some(shared_length) =
-            NonZeroUsize::new(self.transitions.len().min(other.transitions.len()))
-        else {
+        let shared_length = self.transitions.len().min(other.transitions.len());
+        let Some((start, end)) = super::two_distinct_cut_points(shared_length, rng) else {
             return;
         };
-
-        let (start, end) = super::two_distinct_cut_points(shared_length, rng);
 
         if start == 0 {
             std::mem::swap(&mut self.init_char, &mut other.init_char);
@@ -973,11 +979,16 @@ mod tests {
         }
     }
 
-    /// Mutate a fresh genome `calls` times under `context`, returning the
-    /// running totals of what changed.
-    fn totals_after_mutating(context: &SdaContext, calls: usize) -> (usize, usize, usize) {
+    /// Mutate a fresh genome with alphabet `cap + 1` `calls` times under
+    /// `context`, returning the running totals of what changed.
+    fn totals_after_mutating(
+        cap: u32,
+        context: &SdaContext,
+        calls: usize,
+    ) -> (usize, usize, usize) {
         let mut rng = StdRng::seed_from_u64(3);
-        let mut genome = SdaGenome::random_with_edge_multiplicity_cap(10, 2, 2, &mut rng).unwrap();
+        let mut genome =
+            SdaGenome::random_with_edge_multiplicity_cap(10, cap, 2, &mut rng).unwrap();
 
         let (mut init_chars, mut transitions, mut responses) = (0, 0, 0);
         for _ in 0..calls {
@@ -1062,17 +1073,24 @@ mod tests {
     /// the halves it excludes never move across 200 calls.
     #[test]
     fn the_init_char_rate_decides_whether_the_initial_character_can_move() {
-        let (init_chars, transitions, responses) =
-            totals_after_mutating(&mutation_context(1.0, 0.5), 200);
-        assert!(init_chars > 0, "init_char should be redrawn at rate 1.0");
-        assert_eq!(
-            (transitions, responses),
-            (0, 0),
-            "at rate 1.0 every mutation returns after init_char, touching nothing else"
-        );
+        // Every init_char redraw moves it, at two characters as at more; a
+        // one-character alphabet has nowhere to move it and must not panic.
+        for (cap, expected_moves) in [(0, 0), (1, 200), (3, 200)] {
+            let (init_chars, transitions, responses) =
+                totals_after_mutating(cap, &mutation_context(1.0, 0.5), 200);
+            assert_eq!(
+                init_chars, expected_moves,
+                "cap {cap}: at rate 1.0 every call should move init_char"
+            );
+            assert_eq!(
+                (transitions, responses),
+                (0, 0),
+                "cap {cap}: at rate 1.0 every mutation returns after init_char, touching nothing else"
+            );
+        }
 
         let (init_chars, transitions, responses) =
-            totals_after_mutating(&mutation_context(0.0, 0.5), 200);
+            totals_after_mutating(2, &mutation_context(0.0, 0.5), 200);
         assert_eq!(init_chars, 0, "init_char must never move at rate 0.0");
         assert!(
             transitions > 0 && responses > 0,
@@ -1084,11 +1102,13 @@ mod tests {
     fn the_transition_vs_response_rate_decides_which_half_of_the_table_moves() {
         // init_char is switched off in both cases, so the only choice left is
         // the one under test.
-        let (_, transitions, responses) = totals_after_mutating(&mutation_context(0.0, 1.0), 200);
+        let (_, transitions, responses) =
+            totals_after_mutating(2, &mutation_context(0.0, 1.0), 200);
         assert!(transitions > 0, "targets should be redrawn at rate 1.0");
         assert_eq!(responses, 0, "no response may move at rate 1.0");
 
-        let (_, transitions, responses) = totals_after_mutating(&mutation_context(0.0, 0.0), 200);
+        let (_, transitions, responses) =
+            totals_after_mutating(2, &mutation_context(0.0, 0.0), 200);
         assert_eq!(transitions, 0, "no target may move at rate 0.0");
         assert!(responses > 0, "responses should be redrawn at rate 0.0");
     }
@@ -1172,6 +1192,12 @@ mod tests {
                 assert!(right.transitions[state].iter().all(|&t| t >= 200));
             }
 
+            // Equal-length parents swapped whole would change nothing.
+            assert!(
+                swapped.len() < num_states,
+                "trial {trial_seed} swapped every state"
+            );
+
             // The swapped set must be a single contiguous run, if non-empty.
             if let (Some(&first), Some(&last)) = (swapped.first(), swapped.last()) {
                 let mut expected = Vec::new();
@@ -1197,30 +1223,24 @@ mod tests {
     }
 
     #[test]
-    fn crossover_at_one_shared_state_always_swaps_it_and_init_char() {
-        // The deliberate divergence from EdgeEditGenome, which declines here.
-        // One shared state forces the cut points to (0, 1), so state 0 is
-        // always the segment — and init_char travels with it, which is the
-        // thing edge-edit's genes have no equivalent of.
+    fn crossover_declines_at_a_single_shared_state() {
+        // The only band of one state is the whole automaton, which crossover
+        // never swaps, so neither state 0 nor init_char may move.
         let mut rng = StdRng::seed_from_u64(3);
+        let mut left = SdaGenome::random_with_edge_multiplicity_cap(1, 2, 2, &mut rng).unwrap();
+        let mut right = SdaGenome::random_with_edge_multiplicity_cap(1, 2, 2, &mut rng).unwrap();
+        left.init_char = 0;
+        right.init_char = 2;
+        let left_before = left.clone();
+        let right_before = right.clone();
 
-        for _ in 0..25 {
-            let mut left = SdaGenome::random_with_edge_multiplicity_cap(1, 2, 2, &mut rng).unwrap();
-            let mut right =
-                SdaGenome::random_with_edge_multiplicity_cap(1, 2, 2, &mut rng).unwrap();
-            left.init_char = 0;
-            right.init_char = 2;
-            let left_before = left.clone();
-            let right_before = right.clone();
-
+        // Checked after every call: an even number of swaps would land back
+        // on the starting genomes and read as though nothing had happened.
+        for attempt in 0..25 {
             left.crossover(&mut right, &mut rng);
 
-            assert_eq!(left.init_char, 2, "init_char must travel with state 0");
-            assert_eq!(right.init_char, 0);
-            assert_eq!(left.transitions, right_before.transitions);
-            assert_eq!(right.transitions, left_before.transitions);
-            assert_eq!(left.responses, right_before.responses);
-            assert_eq!(right.responses, left_before.responses);
+            assert_eq!(left, left_before, "attempt {attempt}");
+            assert_eq!(right, right_before, "attempt {attempt}");
         }
     }
 

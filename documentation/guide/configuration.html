@@ -69,7 +69,7 @@
         <td>Best individuals carried forward untouched each generation. Must be
             <b>less than</b> <code>population_size</code>; equal would mean nothing ever
             changes.</td></tr>
-    <tr><td rowspan="3"><code>"steady_state"</code></td>
+    <tr><td rowspan="4"><code>"steady_state"</code></td>
         <td><code>num_mating_events</code></td><td>required, or <code>max_evaluations</code></td>
         <td>Single breeding events to run. One event touches one scope, not the whole
             population.</td></tr>
@@ -81,6 +81,12 @@
         <td>Who the children overwrite. See <a href="new-replacement.html">Add a Replacement
             Policy</a> for the axis. <code>worst</code> is what makes steady-state self-elitist;
             <code>random</code> draws uniformly and gives that up.</td></tr>
+    <tr><td><code>log_interval</code></td><td><code>population_size</code></td>
+        <td>Mating events between two log rows, counted the same whether
+            <code>num_mating_events</code> or <code>max_evaluations</code> sizes the run. The
+            starting population is always row 0, and a run ending between two rows logs a
+            closing one. At least 1. Refused under <code>"generational"</code>, which logs every
+            generation.</td></tr>
   </tbody>
 </table>
 </div>
@@ -105,7 +111,8 @@
   <thead><tr><th><code>type</code></th><th>Key</th><th>What it does</th></tr></thead>
   <tbody>
     <tr><td><code>"global"</code></td><td>none</td>
-        <td>Every individual is a candidate. Consumes no randomness.</td></tr>
+        <td>Every individual is a candidate, shuffled from the run's seeded generator each event,
+            because the order is what breaks a fitness tie.</td></tr>
     <tr><td><code>"random_subset"</code></td><td><code>size</code></td>
         <td><code>size</code> distinct individuals, drawn uniformly without replacement. At least 1
             and at most <code>population_size</code>, and <b>at least 4 under steady-state</b>,
@@ -131,11 +138,11 @@
   <thead><tr><th><code>type</code></th><th>Key</th><th>What it does</th></tr></thead>
   <tbody>
     <tr><td><code>"best"</code></td><td>none</td>
-        <td>Takes the scope's fittest, in rank order. Consumes no randomness; the scope did the
-            drawing.</td></tr>
+        <td>Takes the scope's fittest, in rank order, a tie in the random order the scope drew.
+            Consumes no randomness of its own; the scope did the drawing.</td></tr>
     <tr><td><code>"tournament"</code></td><td><code>tournament_size</code></td>
         <td>Draws <code>tournament_size</code> members of the scope <b>with</b> replacement and takes
-            the best, once per parent. At least 1.</td></tr>
+            the best, the first drawn of a tie, once per parent. At least 1.</td></tr>
   </tbody>
 </table>
 </div>
@@ -152,7 +159,8 @@
   <thead><tr><th><code>type</code></th><th>What it does</th></tr></thead>
   <tbody>
     <tr><td><code>"two_point"</code></td>
-        <td>Two cut points, the middle segment exchanged. The only operator that ships.</td></tr>
+        <td>Two cut points, the middle segment exchanged. Never the whole genome, so a pair sharing
+            fewer than two genes or states does not cross. The only operator that ships.</td></tr>
   </tbody>
 </table>
 </div>
@@ -290,8 +298,8 @@
 
 <ul>
   <li>A dead individual is never scored. It ranks 10% worse than the worst living one, counts as one
-      evaluation, and is left out of the logged statistics. If every individual is dead, the run goes
-      on and that row covers them all.</li>
+      evaluation, and is left out of the logged statistics, though each row's <code>num_dead</code>
+      counts it. If every individual is dead, the run goes on and that row covers them all.</li>
   <li>The starting population is redrawn until all of it is alive. After 10,000 dead draws in a row
       the run stops with an error naming the bounds.</li>
   <li>Each must be finite and not negative, no minimum may exceed its maximum, and bounds no network
@@ -376,11 +384,19 @@
             different node from the file's is used, with a warning.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Outbreaks shorter than this are re-simulated. Set to 1 to disable the re-roll.</td></tr>
-    <tr><td><code>max_epidemic_retries</code></td><td><code>5</code></td>
-        <td>How many re-simulations before accepting a short one. At least 1.</td></tr>
+    <tr><td><code>max_epidemic_retries</code></td><td><code>4</code></td>
+        <td>How many re-simulations after the first attempt before accepting a short one, so at
+        most this plus one simulations per epidemic. <code>0</code> runs each epidemic once.</td></tr>
   </tbody>
 </table>
 </div>
+
+<p>
+  Before v0.95 <code>max_epidemic_retries</code> counted every attempt, the first included, and had
+  a floor of 1. A config that sets it to <code>N</code> now sets it to <code>N - 1</code>, and then
+  replays the same epidemics draw for draw. A config that leaves it out needs no change: the
+  default of 4 retries is the old default of 5 attempts.
+</p>
 
 <h3><code>epi_prof_match</code></h3>
 

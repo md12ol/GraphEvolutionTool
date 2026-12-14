@@ -886,7 +886,7 @@ def fitness(batch):
             },
             num_epidemics,
             min_epidemic_length: 1,
-            max_epidemic_retries: 1,
+            max_epidemic_retries: 0,
         }
     }
 
@@ -905,7 +905,7 @@ def fitness(batch):
             },
             num_epidemics,
             min_epidemic_length: 1,
-            max_epidemic_retries: 1,
+            max_epidemic_retries: 0,
         }
     }
 

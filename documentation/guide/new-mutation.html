@@ -90,14 +90,14 @@ mutation    = { type = "my_mutation", some_param = 0.5 }</code></pre>
   <tbody>
     <tr><td>1</td><td><code>get/src/genomes/genome.rs:198</code></td>
         <td>A variant on <code>enum EdgeEditMutation</code>, plus any parameters it reads.</td></tr>
-    <tr><td>2</td><td><code>get/src/genomes/edge_edit.rs:434</code></td>
+    <tr><td>2</td><td><code>get/src/genomes/edge_edit.rs:427</code></td>
         <td>The arm in <code>EdgeEditGenome::mutate</code> that performs it.</td></tr>
-    <tr><td>3</td><td><code>get/src/config.rs:227</code> and
-        <code>get/src/dispatch.rs:792</code></td>
+    <tr><td>3</td><td><code>get/src/config.rs:232</code> and
+        <code>get/src/dispatch.rs:795</code></td>
         <td>The mirrored variant on <code>enum EdgeEditMutationConfig</code>, and the arm mapping it
             onto the engine enum.</td></tr>
-    <tr><td>4</td><td><code>get/src/py_config.rs:889</code>, <code>:889</code> and
-        <code>config.example.toml:246</code></td>
+    <tr><td>4</td><td><code>get/src/py_config.rs:899</code>, <code>:920</code> and
+        <code>config.example.toml:248</code></td>
         <td><b>Optional.</b> The Python-side variant, its matching arm, and a
             <code>mutation</code> line in the example config.</td></tr>
   </tbody>
@@ -107,15 +107,15 @@ mutation    = { type = "my_mutation", some_param = 0.5 }</code></pre>
 <pre><code class="language-rust">// step 1: genomes/genome.rs:198
 MyMutation { some_param: f64 },
 
-// step 2: genomes/edge_edit.rs:434
+// step 2: genomes/edge_edit.rs:427
 EdgeEditMutation::MyMutation { some_param } =&gt; {
     // exactly one change to `self.genes`
 }
 
-// step 3a: config.rs:227
+// step 3a: config.rs:232
 MyMutation { some_param: f64 },
 
-// step 3b: dispatch.rs:792
+// step 3b: dispatch.rs:795
 EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
     EdgeEditMutation::MyMutation { some_param: *some_param }
 }</code></pre>
@@ -134,14 +134,14 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
   <tbody>
     <tr><td>1</td><td><code>get/src/genomes/genome.rs:211</code></td>
         <td>A variant on <code>enum SdaMutation</code>, plus any parameters it reads.</td></tr>
-    <tr><td>2</td><td><code>get/src/genomes/sda.rs:527</code></td>
+    <tr><td>2</td><td><code>get/src/genomes/sda.rs:533</code></td>
         <td>The arm in <code>SdaGenome::mutate</code> that performs it.</td></tr>
-    <tr><td>3</td><td><code>get/src/config.rs:300</code> and
-        <code>get/src/dispatch.rs:806</code></td>
+    <tr><td>3</td><td><code>get/src/config.rs:305</code> and
+        <code>get/src/dispatch.rs:809</code></td>
         <td>The mirrored variant on <code>enum SdaMutationConfig</code>, and the arm mapping it onto
             the engine enum.</td></tr>
-    <tr><td>4</td><td><code>get/src/py_config.rs:926</code>, <code>:926</code> and
-        <code>config.example.toml:253</code></td>
+    <tr><td>4</td><td><code>get/src/py_config.rs:936</code>, <code>:957</code> and
+        <code>config.example.toml:255</code></td>
         <td><b>Optional.</b> The Python-side variant, its matching arm, and a
             <code>mutation</code> line in the example config.</td></tr>
   </tbody>
@@ -151,13 +151,13 @@ EdgeEditMutationConfig::MyMutation { some_param } =&gt; {
 <pre><code class="language-rust">// step 1: genomes/genome.rs:211
 MyMutation { some_param: f64 },
 
-// step 2: genomes/sda.rs:527
+// step 2: genomes/sda.rs:533
 SdaMutation::MyMutation { some_param } =&gt; self.my_mutation(context, rng),
 
-// step 3a: config.rs:300
+// step 3a: config.rs:305
 MyMutation { some_param: f64 },
 
-// step 3b: dispatch.rs:806
+// step 3b: dispatch.rs:809
 SdaMutationConfig::MyMutation { some_param } =&gt; {
     SdaMutation::MyMutation { some_param: *some_param }
 }</code></pre>

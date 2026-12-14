@@ -97,19 +97,23 @@ pub struct PyGenerationStats {
     pub ci_95: f64,
     /// Individuals scored from the start of the run up to this row.
     pub evaluations: usize,
+    /// Individuals the necrotic filter marks dead when the row is taken; 0
+    /// without the filter.
+    pub num_dead: usize,
 }
 
 #[pymethods]
 impl PyGenerationStats {
     fn __repr__(&self) -> String {
         format!(
-            "GenerationStats(iteration={}, best_fitness={}, mean_fitness={}, std_dev={}, ci_95={}, evaluations={})",
+            "GenerationStats(iteration={}, best_fitness={}, mean_fitness={}, std_dev={}, ci_95={}, evaluations={}, num_dead={})",
             self.iteration,
             self.best_fitness,
             self.mean_fitness,
             self.std_dev,
             self.ci_95,
             self.evaluations,
+            self.num_dead,
         )
     }
 }
@@ -194,14 +198,14 @@ impl PyRunResult {
 
         writeln!(
             file,
-            "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations"
+            "iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations,num_dead"
         )
         .map_err(|err| PyIOError::new_err(format!("could not write to {filename}: {err}")))?;
 
         for row in &self.history {
             writeln!(
                 file,
-                "{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{}",
                 row.iteration,
                 row.best_fitness,
                 row.mean_fitness,
@@ -210,6 +214,7 @@ impl PyRunResult {
                 self.seed,
                 self.run_index,
                 row.evaluations,
+                row.num_dead,
             )
             .map_err(|err| PyIOError::new_err(format!("could not write to {filename}: {err}")))?;
         }
@@ -293,6 +298,7 @@ impl PyRunResult {
                 std_dev: row.std_dev,
                 ci_95: row.ci_95,
                 evaluations: row.evaluations,
+                num_dead: row.num_dead,
             });
         }
         let (patient_zero, patient_zero_sweeps) =
@@ -442,7 +448,7 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("cleanup");
     }
 
-    /// The CSV header names eight columns and each row writes eight values.
+    /// The CSV header and every row must name the same number of columns.
     /// Nothing checked they agree, and a mismatch is silent — every consumer
     /// reads the file by column position.
     #[test]
@@ -462,6 +468,7 @@ mod tests {
                     std_dev: 0.5,
                     ci_95: 0.25,
                     evaluations: 10,
+                    num_dead: 3,
                 },
                 super::PyGenerationStats {
                     iteration: 10,
@@ -470,6 +477,7 @@ mod tests {
                     std_dev: 0.25,
                     ci_95: 0.125,
                     evaluations: 30,
+                    num_dead: 0,
                 },
             ],
             evaluations: 30,
@@ -493,7 +501,7 @@ mod tests {
         let mut lines = text.lines();
         let header = lines.next().expect("a header row");
         let columns = header.split(',').count();
-        assert_eq!(columns, 8, "{header}");
+        assert_eq!(columns, 9, "{header}");
 
         let mut rows = 0;
         for line in lines {
@@ -504,7 +512,12 @@ mod tests {
 
         // The run-level values are stamped onto every row rather than carried
         // per row in memory.
-        assert!(text.lines().nth(1).expect("first row").ends_with("99,0,10"));
+        assert!(
+            text.lines()
+                .nth(1)
+                .expect("first row")
+                .ends_with("99,0,10,3")
+        );
 
         std::fs::remove_dir_all(&folder).expect("cleanup");
     }

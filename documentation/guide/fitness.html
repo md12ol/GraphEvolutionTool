@@ -283,7 +283,8 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
 
 <p>
   An outbreak shorter than <code>min_epidemic_length</code> is discarded and re-simulated, up to
-  <code>max_epidemic_retries</code> attempts; whatever the final attempt produces is kept
+  <code>max_epidemic_retries</code> times after the first attempt, so one epidemic takes at most
+  <code>max_epidemic_retries + 1</code> simulations; whatever the final attempt produces is kept
   regardless. It exists because a fizzled outbreak reports the dice, not the graph. Without it a
   large share of evaluations return near-nothing and selection chases noise.
 </p>
@@ -294,7 +295,15 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
   raising <code>num_epidemics</code>. Accepted deliberately, which is why both values are exposed
   rather than hardcoded. To switch it off set
   <code>min_epidemic_length = 1</code>; <code>0</code> is a validation error, not an off switch.
+  <code>max_epidemic_retries = 0</code> also switches it off, by running each epidemic once.
 </div>
+
+<p>
+  Before v0.95 <code>max_epidemic_retries</code> counted every attempt, the first included. A config
+  that sets it to <code>N</code> now sets it to <code>N - 1</code>, and then replays the same
+  epidemics draw for draw; a config that leaves it out needs no change, since the default moved
+  from 5 attempts to 4 retries, which is the same five simulations.
+</p>
 
 <h3>SIR Parameters</h3>
 
@@ -321,8 +330,9 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
             <a href="configuration.html">Configuration</a>.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Re-roll threshold; <code>1</code> disables.</td></tr>
-    <tr><td><code>max_epidemic_retries</code></td><td><code>5</code></td>
-        <td>Attempts before keeping whatever came out.</td></tr>
+    <tr><td><code>max_epidemic_retries</code></td><td><code>4</code></td>
+        <td>Re-runs of a short outbreak after the first attempt; <code>0</code> runs each
+        epidemic once.</td></tr>
   </tbody>
 </table>
 </div>
@@ -365,7 +375,8 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
   So the objective holds a run seed plus an <b>atomic evaluation counter</b>: each batch increments
   it once and derives that batch's epidemic seed from the pair. Within the batch, epidemic
   <code>i</code> attempt <code>a</code> takes draw
-  <code>i × max_epidemic_retries + a</code>, position-indexed, which is what keeps the
+  <code>i × (max_epidemic_retries + 1) + a</code>, counting the first attempt as
+  <code>a = 0</code>, position-indexed, which is what keeps the
   <a href="#reroll">re-roll</a> compatible with common random numbers and makes scoring
   <b>order-independent</b> across parallel workers.
 </p>
@@ -395,18 +406,18 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
 <h2 id="output">Logs &amp; Results</h2>
 
 <figure>
-<svg viewBox="0 0 700 320" role="img" aria-label="Convergence of a 60-generation edge-edit run scored on epidemic spread: best fitness rises from 10 to 31 infected nodes and the population mean follows it.">
+<svg viewBox="0 0 700 320" role="img" aria-label="Convergence of a 60-generation edge-edit run scored on epidemic spread: best fitness rises from 10 to 34 infected nodes and the population mean follows it.">
   <g style="color:var(--border-firm)">
   <line x1="62" y1="274.0" x2="682" y2="274.0" class="d-stroke" stroke-width="0.6" opacity="0.35"/>
   <text x="54" y="278.0" class="d-text-sm" text-anchor="end">3</text>
   <line x1="62" y1="212.0" x2="682" y2="212.0" class="d-stroke" stroke-width="0.6" opacity="0.35"/>
   <text x="54" y="216.0" class="d-text-sm" text-anchor="end">11</text>
   <line x1="62" y1="150.0" x2="682" y2="150.0" class="d-stroke" stroke-width="0.6" opacity="0.35"/>
-  <text x="54" y="154.0" class="d-text-sm" text-anchor="end">18</text>
+  <text x="54" y="154.0" class="d-text-sm" text-anchor="end">20</text>
   <line x1="62" y1="88.0" x2="682" y2="88.0" class="d-stroke" stroke-width="0.6" opacity="0.35"/>
-  <text x="54" y="92.0" class="d-text-sm" text-anchor="end">26</text>
+  <text x="54" y="92.0" class="d-text-sm" text-anchor="end">28</text>
   <line x1="62" y1="26.0" x2="682" y2="26.0" class="d-stroke" stroke-width="0.6" opacity="0.35"/>
-  <text x="54" y="30.0" class="d-text-sm" text-anchor="end">34</text>
+  <text x="54" y="30.0" class="d-text-sm" text-anchor="end">37</text>
     <line x1="62" y1="26" x2="62" y2="274" class="d-stroke" stroke-width="1.2"/>
     <line x1="62" y1="274" x2="682" y2="274" class="d-stroke" stroke-width="1.2"/>
   <text x="62.0" y="294" class="d-text-sm" text-anchor="middle">0</text>
@@ -415,8 +426,8 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
     <text x="381" y="314" class="d-text-sm" text-anchor="middle">generation</text>
     <text x="16" y="150" class="d-text-sm" text-anchor="middle" transform="rotate(-90 16 150)">nodes infected</text>
 
-    <path d="M62.0 256.9 L72.3 238.8 L82.7 231.4 L93.0 213.1 L103.3 189.6 L113.7 184.4 L124.0 149.6 L134.3 152.5 L144.7 149.0 L155.0 137.9 L165.3 146.5 L175.7 127.2 L186.0 123.7 L196.3 138.0 L206.7 119.9 L217.0 124.2 L227.3 118.2 L237.7 112.1 L248.0 110.0 L258.3 106.9 L268.7 106.9 L279.0 107.7 L289.3 97.0 L299.7 110.6 L310.0 96.0 L320.3 89.4 L330.7 77.8 L341.0 100.7 L351.3 93.5 L361.7 84.5 L372.0 80.1 L382.3 78.9 L392.7 109.8 L403.0 91.3 L413.3 95.0 L423.7 75.0 L434.0 81.3 L444.3 72.1 L454.7 71.4 L465.0 81.1 L475.3 74.6 L485.7 80.7 L496.0 72.2 L506.3 77.7 L516.7 68.6 L527.0 81.6 L537.3 68.9 L547.7 67.2 L558.0 57.0 L568.3 69.3 L578.7 59.0 L589.0 54.4 L599.3 72.0 L609.7 63.9 L620.0 58.2 L630.3 50.7 L640.7 71.5 L651.0 63.3 L661.3 61.3 L671.7 61.1 L682.0 53.9" fill="none" class="d-stroke" stroke-width="1.6" opacity="0.75"/>
-    <path d="M62.0 218.8 L72.3 192.7 L82.7 189.8 L93.0 165.6 L103.3 144.5 L113.7 161.6 L124.0 128.5 L134.3 124.4 L144.7 119.6 L155.0 117.1 L165.3 121.7 L175.7 111.4 L186.0 102.7 L196.3 105.5 L206.7 105.5 L217.0 106.8 L227.3 99.8 L237.7 95.4 L248.0 92.2 L258.3 94.9 L268.7 91.4 L279.0 94.1 L289.3 89.7 L299.7 87.0 L310.0 87.3 L320.3 80.0 L330.7 70.2 L341.0 89.2 L351.3 78.3 L361.7 73.5 L372.0 70.5 L382.3 70.2 L392.7 83.8 L403.0 80.0 L413.3 72.1 L423.7 62.6 L434.0 64.5 L444.3 59.9 L454.7 64.8 L465.0 70.8 L475.3 67.0 L485.7 68.3 L496.0 63.2 L506.3 66.1 L516.7 57.7 L527.0 66.1 L537.3 60.7 L547.7 61.0 L558.0 49.9 L568.3 56.9 L578.7 48.0 L589.0 47.2 L599.3 63.7 L609.7 57.7 L620.0 47.7 L630.3 43.1 L640.7 54.8 L651.0 54.2 L661.3 47.7 L671.7 53.9 L682.0 48.0" fill="none" class="d-stroke-acc" stroke-width="2" style="color:var(--accent)"/>
+    <path d="M62.0 256.9 L72.3 238.7 L82.7 228.9 L93.0 208.7 L103.3 183.8 L113.7 181.3 L124.0 158.2 L134.3 156.0 L144.7 135.2 L155.0 127.3 L165.3 138.4 L175.7 127.0 L186.0 106.3 L196.3 124.8 L206.7 116.4 L217.0 107.6 L227.3 115.8 L237.7 120.6 L248.0 116.0 L258.3 98.4 L268.7 108.4 L279.0 119.7 L289.3 122.1 L299.7 99.8 L310.0 91.9 L320.3 86.8 L330.7 92.2 L341.0 89.3 L351.3 83.0 L361.7 79.9 L372.0 87.9 L382.3 77.8 L392.7 74.5 L403.0 74.2 L413.3 69.6 L423.7 68.5 L434.0 75.4 L444.3 63.8 L454.7 75.0 L465.0 74.3 L475.3 77.0 L485.7 77.4 L496.0 73.0 L506.3 72.2 L516.7 57.6 L527.0 63.7 L537.3 66.0 L547.7 64.5 L558.0 57.7 L568.3 68.1 L578.7 72.7 L589.0 63.2 L599.3 65.7 L609.7 65.6 L620.0 54.3 L630.3 52.6 L640.7 67.1 L651.0 62.3 L661.3 63.9 L671.7 54.7 L682.0 53.5" fill="none" class="d-stroke" stroke-width="1.6" opacity="0.75"/>
+    <path d="M62.0 222.4 L72.3 188.5 L82.7 196.3 L93.0 161.5 L103.3 125.4 L113.7 133.7 L124.0 111.6 L134.3 132.2 L144.7 112.6 L155.0 99.6 L165.3 125.4 L175.7 102.3 L186.0 97.4 L196.3 106.9 L206.7 92.0 L217.0 97.1 L227.3 106.0 L237.7 109.6 L248.0 101.5 L258.3 88.8 L268.7 93.9 L279.0 109.2 L289.3 102.5 L299.7 85.8 L310.0 80.4 L320.3 79.9 L330.7 80.4 L341.0 73.1 L351.3 73.3 L361.7 71.3 L372.0 79.9 L382.3 74.0 L392.7 70.6 L403.0 64.2 L413.3 63.2 L423.7 61.5 L434.0 71.1 L444.3 61.0 L454.7 68.2 L465.0 64.0 L475.3 63.5 L485.7 67.7 L496.0 59.3 L506.3 65.4 L516.7 51.0 L527.0 56.1 L537.3 63.5 L547.7 60.5 L558.0 54.2 L568.3 60.0 L578.7 65.4 L589.0 55.9 L599.3 60.5 L609.7 56.4 L620.0 49.5 L630.3 46.1 L640.7 65.0 L651.0 59.3 L661.3 47.0 L671.7 47.5 L682.0 43.1" fill="none" class="d-stroke-acc" stroke-width="2" style="color:var(--accent)"/>
 
     <rect x="532" y="26" width="140" height="44" rx="6" class="d-fill-bg"/>
     <rect x="532" y="26" width="140" height="44" rx="6" class="d-stroke"/>
@@ -427,20 +438,21 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
   </g>
 </svg>
 <figcaption>An actual run, not a sketch: 40 nodes, population 60, edge-edit genome,
-<code>epi_spread</code>, seed <code>20260821</code>. Best fitness climbs from 9.9 to 30.9 of 40
+<code>epi_spread</code>, seed <code>20260821</code>. Best fitness climbs from 9.9 to 34.3 of 40
 nodes; the mean tracks it a little below, which is what a healthy run looks like. Regenerate with
 <code>tools/make_doc_figures.py</code>.</figcaption>
 </figure>
 
 <p>
   One row per logged iteration: every generation for
-  <a href="variation.html#generational">generational</a>, every <code>population_size</code> events
-  for <a href="variation.html#steady-state">steady-state</a>. Both log the starting population as
+  <a href="variation.html#generational">generational</a>, every <code>log_interval</code> mating
+  events for <a href="variation.html#steady-state">steady-state</a>, <code>population_size</code>
+  unless the config sets it. Both log the starting population as
   iteration 0, so the two share an axis; a steady-state run with patient zero sweeps logs it after
   the opening sweep has rescored it.
 </p>
 
-<pre><code class="language-text" data-no-tint>iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations</code></pre>
+<pre><code class="language-text" data-no-tint>iteration,best_fitness,mean_fitness,std_dev,ci_95,seed,run_index,evaluations,num_dead</code></pre>
 
 <p>
   <code>seed</code> and <code>run_index</code> repeat on every row so that replicate logs can be
@@ -449,7 +461,9 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
   individuals scored since the run began, the starting population included, so runs of different
   population sizes can be plotted against the same budget. A dead SDA counts as one evaluation
   though the objective never sees it, and the four statistics cover only the living, or everyone when nobody
-  is alive.
+  is alive. <code>num_dead</code> is how many individuals the SDA's
+  <a href="configuration.html">dead bounds</a> mark dead when the row is taken, so a row whose
+  statistics cover penalised scores says so; it is 0 in a run without the bounds.
 </p>
 
 <div class="note">

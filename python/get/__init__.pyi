@@ -255,7 +255,15 @@ class EvolutionConfig:
 
         One event touches one scope, not the whole population.
         """
-        def __init__(self, num_mating_events: int | None=None, replacement: ReplacementConfig | None=None, *, max_evaluations: int | None=None) -> None:
+        def __init__(self, num_mating_events: int | None=None, replacement: ReplacementConfig | None=None, *, max_evaluations: int | None=None, log_interval: int | None=None) -> None:
+            ...
+        @property
+        def log_interval(self) -> int | None:
+            """Mating events between log rows, at least 1; `None` means `population_size`.
+
+            Row 0 is always the starting population, and a run ending between two
+            rows logs a closing one.
+            """
             ...
         @property
         def max_evaluations(self) -> int | None:
@@ -297,7 +305,9 @@ class ScopeConfig:
     """The slice of the population one breeding event draws from."""
 
     class Global(ScopeConfig):
-        """Every individual is a candidate. Consumes no randomness."""
+        """Every individual is a candidate, shuffled from the run's seeded
+        generator each event, because the order is what breaks a fitness tie.
+        """
         def __init__(self) -> None:
             ...
 
@@ -317,16 +327,17 @@ class SelectionConfig:
     """Parent-selection strategy."""
 
     class Best(SelectionConfig):
-        """Takes the scope's fittest, in rank order.
+        """Takes the scope's fittest, in rank order, a tie in the random order
+        the scope drew.
 
-        Consumes no randomness — the scope did the drawing.
+        Consumes no randomness of its own: the scope did the drawing.
         """
         def __init__(self) -> None:
             ...
 
     class Tournament(SelectionConfig):
         """Draws `tournament_size` members of the scope with replacement and takes the
-        best, once per parent.
+        best, the first drawn of a tie, once per parent.
         """
         def __init__(self, tournament_size: int) -> None:
             ...
@@ -341,8 +352,9 @@ class CrossoverConfig:
     """Recombination operator."""
 
     class TwoPoint(CrossoverConfig):
-        """Two cut points, the middle segment exchanged. The only operator that
-        ships.
+        """Two cut points, the middle segment exchanged. Never the whole genome,
+        so a pair sharing fewer than two genes or states does not cross. The
+        only operator that ships.
         """
         def __init__(self) -> None:
             ...
@@ -617,7 +629,7 @@ class SirParams:
     Nothing is range-checked here; every field is checked when the config is
     handed to an evolver.
     """
-    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | Sweeps | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=5) -> None:
+    def __init__(self, infection_rate: float, num_epidemics: int, patient_zero: int | Literal['random', 'from_file'] | Sweeps | None=None, min_epidemic_length: int=3, max_epidemic_retries: int=4) -> None:
         ...
     @property
     def infection_rate(self) -> float:
@@ -625,7 +637,7 @@ class SirParams:
         ...
     @property
     def max_epidemic_retries(self) -> int:
-        """Attempts before keeping whatever came out."""
+        """Re-runs of a short outbreak after the first attempt; 0 runs each once."""
         ...
     @property
     def min_epidemic_length(self) -> int:
@@ -797,6 +809,12 @@ class GenerationStats:
     @property
     def mean_fitness(self) -> float:
         """Population mean fitness at this iteration."""
+        ...
+    @property
+    def num_dead(self) -> int:
+        """Individuals the necrotic filter marks dead when the row is taken; 0
+        without the filter.
+        """
         ...
     @property
     def std_dev(self) -> float:

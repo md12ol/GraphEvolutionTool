@@ -63,6 +63,10 @@ pub enum EvolutionConfig {
         /// Which members of the scope a mating event's children overwrite.
         #[serde(default)]
         replacement: ReplacementConfig,
+        /// Mating events between log rows; unset, `population_size`. Counts
+        /// events however the run is sized.
+        #[serde(default)]
+        log_interval: Option<usize>,
     },
     // ADD A STRATEGY STEP 2 — a variant here, carrying your stopping condition
     // and any axis that is yours rather than every strategy's. What every
@@ -134,7 +138,8 @@ pub enum SelectionConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CrossoverConfig {
-    /// Swap one contiguous band between the parents.
+    /// Swap one contiguous band between the parents, never all of what they
+    /// share.
     #[default]
     TwoPoint,
     // ADD A CROSSOVER STEP 3 — a variant here, matching the one added to
@@ -437,7 +442,7 @@ pub struct SirParams {
     /// Outbreaks shorter than this are re-rolled; 1 disables the re-roll.
     #[serde(default = "default_min_epidemic_length")]
     pub min_epidemic_length: usize,
-    /// Attempts before keeping whatever came out.
+    /// Re-runs of a short outbreak after the first attempt; 0 runs each once.
     #[serde(default = "default_max_epidemic_retries")]
     pub max_epidemic_retries: usize,
 }
@@ -594,14 +599,14 @@ fn default_max_mutations() -> usize {
 }
 
 // Both need an explicit function: `#[serde(default)]` yields 0 on a `usize`,
-// and zero retries means no epidemic is ever run.
+// a rejected minimum length and a retry count that quietly ends the re-roll.
 
 fn default_min_epidemic_length() -> usize {
     3
 }
 
 fn default_max_epidemic_retries() -> usize {
-    5
+    4
 }
 
 /// Failure while loading a [`Config`].
@@ -729,16 +734,44 @@ fn reject_stray_fitness_keys(text: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// Refuse `log_interval` in a generational `[evolution]`, reading the raw text.
+///
+/// `Generational` has no such field and `[evolution]` accepts unknown keys, so
+/// serde would drop it and the run would log every generation instead. TOML
+/// only, like [`reject_stray_fitness_keys`]: a config built in Python or Rust
+/// has nowhere to put the key.
+fn reject_generational_log_interval(text: &str) -> Result<(), ConfigError> {
+    let document: toml::Value = match toml::from_str(text) {
+        Ok(value) => value,
+        Err(_) => return Ok(()),
+    };
+    let Some(evolution) = document.get("evolution") else {
+        return Ok(());
+    };
+    let generational =
+        evolution.get("type").and_then(|value| value.as_str()) == Some("generational");
+    if generational && evolution.get("log_interval").is_some() {
+        return Err(invalid(
+            "log_interval",
+            "belongs to the steady-state evolver alone; the generational evolver logs \
+             one row per generation, so remove `log_interval` or set \
+             `type = \"steady_state\"`",
+        ));
+    }
+    Ok(())
+}
+
 impl Config {
     /// Parse a [`Config`] from TOML text, **without** running
     /// [`Config::validate`], which is kept separate so a test can build a
     /// config that deliberately breaks one constraint.
     ///
-    /// Rejects a stray `[fitness] seed` or `patient_zero_updates` and a
-    /// misplaced `target_profile` here rather than there, because none of those
-    /// keys survives deserialization.
+    /// Rejects a stray `[fitness] seed` or `patient_zero_updates`, a misplaced
+    /// `target_profile` and a generational `log_interval` here rather than
+    /// there, because none of those keys survives deserialization.
     pub fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
         reject_stray_fitness_keys(text)?;
+        reject_generational_log_interval(text)?;
         toml::from_str(text).map_err(ConfigError::Toml)
     }
 
@@ -870,7 +903,13 @@ impl Config {
                     ));
                 }
             }
-            EvolutionConfig::SteadyState { .. } => {
+            EvolutionConfig::SteadyState { log_interval, .. } => {
+                if log_interval == Some(0) {
+                    return Err(invalid(
+                        "log_interval",
+                        "must be at least 1: it is the mating events between two log rows",
+                    ));
+                }
                 // Steady-state overwrites members of the scope it bred from,
                 // so the scope must hold the parents and the replaced without
                 // overlap. Generational displaces nobody, so this cannot be a
@@ -1265,13 +1304,6 @@ impl Config {
             ));
         }
 
-        if sir.max_epidemic_retries == 0 {
-            return Err(invalid(
-                "max_epidemic_retries",
-                "must be at least 1, or no epidemic is ever run",
-            ));
-        }
-
         // Sweeps fall between steady-state mating events, and a generational
         // run has no point to put them, so it would ignore the key in silence.
         if let Some(PatientZero::Sweeps(count)) = sir.patient_zero
@@ -1582,11 +1614,11 @@ num_epidemics  = 30
     #[test]
     fn omitted_retry_settings_default_to_the_cpp_constants() {
         // Both need explicit default fns: `#[serde(default)]` on a `usize`
-        // gives 0, and zero retries would run no epidemic at all.
+        // gives 0, and zero retries would quietly turn the re-roll off.
         match fitness_of(&config_text("")) {
             FitnessConfig::EpiSpread { sir } => {
                 assert_eq!(sir.min_epidemic_length, 3);
-                assert_eq!(sir.max_epidemic_retries, 5);
+                assert_eq!(sir.max_epidemic_retries, 4);
                 assert_eq!(sir.patient_zero, None);
             }
             other => panic!("expected epi_spread, got {other:?}"),
@@ -2022,6 +2054,42 @@ num_epidemics  = 30
     }
 
     #[test]
+    fn log_interval_is_steady_state_only_and_at_least_one() {
+        // Generational would otherwise drop the key in silence and log every
+        // generation, which reads as the interval having been honoured.
+        let generational = config_text("").replace(
+            "num_generations = 500",
+            "num_generations = 500\nlog_interval    = 5",
+        );
+        let error = Config::from_toml_str(&generational).expect_err("generational has no interval");
+        match &error {
+            ConfigError::Validation { field, constraint } => {
+                assert_eq!(*field, "log_interval");
+                assert!(constraint.contains("generational"), "{constraint}");
+            }
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+
+        for (interval, accepted) in [(0, false), (1, true)] {
+            let text = config_text("").replace(
+                "type            = \"generational\"\nnum_generations = 500",
+                &format!(
+                    "type              = \"steady_state\"\nnum_mating_events = 1000\n\
+                     log_interval      = {interval}"
+                ),
+            );
+            let config = Config::from_toml_str(&text).expect("steady-state config should parse");
+            if accepted {
+                config
+                    .validate()
+                    .expect("an interval of one logs every event");
+            } else {
+                assert_eq!(validation_field(&config), "log_interval");
+            }
+        }
+    }
+
+    #[test]
     fn the_scope_size_and_the_tournament_size_are_independent() {
         // The regression this whole split exists to prevent: one number sizing
         // both the scope and the tournament. Steady-state needs a scope of at
@@ -2032,6 +2100,7 @@ num_epidemics  = 30
             num_mating_events: Some(1000),
             max_evaluations: None,
             replacement: ReplacementConfig::Worst,
+            log_interval: None,
         };
         config.scope = ScopeConfig::RandomSubset { size: 6 };
         config.selection = SelectionConfig::Best;
@@ -2103,6 +2172,7 @@ num_epidemics  = 30
             num_mating_events: None,
             max_evaluations: Some(population),
             replacement: ReplacementConfig::Worst,
+            log_interval: None,
         };
         config
             .validate()
@@ -2139,6 +2209,7 @@ num_epidemics  = 30
             num_mating_events: Some(1000),
             max_evaluations: None,
             replacement: ReplacementConfig::Worst,
+            log_interval: None,
         };
         assert_eq!(validation_field(&config), "size");
     }
@@ -2408,13 +2479,12 @@ num_epidemics  = 30
         config_with_fitness(&format!("{SIR_BASE}min_epidemic_length = 1\n"))
             .validate()
             .expect("min_epidemic_length = 1 disables the re-roll and is legal");
-    }
 
-    #[test]
-    fn a_zero_max_epidemic_retries_is_rejected() {
-        let config = config_with_fitness(&format!("{SIR_BASE}max_epidemic_retries = 0\n"));
-
-        assert_eq!(validation_field(&config), "max_epidemic_retries");
+        // Retries count re-runs after the first attempt, so 0 still runs each
+        // epidemic once.
+        config_with_fitness(&format!("{SIR_BASE}max_epidemic_retries = 0\n"))
+            .validate()
+            .expect("max_epidemic_retries = 0 runs each epidemic once and is legal");
     }
 
     /// A generational run would ignore the sweeps without a word, and the
@@ -2440,6 +2510,7 @@ num_epidemics  = 30
                 num_mating_events: None,
                 max_evaluations: Some(budget),
                 replacement: ReplacementConfig::Worst,
+                log_interval: None,
             };
             config.validate().expect("steady-state may sweep");
 

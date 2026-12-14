@@ -84,4 +84,4 @@ num_epidemics        = 20
 patient_zero         = 0   # pinned, so every individual is scored from the
                            # same starting node; omit for a fresh random one
 min_epidemic_length  = 3   # outbreaks shorter than this are re-rolled,
-max_epidemic_retries = 5   # up to this many times. Set length to 1 to disable.
+max_epidemic_retries = 4   # up to this many more times. Set length to 1 to disable.

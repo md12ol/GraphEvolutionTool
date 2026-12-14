@@ -43,8 +43,11 @@
 
 <div class="callout">
   <p>
-    <b>A policy may consume randomness.</b> <code>worst</code> reads the scope's fitnesses and
-    nothing else; <code>random</code> draws from the run's seeded stream. Either is reproducible from
+    <b>A policy may consume randomness.</b> <code>worst</code> draws nothing of its own: it ranks
+    the scope through <code>ranked</code>, as <code>best</code> selection does, so a tie keeps the
+    random order the scope drew and the two read one ranking, which never makes a tied member both a
+    parent and one of the replaced. <code>random</code> draws from the run's seeded stream. Either is
+    reproducible from
     a seed, but adding or removing a drawing policy changes what every later draw in the run sees, so
     runs are only comparable against others using the same policy.
   </p>
@@ -80,12 +83,12 @@ replacement       = { type = "random" }   # or "worst", the default</code></pre>
 <table>
   <thead><tr><th>Step</th><th>Where</th><th>What</th></tr></thead>
   <tbody>
-    <tr><td>1</td><td><code>get/src/evolver/replacement.rs:15</code></td>
+    <tr><td>1</td><td><code>get/src/evolver/replacement.rs:16</code></td>
         <td>the variant, and any parameters it needs</td></tr>
     <tr><td>2</td><td><code>get/src/evolver/replacement.rs:61</code></td>
         <td>the arm naming who the children overwrite; the match is exhaustive</td></tr>
-    <tr><td>3</td><td><code>get/src/config.rs:104</code>, <code>get/src/dispatch.rs:834</code>,
-        <code>get/src/py_config.rs:261</code> and <code>:807</code></td>
+    <tr><td>3</td><td><code>get/src/config.rs:108</code>, <code>get/src/dispatch.rs:837</code>,
+        <code>get/src/py_config.rs:263</code> and <code>:817</code></td>
         <td>what a user names under <code>replacement</code>, the arm building it, and the Python
         mirror</td></tr>
   </tbody>
@@ -105,7 +108,7 @@ replacement       = { type = "random" }   # or "worst", the default</code></pre>
   the victims:
 </p>
 
-<pre><code class="language-rust">// step 1: evolver/replacement.rs:15
+<pre><code class="language-rust">// step 1: evolver/replacement.rs:16
 Tournament { size: usize },
 
 // step 2: evolver/replacement.rs:61
@@ -143,17 +146,17 @@ where
 
 <h2>Step 3: The Three Places a Name Arrives From</h2>
 
-<pre><code class="language-rust">// step 3: config.rs:104
+<pre><code class="language-rust">// step 3: config.rs:108
 Tournament { size: usize },
 
-// step 3: dispatch.rs:834
+// step 3: dispatch.rs:837
 ReplacementConfig::Tournament { size } =&gt; Replacement::Tournament { size: *size },
 
-// step 3: py_config.rs:261   (optional)
+// step 3: py_config.rs:263   (optional)
 #[pyo3(constructor = (size))]
 Tournament { size: usize },
 
-// step 3: py_config.rs:807   (optional, the matching arm)
+// step 3: py_config.rs:817   (optional, the matching arm)
 PyReplacementConfig::Tournament { size } =&gt; {
     table.insert("type".to_string(), Value::String("tournament".to_string()));
     table.insert("size".to_string(), integer("size", *size)?);

@@ -38,14 +38,16 @@ pub struct SirSampleParams {
     /// Outbreaks shorter than this are re-rolled. **Set to 1 to disable the
     /// re-roll**, since every epidemic has `length >= 1`.
     pub min_epidemic_length: usize,
-    /// Attempts before keeping whatever came out. At least 1.
+    /// Re-runs of a short outbreak after the first attempt, so at most
+    /// `max_epidemic_retries + 1` simulations per epidemic. 0 runs each once.
     pub max_epidemic_retries: usize,
 }
 
 /// The seeds one batch draws its epidemics from.
 ///
-/// Epidemic `i` attempt `a` uses `seeds[i * max_epidemic_retries + a]`. Two
-/// properties depend on that fixed position, and both break quietly:
+/// Epidemic `i` attempt `a` uses `seeds[i * (max_epidemic_retries + 1) + a]`,
+/// the first attempt being `a = 0`. Two properties depend on that fixed
+/// position, and both break quietly:
 ///
 /// - **Every graph in a batch draws from this same pool**, so fitness
 ///   differences reflect the graph rather than the dice. A retry only changes
@@ -61,10 +63,11 @@ pub(crate) fn epidemic_seeds(
     num_epidemics: usize,
     max_epidemic_retries: usize,
 ) -> Vec<u64> {
+    let pool_size = num_epidemics * (max_epidemic_retries + 1);
     let mut stream = ChaCha8Rng::seed_from_u64(batch_seed);
-    let mut seeds = Vec::with_capacity(num_epidemics * max_epidemic_retries);
+    let mut seeds = Vec::with_capacity(pool_size);
 
-    for _ in 0..num_epidemics * max_epidemic_retries {
+    for _ in 0..pool_size {
         seeds.push(stream.random::<u64>());
     }
     seeds
@@ -72,20 +75,17 @@ pub(crate) fn epidemic_seeds(
 
 /// Run one graph's epidemics, re-rolling short ones.
 ///
-/// Panics if `num_epidemics` or `max_epidemic_retries` is zero: with no
-/// epidemics the objective averages nothing, producing the `NaN` the `Fitness`
-/// contract forbids. Config validation rejects both at load.
+/// Panics if `num_epidemics` is zero: with no epidemics the objective averages
+/// nothing, producing the `NaN` the `Fitness` contract forbids. Config
+/// validation rejects it at load.
 pub fn simulate_epidemics(
     graph: &Graph,
     params: &SirSampleParams,
     batch_seed: u64,
 ) -> Vec<Epidemic> {
     assert!(params.num_epidemics > 0, "num_epidemics must be at least 1",);
-    assert!(
-        params.max_epidemic_retries > 0,
-        "max_epidemic_retries must be at least 1",
-    );
 
+    let attempts = params.max_epidemic_retries + 1;
     let seeds = epidemic_seeds(
         batch_seed,
         params.num_epidemics,
@@ -96,8 +96,8 @@ pub fn simulate_epidemics(
     for epidemic in 0..params.num_epidemics {
         let mut kept = None;
 
-        for attempt in 0..params.max_epidemic_retries {
-            let seed = seeds[epidemic * params.max_epidemic_retries + attempt];
+        for attempt in 0..attempts {
+            let seed = seeds[epidemic * attempts + attempt];
             let mut rng = ChaCha8Rng::seed_from_u64(seed);
             let candidate = sir_sim(graph, &params.epidemic, &mut rng);
             let long_enough = candidate.length >= params.min_epidemic_length;
@@ -485,9 +485,10 @@ mod tests {
         (graph, params)
     }
 
-    /// Where epidemic `i` attempt `a` sits in the seed pool.
+    /// Where epidemic `i` attempt `a` sits in the seed pool: each epidemic
+    /// owns `max_epidemic_retries + 1` consecutive seeds, one per attempt.
     fn slot(params: &SirSampleParams, epidemic: usize, attempt: usize) -> usize {
-        epidemic * params.max_epidemic_retries + attempt
+        epidemic * (params.max_epidemic_retries + 1) + attempt
     }
 
     /// The epidemic one pool seed produces — what `simulate_epidemics` must be
@@ -588,26 +589,29 @@ mod tests {
     #[test]
     fn an_unreachable_min_length_exhausts_the_retries_and_keeps_the_last() {
         // `length` is at most 2 here, so nothing ever satisfies 3 and every
-        // epidemic runs all five attempts. The kept epidemic must be the last.
-        let (graph, params) = coin_flip_sample(12, 3, 5);
-        let seeds = epidemic_seeds(5150, params.num_epidemics, params.max_epidemic_retries);
+        // epidemic runs the first attempt plus every retry. The kept epidemic
+        // must be the last; at 0 retries that is the only one.
+        for retries in [0, 4] {
+            let (graph, params) = coin_flip_sample(12, 3, retries);
+            let seeds = epidemic_seeds(5150, params.num_epidemics, params.max_epidemic_retries);
 
-        let epidemics = simulate_epidemics(&graph, &params, 5150);
+            let epidemics = simulate_epidemics(&graph, &params, 5150);
 
-        for (index, epidemic) in epidemics.iter().enumerate() {
-            let last = slot(&params, index, params.max_epidemic_retries - 1);
-            let final_attempt = epidemic_from_seed(&graph, &params, seeds[last]);
-            assert_eq!(
-                *epidemic, final_attempt,
-                "epidemic {index} kept the wrong attempt"
+            for (index, epidemic) in epidemics.iter().enumerate() {
+                let last = slot(&params, index, params.max_epidemic_retries);
+                let final_attempt = epidemic_from_seed(&graph, &params, seeds[last]);
+                assert_eq!(
+                    *epidemic, final_attempt,
+                    "retries {retries}: epidemic {index} kept the wrong attempt"
+                );
+            }
+            assert!(
+                epidemics
+                    .iter()
+                    .any(|epidemic| epidemic.length < params.min_epidemic_length),
+                "a short epidemic must be kept rather than looped on forever",
             );
         }
-        assert!(
-            epidemics
-                .iter()
-                .any(|epidemic| epidemic.length < params.min_epidemic_length),
-            "a short epidemic must be kept rather than looped on forever",
-        );
     }
 
     #[test]
@@ -621,7 +625,7 @@ mod tests {
         for (index, epidemic) in epidemics.iter().enumerate() {
             // Replay every attempt this epidemic could have made.
             let mut attempts = Vec::new();
-            for attempt in 0..params.max_epidemic_retries {
+            for attempt in 0..=params.max_epidemic_retries {
                 let seed = seeds[slot(&params, index, attempt)];
                 attempts.push(epidemic_from_seed(&graph, &params, seed));
             }
@@ -630,7 +634,7 @@ mod tests {
             let first_ok = attempts
                 .iter()
                 .position(|candidate| candidate.length >= params.min_epidemic_length);
-            let expected = first_ok.unwrap_or(params.max_epidemic_retries - 1);
+            let expected = first_ok.unwrap_or(params.max_epidemic_retries);
 
             assert_eq!(*epidemic, attempts[expected], "epidemic {index}");
             if first_ok == Some(0) {
@@ -647,13 +651,6 @@ mod tests {
     #[should_panic(expected = "num_epidemics must be at least 1")]
     fn no_epidemics_at_all_is_rejected_rather_than_averaged() {
         let (graph, params) = coin_flip_sample(0, 1, 5);
-        simulate_epidemics(&graph, &params, 1);
-    }
-
-    #[test]
-    #[should_panic(expected = "max_epidemic_retries must be at least 1")]
-    fn no_attempts_at_all_is_rejected() {
-        let (graph, params) = coin_flip_sample(4, 1, 0);
         simulate_epidemics(&graph, &params, 1);
     }
 

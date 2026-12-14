@@ -86,15 +86,15 @@ radius = 3</code></pre>
   <tbody>
     <tr><td>1</td><td><code>get/src/evolver/scope.rs:12</code></td>
         <td>the variant, and whatever it needs to locate a slice</td></tr>
-    <tr><td>2</td><td><code>get/src/evolver/scope.rs:52</code></td>
+    <tr><td>2</td><td><code>get/src/evolver/scope.rs:64</code></td>
         <td>the arm filling the buffer with your indices</td></tr>
-    <tr><td>3</td><td><code>get/src/config.rs:86</code></td>
+    <tr><td>3</td><td><code>get/src/config.rs:90</code></td>
         <td>the variant a user names under <code>[scope]</code>, plus any constraint on it</td></tr>
-    <tr><td>4</td><td><code>get/src/dispatch.rs:820</code></td>
+    <tr><td>4</td><td><code>get/src/dispatch.rs:823</code></td>
         <td>the arm mapping that config variant onto the engine one</td></tr>
-    <tr><td>5</td><td><code>get/src/py_config.rs:277</code> and <code>:831</code></td>
+    <tr><td>5</td><td><code>get/src/py_config.rs:279</code> and <code>:841</code></td>
         <td>the Python mirror, optional</td></tr>
-    <tr><td>6</td><td><code>config.example.toml:221</code></td>
+    <tr><td>6</td><td><code>config.example.toml:223</code></td>
         <td>a commented-out block naming your variant: optional, and the step people skip</td></tr>
   </tbody>
 </table>
@@ -109,7 +109,7 @@ radius = 3</code></pre>
 <pre><code class="language-rust">// step 1: evolver/scope.rs:12
 Neighbourhood { radius: usize },
 
-// step 2: evolver/scope.rs:52
+// step 2: evolver/scope.rs:64
 Scope::Neighbourhood { radius } =&gt; {
     let centre = rng.random_range(0..population_len);
     for offset in 0..=(radius * 2) {
@@ -142,8 +142,12 @@ Scope::Neighbourhood { radius } =&gt; {
 </div>
 
 <p>
-  Leave the indices <b>unordered</b>. Anything needing them ranked sorts its own copy, which for a
-  small subset beats sorting a global scope nobody was going to read in order.
+  <b>The order you push the indices in matters</b>: leave it random. Selection and replacement rank
+  their own copy with a stable sort by fitness, so members of equal fitness keep your order, and that
+  order is the event's tie-break. <code>RandomSubset</code> is random already because it pushes in
+  the order it draws; <code>Global</code> shuffles. The example above pushes its window in order
+  from <code>centre</code>, so as written its ties would favour the members nearest that start:
+  shuffle what it pushed, from <code>rng</code>, to make them random.
 </p>
 
 <div class="tip">
@@ -155,10 +159,10 @@ Scope::Neighbourhood { radius } =&gt; {
 
 <p>One change, two files. The config variant, and the arm mapping it onto the engine variant:</p>
 
-<pre><code class="language-rust">// step 3: config.rs:86
+<pre><code class="language-rust">// step 3: config.rs:90
 Neighbourhood { radius: usize },
 
-// step 4: dispatch.rs:820
+// step 4: dispatch.rs:823
 ScopeConfig::Neighbourhood { radius } =&gt; {
     Scope::Neighbourhood { radius: *radius }
 }</code></pre>
@@ -189,15 +193,15 @@ ScopeConfig::Neighbourhood { radius } =&gt; {
 <p>
   Skipping these makes the scope TOML-only: it still runs from a config file and from the Rust
   library, and a Python caller simply cannot name it. Step 5 is the mirrored variant on
-  <code>PyScopeConfig</code> (<code>get/src/py_config.rs:277</code>) and its arm in the conversion
-  that writes the <code>[scope]</code> table (<code>:831</code>):
+  <code>PyScopeConfig</code> (<code>get/src/py_config.rs:279</code>) and its arm in the conversion
+  that writes the <code>[scope]</code> table (<code>:841</code>):
 </p>
 
-<pre><code class="language-rust">// step 5: py_config.rs:277
+<pre><code class="language-rust">// step 5: py_config.rs:279
 #[pyo3(constructor = (radius))]
 Neighbourhood { radius: usize },
 
-// step 5: py_config.rs:831
+// step 5: py_config.rs:841
 PyScopeConfig::Neighbourhood { radius } =&gt; {
     table.insert("type".to_string(), Value::String("neighbourhood".to_string()));
     table.insert("radius".to_string(), integer("radius", *radius)?);
@@ -206,7 +210,7 @@ PyScopeConfig::Neighbourhood { radius } =&gt; {
 <p>
   Write <b>your own parameters and no other block's</b>: the arm is building the
   <code>[scope]</code> table alone. Step 6 is a commented-out block in
-  <code>config.example.toml:221</code>.
+  <code>config.example.toml:223</code>.
 </p>
 
 <div class="callout">
@@ -242,10 +246,10 @@ fn neighbourhood_stays_in_range_and_is_reproducible() {
 }</code></pre>
 
 <p>
-  Read the two tests already in that module first. <code>a_global_scope_is_every_index_and_
-  consumes_no_randomness</code> shows how to assert that a scope leaves the RNG stream untouched,
-  worth copying if yours is deterministic, because a scope that quietly draws is what makes two runs
-  with the same seed diverge. <code>a_random_subset_is_distinct_and_the_size_asked_for</code> is the
+  Read the two tests already in that module first. <code>a_global_scope_is_every_index_in_a_
+  seeded_random_order</code> shows how to assert that the order really varies and that the same
+  seed draws the same order again, both worth copying, because an order that never varies hands
+  every tie to the same members. <code>a_random_subset_is_distinct_and_the_size_asked_for</code> is the
   distinctness assertion: collect into a <code>HashSet</code> and check the length is unchanged.
 </p>
 

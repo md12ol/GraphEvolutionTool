@@ -130,6 +130,7 @@ the two evolution strategies cannot drift apart on what a mutation means.</figca
     <tr><td><a href="pipeline.html#sda">SDA</a></td>
         <td>Two-point over states</td>
         <td>Redraw <code>init_char</code>, one transition target, or one response.
+            An <code>init_char</code> redraw always picks a different character.
             <code>init_char_mutation_rate</code> (default <code>0.04</code>) picks
             <code>init_char</code> versus the rest;
             <code>transition_vs_response_rate</code> (default <code>0.5</code>) splits the
@@ -178,9 +179,13 @@ the two evolution strategies cannot drift apart on what a mutation means.</figca
 <p>
   Each axis owns its own parameters and neither reads the other:
   <code>size</code> belongs to <code>[scope]</code>, <code>tournament_size</code> to
-  <code>[selection]</code>. Ordering is by fitness with ties broken by <b>lower index</b>, so an
-  event's outcome depends only on which indices were drawn, not on the order the generator produced
-  them. Arity is fixed at <b>2 parents, 2 children, 2 replaced</b>.
+  <code>[selection]</code>. Ordering is by fitness, and a <b>tie breaks at random</b>: a lower index
+  carries no advantage. The scope comes back in a random order and the ranking keeps that order among
+  tied members, so <code>best</code> and <code>worst</code> read one ranking per event and a tie never
+  makes a member both a parent and one of the replaced; a <code>tournament</code> pick keeps the first
+  drawn of its tied entrants. The order is drawn from the run's seeded generator, so a seeded run
+  still repeats exactly. The elites a generation carries forward and the reported best still break a
+  tie by lower index. Arity is fixed at <b>2 parents, 2 children, 2 replaced</b>.
 </p>
 
 <div class="note">
@@ -300,11 +305,12 @@ the two evolution strategies cannot drift apart on what a mutation means.</figca
 </div>
 
 <p>
-  <b>Logging cadence:</b> the starting population as iteration 0, then one row per
-  <code>population_size</code> events, a "generation equivalent", and a closing row when the run
-  ends between two of them, so the last row always carries the final evaluation count and
-  <code>history.len() == num_mating_events.div_ceil(population_size) + 1</code> for a run that is not
-  stopped early by <code>max_evaluations</code>. Logging every event would give a 100,000-row history.
+  <b>Logging cadence:</b> the starting population as iteration 0, then one row every
+  <code>[evolution] log_interval</code> events, <code>population_size</code> when it is unset (a
+  "generation equivalent"), and a closing row when the run ends between two of them, whether
+  <code>num_mating_events</code> or <code>max_evaluations</code> stopped it. So the last row always
+  carries the final evaluation count, and a run of <code>n</code> events logs
+  <code>n.div_ceil(log_interval) + 1</code> rows. Logging every event would give a 100,000-row history.
   A patient zero sweep that falls due on a logged event runs before that row, so with sweeps on,
   iteration 0 is the starting population as the opening sweep rescored it, and its evaluation count
   includes that sweep.

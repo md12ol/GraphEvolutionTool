@@ -2,7 +2,6 @@
 //! draws from, and the null gene.
 
 use std::fmt;
-use std::num::NonZeroUsize;
 use std::str::FromStr;
 use std::sync::Arc;
 #[cfg(test)]
@@ -395,19 +394,13 @@ impl Genome for EdgeEditGenome {
     }
 
     /// Two-point crossover: swap the half-open gene segment `[start, end)`,
-    /// leaving the genes outside it untouched on both sides.
-    ///
-    /// Declines to cross below two shared genes: with one there is a single
-    /// possible pair of cut points, so nothing is being chosen.
+    /// leaving the genes outside it untouched on both sides. The segment is
+    /// never every shared gene, so below two shared genes nothing crosses.
     fn crossover<R: Rng + ?Sized>(&mut self, other: &mut Self, rng: &mut R) {
-        let Some(shared_length) = NonZeroUsize::new(self.genes.len().min(other.genes.len())) else {
+        let shared_length = self.genes.len().min(other.genes.len());
+        let Some((start, end)) = super::two_distinct_cut_points(shared_length, rng) else {
             return;
         };
-        if shared_length.get() < 2 {
-            return;
-        }
-
-        let (start, end) = super::two_distinct_cut_points(shared_length, rng);
         for index in start..end {
             std::mem::swap(&mut self.genes[index], &mut other.genes[index]);
         }
@@ -754,10 +747,8 @@ mod tests {
 
     #[test]
     fn crossover_declines_at_a_single_shared_gene() {
-        // With one shared gene there is only one possible pair of cut points,
-        // so the segment is forced rather than chosen and the exchange carries
-        // nothing a plain gene swap would not. SdaGenome deliberately does
-        // cross at this length, because its state 0 takes init_char with it.
+        // The only band of one shared gene is all of it, which crossover
+        // never swaps.
         let mut left =
             EdgeEditGenome::new_with_operators(vec![marked(1)], EdgeEditOperators::uniform());
         let right_genes = vec![marked(91), marked(92), marked(93)];

@@ -378,8 +378,8 @@ applies, so a file this page hands you loads.</p>
                 </div>
                 <div class="cb-field">
                   <label class="cb-label" for="max_epidemic_retries">Retries <span class="key">max_epidemic_retries</span></label>
-                  <input type="number" id="max_epidemic_retries" min="1" step="1" value="5">
-                  <p class="cb-hint" data-hint="max_epidemic_retries">Attempts before keeping whatever came out.</p>
+                  <input type="number" id="max_epidemic_retries" min="0" step="1" value="4">
+                  <p class="cb-hint" data-hint="max_epidemic_retries">Re-runs after the first attempt. 0 runs each once.</p>
                 </div>
               </div>
             </div>
@@ -530,7 +530,7 @@ whose genome expresses to its own edges under this config.</p>
     replacement: "worst", crossover: "two_point", seed_base_graph: "true",
     fill_or_clear_probability: 0,
     init_state: 0, init_char_mutation_rate: 0.04, transition_vs_response_rate: 0.5,
-    min_epidemic_length: 3, max_epidemic_retries: 5,
+    min_epidemic_length: 3, max_epidemic_retries: 4,
     density_weight: 1
   };
   STRUCT_FAMILIES.forEach(function (f) {
@@ -973,8 +973,7 @@ whose genome expresses to its own edges under this config.</p>
           int: true, min: 1, optional: true, minMsg: "must be at least 1; 1 disables the re-roll"
         }));
         opt(L, "max_epidemic_retries", num("max_epidemic_retries", "", {
-          int: true, min: 1, optional: true,
-          minMsg: "must be at least 1, or no epidemic is ever run"
+          int: true, min: 0, optional: true
         }));
 
         if (state.fitness === "epi_prof_match") {
