@@ -308,9 +308,12 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
 
 <p>
   Before v0.95 <code>max_epidemic_retries</code> counted every attempt, the first included. A config
-  that sets it to <code>N</code> now sets it to <code>N - 1</code>, and then replays the same
-  epidemics draw for draw; a config that leaves it out needs no change, since the default moved
-  from 5 attempts to 4 retries, which is the same five simulations.
+  that sets it to <code>N</code> now sets it to <code>N - 1</code>; a config that leaves it out needs
+  no change, since the default moved from 5 attempts to 4 retries, which is the same five
+  simulations. A converted config does not replay an earlier release's run at the same seed: a
+  steady-state run scores every network under <a href="#dice">epidemics of its own</a>, where before
+  v0.95 each batch shared one seed, so its scores differ, and breeding draws differ under either
+  strategy.
 </p>
 
 <h3>SIR Parameters</h3>

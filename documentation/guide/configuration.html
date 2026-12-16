@@ -409,9 +409,17 @@
 
 <p>
   Before v0.95 <code>max_epidemic_retries</code> counted every attempt, the first included, and had
-  a floor of 1. A config that sets it to <code>N</code> now sets it to <code>N - 1</code>, and then
-  replays the same epidemics draw for draw. A config that leaves it out needs no change: the
-  default of 4 retries is the old default of 5 attempts.
+  a floor of 1. A config that sets it to <code>N</code> now sets it to <code>N - 1</code>, which
+  allows the same number of simulations. A config that leaves it out needs no change: the default of
+  4 retries is the old default of 5 attempts.
+</p>
+
+<p>
+  A converted config does not replay an earlier release's run at the same seed. A steady-state run
+  scores every network under <a href="fitness.html#dice">epidemics of its own</a>, where before v0.95
+  each batch shared one seed, so its scores differ. Breeding draws differ under either strategy:
+  edge-edit <a href="pipeline.html#neighbour-pick">picks a neighbour by edge weight</a>, and
+  <a href="variation.html#event">fitness ties</a> break at random.
 </p>
 
 <h3><code>epi_prof_match</code></h3>
