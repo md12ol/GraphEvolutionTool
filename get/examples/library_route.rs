@@ -87,10 +87,11 @@ impl Fitness for Regularity {
         Direction::Maximize
     }
 
-    // `evaluate_batch` is left at its default, which runs `evaluate` across
-    // rayon. Override it only if scoring is stochastic — the default would
-    // draw a fresh sample per graph, and scores inside one batch would stop
-    // being comparable — or if a batch can be scored more cheaply at once.
+    // `evaluate_batch` and `evaluate_each` are left at their defaults, which
+    // run `evaluate` across rayon. A stochastic objective overrides both: the
+    // first to score a whole batch under one draw, the second to give every
+    // graph a draw of its own. Override `evaluate_batch` alone if a batch can
+    // be scored more cheaply at once.
 }
 
 const NUM_NODES: usize = 30;

@@ -83,6 +83,12 @@ impl Fitness for Regularity {
     }
 }</code></pre>
 
+<p>
+  An objective with randomness of its own also overrides <code>evaluate_batch</code>, for one draw
+  shared by a whole generation, and <code>evaluate_each</code>, for a draw per network under
+  steady-state. See <a href="new-fitness.html#stochastic">Add an Objective</a>.
+</p>
+
 <h2>Assembling a Run, in Four Parts</h2>
 
 <p>
@@ -155,6 +161,7 @@ let outcome = evolver.run(&amp;fitness, seed);</code></pre>
     <tr><td><b>Context</b></td><td><code>GenerationalContext</code></td><td><code>SteadyStateContext</code></td></tr>
     <tr><td><b>Stops after</b></td><td><code>num_generations</code>, or <code>max_evaluations</code> first</td><td><code>num_mating_events</code>, or <code>max_evaluations</code> first</td></tr>
     <tr><td><b>Its own knob</b></td><td><code>elite_count</code>, how many survive intact</td><td><code>replacement</code>, who the children overwrite; <code>log_interval</code>, the mating events between log rows; and <code>patient_zero_updates</code>, how many times patient zero is re-chosen over the population</td></tr>
+    <tr><td><b>A stochastic objective's draws</b></td><td>One per generation, shared by everyone</td><td>One of its own for every network scored</td></tr>
   </tbody>
 </table>
 </div>

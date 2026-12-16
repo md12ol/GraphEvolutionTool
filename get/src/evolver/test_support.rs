@@ -201,6 +201,45 @@ impl Fitness for FavouriteNode {
     }
 }
 
+/// Node count, recording the seed number each graph of each batch was handed,
+/// numbered from zero as an epidemic objective takes them: one for a whole
+/// batch, or one per graph.
+#[derive(Default)]
+pub(crate) struct SeedLog {
+    next: AtomicUsize,
+    pub(crate) batches: Mutex<Vec<Vec<usize>>>,
+}
+
+impl SeedLog {
+    fn record(&self, graphs: &[Graph], seeds: Vec<usize>) -> Vec<f64> {
+        self.batches
+            .lock()
+            .expect("no test panicked holding it")
+            .push(seeds);
+        let mut scores = Vec::with_capacity(graphs.len());
+        for graph in graphs {
+            scores.push(self.evaluate(graph));
+        }
+        scores
+    }
+}
+
+impl Fitness for SeedLog {
+    fn evaluate(&self, graph: &Graph) -> f64 {
+        graph.num_nodes as f64
+    }
+
+    fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
+        let seed = self.next.fetch_add(1, Ordering::Relaxed);
+        self.record(graphs, vec![seed; graphs.len()])
+    }
+
+    fn evaluate_each(&self, graphs: &[Graph]) -> Vec<f64> {
+        let first = self.next.fetch_add(graphs.len(), Ordering::Relaxed);
+        self.record(graphs, (first..first + graphs.len()).collect())
+    }
+}
+
 /// The best (lowest) fitness among a population's scores.
 pub(crate) fn best_of(fitnesses: &[f64]) -> f64 {
     let mut best = fitnesses[0];

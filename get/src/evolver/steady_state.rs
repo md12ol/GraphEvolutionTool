@@ -6,7 +6,7 @@ use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
 use super::common::{
-    PopulationFitness, best_index, breed_pair, express_and_score, generation_stats,
+    PopulationFitness, Randomness, best_index, breed_pair, express_and_score, generation_stats,
 };
 use super::scope::Scope;
 use super::{
@@ -118,6 +118,17 @@ pub struct SteadyStateEvolver<G: Genome> {
     patient_zero_sweeps: Vec<PatientZeroSweep>,
 }
 
+/// Express and score `batch`, every network under a draw of its own: a child is
+/// ranked against survivors that earlier batches scored.
+fn score<G: Genome, F: Fitness>(
+    batch: &[G],
+    context: &G::Context,
+    fitness: &F,
+) -> Vec<Option<f64>> {
+    let (_, scores) = express_and_score(batch, context, fitness, Randomness::OwnPerNetwork);
+    scores
+}
+
 impl<G: Genome> SteadyStateEvolver<G> {
     /// Whether the next patient zero sweep has fallen due, `events_run` events
     /// into the run.
@@ -138,8 +149,8 @@ impl<G: Genome> SteadyStateEvolver<G> {
     /// with the best total over the living, and rescore the population under
     /// it.
     ///
-    /// Each candidate is an ordinary batch, so it takes the next batch seed
-    /// and the candidates are compared under different seeds.
+    /// The total is over independent draws, one per member, so clones of one
+    /// network do not count a single lucky outbreak many times over.
     ///
     /// Returns `false`, having scored nothing, when the sweep would take the
     /// count past `max_evaluations`: the run ends there, as it does before a
@@ -165,7 +176,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
         let mut best_total = f64::INFINITY;
         for node in 0..network_size {
             fitness.set_patient_zero(node);
-            let (_, scores) = express_and_score(&self.population, context, fitness);
+            let scores = score(&self.population, context, fitness);
             let mut total = 0.0;
             for score in scores.iter().flatten() {
                 total += score;
@@ -177,8 +188,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
         }
 
         fitness.set_patient_zero(chosen);
-        let (_, scores) = express_and_score(&self.population, context, fitness);
-        fitnesses.replace_all(scores);
+        fitnesses.replace_all(score(&self.population, context, fitness));
 
         self.patient_zero_sweeps.push(PatientZeroSweep {
             iteration: events_run,
@@ -218,7 +228,7 @@ impl<G: Genome> SteadyStateEvolver<G> {
         breed_pair(&mut first, &mut second, &self.shared, rng);
 
         let children = [first, second];
-        let (_, scores) = express_and_score(&children, &self.shared.genome_context, fitness);
+        let scores = score(&children, &self.shared.genome_context, fitness);
         self.evaluations += children.len();
 
         let worst = self.context.replacement.pick(
@@ -360,7 +370,7 @@ impl<G: Genome> Evolver<G> for SteadyStateEvolver<G> {
     fn run<F: Fitness>(&mut self, fitness: &F, seed: u64) -> EvolutionOutcome<G> {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
 
-        let (_, scores) = express_and_score(&self.population, &self.shared.genome_context, fitness);
+        let scores = score(&self.population, &self.shared.genome_context, fitness);
         let mut fitnesses = PopulationFitness::new(scores);
         self.evaluations = self.population.len();
 
@@ -381,11 +391,11 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
 
-    use crate::evolver::common::{Crossover, Selection, express_and_score, rank};
+    use crate::evolver::common::{Crossover, Selection, rank};
     use crate::evolver::replacement::Replacement;
     use crate::evolver::test_support::{
-        FavouriteNode, LivingOnly, Mortal, MostNodes, NodeCount, Val, Walk, all_living, best_of,
-        mean_of,
+        FavouriteNode, LivingOnly, Mortal, MostNodes, NodeCount, SeedLog, Val, Walk, all_living,
+        best_of, mean_of,
     };
 
     /// Steady-state's scope size. Larger than generational's tournament,
@@ -404,7 +414,7 @@ mod tests {
         mutation_rate: f64,
     ) -> (SteadyStateEvolver<Val>, PopulationFitness) {
         let population: Vec<Val> = (0..size).map(Val).collect();
-        let (_, scores) = express_and_score(&population, &(), &NodeCount);
+        let scores = score(&population, &(), &NodeCount);
 
         let shared = SharedEvolutionContext {
             genome_context: (),
@@ -537,7 +547,7 @@ mod tests {
         for _ in 0..25 {
             evolver.mating_event(&NodeCount, &mut fitnesses, &mut rng);
 
-            let (_, recomputed) = express_and_score(&evolver.population, &(), &NodeCount);
+            let recomputed = score(&evolver.population, &(), &NodeCount);
             assert_eq!(
                 fitnesses.all(),
                 all_living(recomputed),
@@ -591,7 +601,7 @@ mod tests {
     fn dead_children_stay_behind_the_worst_living_individual_as_it_changes() {
         for direction in [Direction::Minimize, Direction::Maximize] {
             let mut evolver = mortal_evolver(20, 0);
-            let (_, scores) = express_and_score(&evolver.population, &(), &LivingOnly(direction));
+            let scores = score(&evolver.population, &(), &LivingOnly(direction));
             let mut fitnesses = PopulationFitness::new(scores);
 
             let mut rng = StdRng::seed_from_u64(6);
@@ -836,6 +846,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_network_gets_a_seed_of_its_own_wherever_it_is_scored() {
+        let mut evolver = walk_evolver(8, 4);
+        evolver.context.patient_zero_updates = 1;
+        let fitness = SeedLog::default();
+
+        evolver.run(&fitness, 4);
+
+        // The starting population, then a sweep over the 21 nodes of Walk(20),
+        // the rescore under its choice, and two children an event.
+        let batch_sizes = [vec![8; 1 + 21 + 1], vec![2; 4]].concat();
+        let mut expected = Vec::new();
+        let mut next_seed = 0;
+        for size in batch_sizes {
+            expected.push((next_seed..next_seed + size).collect::<Vec<usize>>());
+            next_seed += size;
+        }
+        assert_eq!(*fitness.batches.lock().unwrap(), expected);
+    }
+
     /// The load-time warning reports where a run ends from this replay, so a
     /// replay that drifts from the evolver tells the user the wrong place.
     #[test]
@@ -923,7 +953,7 @@ mod tests {
         let outcome = evolver.run(&NodeCount, 31);
 
         // Nothing in the final population may beat the reported best.
-        let (_, finals) = express_and_score(&evolver.population, &(), &NodeCount);
+        let finals = score(&evolver.population, &(), &NodeCount);
         let best = best_of(&all_living(finals));
         assert_eq!(outcome.best_fitness_engine, best);
 
@@ -937,14 +967,14 @@ mod tests {
         // The point of the whole thing. Without this, an `evolve` that never
         // breeds still satisfies almost every other test here.
         let mut evolver = walk_evolver(10, 500);
-        let (_, before) = express_and_score(&evolver.population, &(), &NodeCount);
+        let before = score(&evolver.population, &(), &NodeCount);
         let before = all_living(before);
         let best_before = best_of(&before);
         let mean_before = mean_of(&before);
 
         let outcome = evolver.run(&NodeCount, 2024);
 
-        let (_, after) = express_and_score(&evolver.population, &(), &NodeCount);
+        let after = score(&evolver.population, &(), &NodeCount);
         let mean_after = mean_of(&all_living(after));
 
         assert!(

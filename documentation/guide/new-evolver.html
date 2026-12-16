@@ -197,9 +197,9 @@ EvolutionConfig::MyStrategy { num_my_events } =&gt; {
 
 <div class="warn">
   <b>1. Score through <code>express_and_score</code>, always.</b> The engine never calls
-  <code>Fitness::evaluate</code> or <code>evaluate_batch</code> directly, anywhere. That one
-  function is both the direction conversion and the <code>NaN</code> gate. Calling the trait
-  yourself produces values that compare backwards under a maximizing objective <i>and</i> lets a
+  <code>Fitness::evaluate</code>, <code>evaluate_batch</code> or <code>evaluate_each</code>
+  directly, anywhere. That one function is both the direction conversion and the <code>NaN</code>
+  gate. Calling the trait yourself produces values that compare backwards under a maximizing objective <i>and</i> lets a
   <code>NaN</code> through that will win every tournament it enters, and neither failure announces
   itself. Hold what it returns in a <code>PopulationFitness</code>, which gives a dead individual its
   score and keeps it out of the log. Detail on <a href="fitness.html#gate">Fitness &amp; Output</a>.
@@ -240,7 +240,8 @@ EvolutionConfig::MyStrategy { num_my_events } =&gt; {
   <thead><tr><th>If you replace…</th><th>Then</th></tr></thead>
   <tbody>
     <tr><td>the whole population</td>
-        <td>You must rescore everyone, which is expensive but makes every comparison fair under a
+        <td>You must rescore everyone, which is expensive but, under
+            <code>Randomness::SharedByBatch</code>, makes every comparison fair under a
             stochastic objective, and gives you population-wide parallelism.</td></tr>
     <tr><td>a few individuals</td>
         <td>You score incrementally, which is cheap, but the population then carries
@@ -254,6 +255,17 @@ EvolutionConfig::MyStrategy { num_my_events } =&gt; {
   That trade-off is inherent rather than a defect of either implementation, and it is documented as
   an accepted limitation of steady-state. If your strategy scores incrementally, say so plainly in
   its documentation.
+</p>
+
+<h3>Which Randomness Is Each Network Scored Under?</h3>
+
+<p>
+  <code>express_and_score</code> takes a <code>Randomness</code>, so your strategy has to choose.
+  <code>SharedByBatch</code> scores the whole batch under one draw, as generational does: right when
+  a batch is ranked only against itself. <code>OwnPerNetwork</code> gives every network a draw of
+  its own, as steady-state does: right when scores from different batches are ranked together, where
+  a shared draw would make a whole batch lucky at once. An objective that draws no randomness scores
+  the same either way. Background on <a href="fitness.html#dice">The Epidemic Dice</a>.
 </p>
 
 <h3>Where Does Elitism Come From?</h3>

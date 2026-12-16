@@ -291,9 +291,24 @@ pub fn breed_pair<G, R>(
     );
 }
 
-/// Express and score the whole batch through [`Fitness::evaluate_batch`], so a
-/// Python-backed objective crosses the FFI boundary once. Index `i` of both
-/// returned vectors refers to `batch[i]`.
+/// Whose randomness a stochastic objective scores each network of a batch
+/// under. An objective that draws none scores the same either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Randomness {
+    /// One draw for the whole batch, through [`Fitness::evaluate_batch`]. For
+    /// a strategy that ranks a batch only against itself: every comparison is
+    /// then between networks and not between draws.
+    SharedByBatch,
+    /// A draw per network, through [`Fitness::evaluate_each`]. For a strategy
+    /// that ranks scores from different batches, where a shared draw would
+    /// make a whole batch lucky or unlucky together.
+    OwnPerNetwork,
+}
+
+/// Express and score the whole batch in one call, so a Python-backed objective
+/// crosses the FFI boundary once. Index `i` of both returned vectors refers to
+/// `batch[i]`. The strategy chooses the [`Randomness`] the batch is scored
+/// under.
 ///
 /// A dead individual's score is `None`, and its graph never reaches the
 /// objective. A strategy ranks and logs through `PopulationFitness`, which
@@ -302,8 +317,8 @@ pub fn breed_pair<G, R>(
 /// Fitnesses come back **lower-is-better**, and this is the only place that
 /// conversion happens.
 ///
-/// **Nothing else calls [`Fitness::evaluate`] or [`Fitness::evaluate_batch`].**
-/// A direct call stays as-measured, so under
+/// **Nothing else calls the scoring methods of [`Fitness`].** A direct call
+/// stays as-measured, so under
 /// [`crate::fitness::Direction::Maximize`] every later comparison runs
 /// backwards, and it skips the `NaN` gate, where an unchecked `-NaN` sorts
 /// below `-inf` and wins every tournament it enters. Both leave a run that
@@ -315,6 +330,7 @@ pub fn express_and_score<G, F>(
     batch: &[G],
     context: &G::Context,
     fitness: &F,
+    randomness: Randomness,
 ) -> (Vec<Graph>, Vec<Option<f64>>)
 where
     G: Genome,
@@ -329,7 +345,7 @@ where
         })
         .unzip();
 
-    let measured = measure_living(&graphs, &alive, fitness);
+    let measured = measure_living(&graphs, &alive, fitness, randomness);
 
     let direction = fitness.direction();
     let mut measured = measured.into_iter();
@@ -347,10 +363,20 @@ where
 }
 
 /// The objective's as-measured score for each living graph, in order.
-fn measure_living<F: Fitness>(graphs: &[Graph], alive: &[bool], fitness: &F) -> Vec<f64> {
+fn measure_living<F: Fitness>(
+    graphs: &[Graph],
+    alive: &[bool],
+    fitness: &F,
+    randomness: Randomness,
+) -> Vec<f64> {
+    let measure = |graphs: &[Graph]| match randomness {
+        Randomness::SharedByBatch => fitness.evaluate_batch(graphs),
+        Randomness::OwnPerNetwork => fitness.evaluate_each(graphs),
+    };
+
     // The usual case, and the one that must not copy every graph.
     if !alive.contains(&false) {
-        return fitness.evaluate_batch(graphs);
+        return measure(graphs);
     }
 
     let mut living = Vec::new();
@@ -362,7 +388,7 @@ fn measure_living<F: Fitness>(graphs: &[Graph], alive: &[bool], fitness: &F) -> 
     if living.is_empty() {
         return Vec::new();
     }
-    fitness.evaluate_batch(&living)
+    measure(&living)
 }
 
 /// How much worse than the worst living individual a dead one scores, as a
@@ -768,8 +794,12 @@ mod tests {
     #[test]
     fn express_and_score_expresses_every_genome_and_keeps_the_order() {
         let population = population(5);
-        let (graphs, fitnesses) =
-            express_and_score(&population, &(), &NodeCount(Direction::Minimize));
+        let (graphs, fitnesses) = express_and_score(
+            &population,
+            &(),
+            &NodeCount(Direction::Minimize),
+            Randomness::SharedByBatch,
+        );
 
         assert_eq!(graphs.len(), 5);
         assert_eq!(fitnesses.len(), 5);
@@ -783,12 +813,14 @@ mod tests {
     #[test]
     fn express_and_score_orients_scores_so_lower_is_always_better() {
         let population = population(4);
+        let scored_under = |direction| {
+            let objective = NodeCount(direction);
+            let shared = Randomness::SharedByBatch;
+            all_living(express_and_score(&population, &(), &objective, shared).1)
+        };
 
-        let (_, minimized) = express_and_score(&population, &(), &NodeCount(Direction::Minimize));
-        let (_, maximized) = express_and_score(&population, &(), &NodeCount(Direction::Maximize));
-
-        let minimized = all_living(minimized);
-        let maximized = all_living(maximized);
+        let minimized = scored_under(Direction::Minimize);
+        let maximized = scored_under(Direction::Maximize);
 
         assert_eq!(minimized, vec![1.0, 2.0, 3.0, 4.0]);
         assert_eq!(maximized, vec![-1.0, -2.0, -3.0, -4.0]);
@@ -841,23 +873,34 @@ mod tests {
             batches: std::sync::Arc::clone(&batches),
         });
 
-        let (_, fitnesses) = express_and_score(&population(5), &(), &boxed);
+        // Both, because an objective that overrides only `evaluate_batch`, as
+        // the Python one does, must get one call per batch either way.
+        for (calls, randomness) in [
+            (1, Randomness::SharedByBatch),
+            (2, Randomness::OwnPerNetwork),
+        ] {
+            let (_, fitnesses) = express_and_score(&population(5), &(), &boxed, randomness);
 
-        // Maximize, so the oriented values are negated node counts 1..=5. Both
-        // halves matter: the values prove `direction` was forwarded, the count
-        // proves `evaluate_batch` was.
-        assert_eq!(all_living(fitnesses), vec![-1.0, -2.0, -3.0, -4.0, -5.0]);
-        assert_eq!(
-            batches.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "five graphs should have been scored in one batched call",
-        );
+            // Maximize, so the oriented values are negated node counts 1..=5.
+            // Both halves matter: the values prove `direction` was forwarded,
+            // the count proves `evaluate_batch` was.
+            assert_eq!(all_living(fitnesses), vec![-1.0, -2.0, -3.0, -4.0, -5.0]);
+            assert_eq!(
+                batches.load(std::sync::atomic::Ordering::SeqCst),
+                calls,
+                "five graphs should have been scored in one batched call under {randomness:?}",
+            );
+        }
     }
 
     #[test]
     fn express_and_score_of_an_empty_batch_yields_empty_vectors() {
-        let (graphs, fitnesses) =
-            express_and_score::<IndexGenome, _>(&[], &(), &NodeCount(Direction::Minimize));
+        let (graphs, fitnesses) = express_and_score::<IndexGenome, _>(
+            &[],
+            &(),
+            &NodeCount(Direction::Minimize),
+            Randomness::SharedByBatch,
+        );
         assert!(graphs.is_empty());
         assert!(fitnesses.is_empty());
     }
@@ -866,16 +909,20 @@ mod tests {
     /// the assertions proves neither was scored.
     #[test]
     fn express_and_score_withholds_the_dead_from_the_objective() {
-        let mixed = [Mortal(4), Mortal(100), Mortal(2)];
-        let (graphs, scores) = express_and_score(&mixed, &(), &LivingOnly(Direction::Maximize));
+        for randomness in [Randomness::SharedByBatch, Randomness::OwnPerNetwork] {
+            let objective = LivingOnly(Direction::Maximize);
 
-        // The dead one is in the middle, so a score that slides into its slot shows.
-        assert_eq!(scores, vec![Some(-5.0), None, Some(-3.0)]);
-        assert_eq!(graphs[1].num_nodes, 101, "the dead are still expressed");
+            let mixed = [Mortal(4), Mortal(100), Mortal(2)];
+            let (graphs, scores) = express_and_score(&mixed, &(), &objective, randomness);
 
-        let dead = [Mortal(100), Mortal(200)];
-        let (_, scores) = express_and_score(&dead, &(), &LivingOnly(Direction::Minimize));
-        assert_eq!(scores, vec![None, None]);
+            // The dead one is in the middle, so a score that slides into its slot shows.
+            assert_eq!(scores, vec![Some(-5.0), None, Some(-3.0)]);
+            assert_eq!(graphs[1].num_nodes, 101, "the dead are still expressed");
+
+            let dead = [Mortal(100), Mortal(200)];
+            let (_, scores) = express_and_score(&dead, &(), &objective, randomness);
+            assert_eq!(scores, vec![None, None]);
+        }
     }
 
     #[test]
@@ -921,7 +968,7 @@ mod tests {
                 f64::NAN
             }
         }
-        express_and_score(&population(3), &(), &Poisoned);
+        express_and_score(&population(3), &(), &Poisoned, Randomness::SharedByBatch);
     }
 
     /// `Selection::Best` in one place: what it picks, in what order, that a

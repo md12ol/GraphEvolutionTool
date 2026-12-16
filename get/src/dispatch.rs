@@ -2465,30 +2465,33 @@ mod tests {
     fn one_seed_reproduces_a_whole_run_and_another_changes_it() {
         // The guarantee the single `seed` argument exists to give: it covers
         // the population, the evolution and the epidemics at once, since all
-        // three derive from it.
-        let config = runnable(GENERATIONAL, EDGE_EDIT);
-        let run = |seed: u64| {
-            let objective: Box<dyn Fitness> =
-                Box::new(EpiSpread::new(sir_sample_params(sir_of(&config)), seed));
-            evolve(&config, &objective, None, seed).expect("run completes")
-        };
+        // three derive from it. Both strategies, because they hand the
+        // epidemics their seeds differently, and rayon scores a batch in any
+        // order it likes.
+        for evolution in [GENERATIONAL, STEADY_STATE] {
+            for genome in [EDGE_EDIT, SDA] {
+                let config = runnable(evolution, genome);
+                let run = |seed: u64| {
+                    let objective: Box<dyn Fitness> =
+                        Box::new(EpiSpread::new(sir_sample_params(sir_of(&config)), seed));
+                    let outcome = evolve(&config, &objective, None, seed).expect("run completes");
 
-        let first = run(4);
-        let again = run(4);
-        let other = run(5);
+                    let mut log = Vec::with_capacity(outcome.history.len());
+                    for row in &outcome.history {
+                        log.push((row.best_fitness, row.mean_fitness, row.std_dev));
+                    }
+                    (outcome.best_fitness, outcome.best_edges, log)
+                };
 
-        assert_eq!(
-            first.best_fitness, again.best_fitness,
-            "same seed, same score"
-        );
-        assert_eq!(
-            first.best_edges, again.best_edges,
-            "same seed, same network"
-        );
-        assert!(
-            other.best_fitness != first.best_fitness || other.best_edges != first.best_edges,
-            "a different seed should not reproduce the same run",
-        );
+                let first = run(4);
+                assert_eq!(first, run(4), "{evolution}{genome}");
+                assert_ne!(
+                    first,
+                    run(5),
+                    "a different seed should not reproduce the same run: {evolution}{genome}",
+                );
+            }
+        }
     }
 
     #[test]

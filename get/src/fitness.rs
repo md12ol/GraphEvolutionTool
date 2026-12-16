@@ -75,18 +75,31 @@ pub trait Fitness: Send + Sync {
         Direction::Minimize
     }
 
-    /// Score a batch of graphs — whatever set the evolver scores together, from
-    /// a whole population down to one steady-state pair.
+    /// Score a batch of graphs under randomness they share, so that two graphs
+    /// in it differ by their structure and not by their draws. Generational
+    /// evolution scores each generation through this.
     ///
     /// The default runs [`Fitness::evaluate`] on each graph across rayon.
     /// **A stochastic objective must override it**, or each graph draws its own
-    /// randomness and scores stop being comparable within the batch; a Python
-    /// one must too, to take the GIL once per batch rather than once per graph.
+    /// randomness; a Python one must too, to take the GIL once per batch rather
+    /// than once per graph.
     fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
         graphs
             .par_iter()
             .map(|graph| self.evaluate(graph))
             .collect()
+    }
+
+    /// Score a batch of graphs, each under randomness of its own, as if each
+    /// were a batch of one. Steady-state evolution scores everything through
+    /// this.
+    ///
+    /// The default is [`Fitness::evaluate_batch`], which is right for an
+    /// objective that draws no randomness, and for a Python one, which it keeps
+    /// at one GIL crossing per batch. **A stochastic objective must override
+    /// it**, or every graph in the batch faces the same draws.
+    fn evaluate_each(&self, graphs: &[Graph]) -> Vec<f64> {
+        self.evaluate_batch(graphs)
     }
 
     /// Start every later epidemic from `node`, an engine node index.
@@ -102,10 +115,11 @@ pub trait Fitness: Send + Sync {
 /// `Box` holding a `Fitness` is not itself one until this says so. It has to
 /// live beside the trait — the orphan rule rejects it anywhere else.
 ///
-/// **Every method is forwarded, including the three with defaults**, and every
+/// **Every method is forwarded, including those with defaults**, and every
 /// omission compiles. Without `evaluate_batch` the box inherits the fan-out
 /// default, which deadlocks a Python objective and re-seeds an epidemic one per
-/// graph; without `direction` it reports [`Direction::Minimize`] whatever it
+/// graph; without `evaluate_each` an epidemic objective gives a whole batch one
+/// seed; without `direction` it reports [`Direction::Minimize`] whatever it
 /// holds, running every maximizing search backwards; without
 /// `set_patient_zero` an epidemic objective keeps the node it was built with.
 impl Fitness for Box<dyn Fitness> {
@@ -121,6 +135,10 @@ impl Fitness for Box<dyn Fitness> {
         (**self).evaluate_batch(graphs)
     }
 
+    fn evaluate_each(&self, graphs: &[Graph]) -> Vec<f64> {
+        (**self).evaluate_each(graphs)
+    }
+
     fn set_patient_zero(&self, node: usize) {
         (**self).set_patient_zero(node)
     }
@@ -131,13 +149,13 @@ impl Fitness for Box<dyn Fitness> {
 /// The epidemic is the expensive part and every SIR objective wants the same
 /// one, so this runs the batch and each objective supplies only a reading.
 ///
-/// **One scorer per run.** The batch counter is per-run state; two replicates
+/// **One scorer per run.** The seed counter is per-run state; two replicates
 /// sharing a scorer would let thread scheduling decide which run saw which
 /// seed, and reproducibility goes with it.
 pub struct EpidemicScorer {
     params: SirSampleParams,
     run_seed: u64,
-    batches_scored: AtomicU64,
+    seeds_taken: AtomicU64,
     /// The node every epidemic starts from, or [`NO_PATIENT_ZERO`] to draw one
     /// per epidemic. Held apart from `params` so it can change mid-run.
     patient_zero: AtomicUsize,
@@ -157,7 +175,7 @@ impl EpidemicScorer {
         Self {
             params,
             run_seed,
-            batches_scored: AtomicU64::new(0),
+            seeds_taken: AtomicU64::new(0),
             patient_zero: AtomicUsize::new(patient_zero),
         }
     }
@@ -168,31 +186,52 @@ impl EpidemicScorer {
         self.patient_zero.store(node, Ordering::Relaxed);
     }
 
-    /// The seed for the next batch of graphs, advancing the counter so that
-    /// every call returns a different one.
+    /// The next `count` seeds, advancing the counter past them so that no seed
+    /// is handed out twice: a seed reused forever would breed a population good
+    /// at that outbreak rather than good at the disease.
     ///
-    /// **Call this once per batch, then give that one seed to every graph in
-    /// the batch.** One seed across the batch, because those graphs are
-    /// compared with each other: if each drew its own, a graph could rank first
-    /// for having been handed a milder outbreak. A new seed for the next batch,
-    /// because reusing one forever would breed a population good at that
-    /// outbreak rather than good at the disease.
-    pub(crate) fn next_batch_seed(&self) -> u64 {
-        let counter = self.batches_scored.fetch_add(1, Ordering::Relaxed);
-        mix_seed(self.run_seed, counter)
+    /// A batch takes all of its seeds in one call, before rayon splits it, so
+    /// which graph gets which seed never depends on thread scheduling.
+    fn next_seeds(&self, count: usize) -> Vec<u64> {
+        let first = self.seeds_taken.fetch_add(count as u64, Ordering::Relaxed);
+        let mut seeds = Vec::with_capacity(count);
+        for step in 0..count as u64 {
+            seeds.push(mix_seed(self.run_seed, first + step));
+        }
+        seeds
     }
 
-    /// Score a whole batch of graphs — one seed for every graph, one tick of
-    /// the counter. Every epidemic objective routes through here, which is what
-    /// gives a batch common random numbers.
+    /// Score a batch of graphs under one seed, which every graph shares: common
+    /// random numbers, so no graph ranks first for having been handed a milder
+    /// outbreak. [`Fitness::evaluate_batch`] for an epidemic objective.
     ///
-    /// `read` turns one epidemic into one number. Averaging matters: a single
-    /// epidemic is noisy enough that selection would chase the dice instead of
-    /// the graph. The division is safe — [`simulate_epidemics`] rejects an
-    /// empty batch.
+    /// `read` turns one epidemic into one number.
     pub fn mean_batch(&self, graphs: &[Graph], read: impl Fn(&Epidemic) -> f64 + Sync) -> Vec<f64> {
-        let seed = self.next_batch_seed();
+        let seed = self.next_seeds(1)[0];
+        self.mean_under(graphs, &vec![seed; graphs.len()], read)
+    }
 
+    /// Score a batch of graphs under a seed each, so every graph faces
+    /// epidemics of its own. [`Fitness::evaluate_each`] for an epidemic
+    /// objective.
+    ///
+    /// `read` turns one epidemic into one number.
+    pub fn mean_each(&self, graphs: &[Graph], read: impl Fn(&Epidemic) -> f64 + Sync) -> Vec<f64> {
+        self.mean_under(graphs, &self.next_seeds(graphs.len()), read)
+    }
+
+    /// Score `graphs[i]` under `seeds[i]`: the mean of `read` over its
+    /// epidemics.
+    ///
+    /// Averaging matters: a single epidemic is noisy enough that selection
+    /// would chase the dice instead of the graph. The division is safe, since
+    /// [`simulate_epidemics`] refuses to run no epidemics.
+    fn mean_under(
+        &self,
+        graphs: &[Graph],
+        seeds: &[u64],
+        read: impl Fn(&Epidemic) -> f64 + Sync,
+    ) -> Vec<f64> {
         // Read once, so every graph in the batch starts from the same node.
         let mut params = self.params.clone();
         params.epidemic.patient_zero = match self.patient_zero.load(Ordering::Relaxed) {
@@ -202,7 +241,8 @@ impl EpidemicScorer {
 
         graphs
             .par_iter()
-            .map(|graph| {
+            .zip(seeds)
+            .map(|(graph, &seed)| {
                 let epidemics = simulate_epidemics(graph, &params, seed);
 
                 let mut total = 0.0;
@@ -215,11 +255,11 @@ impl EpidemicScorer {
     }
 }
 
-/// Turn a run seed and a batch number into that batch's seed.
+/// Turn a run seed and a counter step into that step's seed.
 ///
 /// **Not `run_seed ^ counter`**: neighbouring run seeds would collide across
-/// batch numbers, so two replicates would replay each other's epidemics one
-/// batch apart.
+/// counter steps, so two replicates would replay each other's epidemics one
+/// step apart.
 fn mix_seed(run_seed: u64, counter: u64) -> u64 {
     let mut z = run_seed.wrapping_add(counter.wrapping_mul(0x9E37_79B9_7F4A_7C15));
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -250,6 +290,11 @@ impl Fitness for EpiSpread {
     fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
         self.scorer
             .mean_batch(graphs, |epidemic| epidemic.spread as f64)
+    }
+
+    fn evaluate_each(&self, graphs: &[Graph]) -> Vec<f64> {
+        self.scorer
+            .mean_each(graphs, |epidemic| epidemic.spread as f64)
     }
 
     fn direction(&self) -> Direction {
@@ -287,6 +332,11 @@ impl Fitness for EpiLength {
     fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
         self.scorer
             .mean_batch(graphs, |epidemic| epidemic.length as f64)
+    }
+
+    fn evaluate_each(&self, graphs: &[Graph]) -> Vec<f64> {
+        self.scorer
+            .mean_each(graphs, |epidemic| epidemic.length as f64)
     }
 
     fn direction(&self) -> Direction {
@@ -357,6 +407,11 @@ impl Fitness for EpiProfMatch {
     fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
         self.scorer
             .mean_batch(graphs, |epidemic| self.rmse(epidemic))
+    }
+
+    fn evaluate_each(&self, graphs: &[Graph]) -> Vec<f64> {
+        self.scorer
+            .mean_each(graphs, |epidemic| self.rmse(epidemic))
     }
 
     fn set_patient_zero(&self, node: usize) {
@@ -445,6 +500,7 @@ impl Fitness for StructMatch {
 //         fn direction(&self) -> Direction { Direction::Maximize }
 //
 //         fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> { ... }  // if stochastic
+//         fn evaluate_each(&self, graphs: &[Graph]) -> Vec<f64> { ... }   // if stochastic
 //     }
 
 /// A user's Python callable, used as an objective. Registered at runtime
@@ -1157,7 +1213,7 @@ def fitness(batch):
         objective.evaluate_batch(&identical_batch(6));
 
         assert_eq!(
-            objective.scorer.batches_scored.load(Ordering::Relaxed),
+            objective.scorer.seeds_taken.load(Ordering::Relaxed),
             1,
             "the counter must advance per batch, not per graph",
         );
@@ -1170,10 +1226,50 @@ def fitness(batch):
         objective.evaluate(&complete_graph(12));
 
         assert_eq!(
-            objective.scorer.batches_scored.load(Ordering::Relaxed),
+            objective.scorer.seeds_taken.load(Ordering::Relaxed),
             1,
             "a single graph is a batch of one, not a special case",
         );
+    }
+
+    /// Scored one at a time, each clone is a batch of one and takes the
+    /// counter's next step, so the two agree only if `evaluate_each` gives
+    /// graph `i` step `i` whatever order rayon ran them in.
+    ///
+    /// Through the box, where an unforwarded `evaluate_each` falls back to one
+    /// seed for the batch.
+    #[test]
+    fn evaluate_each_gives_every_clone_its_own_epidemics_in_batch_order() {
+        let target = vec![1.0, 3.0, 4.0, 2.0];
+        let objectives = |run_seed| -> [Box<dyn Fitness>; 3] {
+            [
+                Box::new(EpiSpread::new(chancy_batch(3), run_seed)),
+                Box::new(EpiLength::new(chancy_batch(3), run_seed)),
+                Box::new(
+                    EpiProfMatch::new(chancy_batch(3), run_seed, target.clone())
+                        .expect("a finite target"),
+                ),
+            ]
+        };
+        let clones = identical_batch(16);
+
+        for (together, one_by_one) in objectives(2026).iter().zip(objectives(2026)) {
+            // Two batches, so the second starts where the first left off.
+            for _ in 0..2 {
+                let each = together.evaluate_each(&clones);
+
+                let mut alone = Vec::with_capacity(clones.len());
+                for clone in &clones {
+                    alone.push(one_by_one.evaluate(clone));
+                }
+                assert_eq!(each, alone);
+                assert!(
+                    each.iter().any(|score| *score != each[0]),
+                    "sixteen clones all scored {}: they shared one seed",
+                    each[0],
+                );
+            }
+        }
     }
 
     /// `evaluate` and `evaluate_batch` must read the same thing off an
@@ -1273,7 +1369,7 @@ def fitness(batch):
 
         let mut seeds = Vec::with_capacity(count);
         for _ in 0..count {
-            seeds.push(scorer.next_batch_seed());
+            seeds.extend(scorer.next_seeds(1));
         }
         seeds
     }

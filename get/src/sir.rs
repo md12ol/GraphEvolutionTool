@@ -43,28 +43,28 @@ pub struct SirSampleParams {
     pub max_epidemic_retries: usize,
 }
 
-/// The seeds one batch draws its epidemics from.
+/// The seeds one graph's epidemics are drawn from.
 ///
 /// Epidemic `i` attempt `a` uses `seeds[i * (max_epidemic_retries + 1) + a]`,
 /// the first attempt being `a = 0`. Two properties depend on that fixed
 /// position, and both break quietly:
 ///
-/// - **Every graph in a batch draws from this same pool**, so fitness
-///   differences reflect the graph rather than the dice. A retry only changes
-///   *which* of the shared draws a graph stops on.
+/// - **Graphs scored under one `pool_seed` draw from this same pool**, so
+///   fitness differences reflect the graph rather than the dice. A retry only
+///   changes *which* of the shared draws a graph stops on.
 /// - **Extending appends.** Raising `num_epidemics` leaves earlier epidemics
 ///   replaying unchanged.
 ///
 /// Both break under sequential drawing, where a retrying graph consumes extra
-/// draws and shifts every later epidemic, and under `xor`, where nearby batch
+/// draws and shifts every later epidemic, and under `xor`, where nearby pool
 /// seeds collide.
 pub(crate) fn epidemic_seeds(
-    batch_seed: u64,
+    pool_seed: u64,
     num_epidemics: usize,
     max_epidemic_retries: usize,
 ) -> Vec<u64> {
     let pool_size = num_epidemics * (max_epidemic_retries + 1);
-    let mut stream = ChaCha8Rng::seed_from_u64(batch_seed);
+    let mut stream = ChaCha8Rng::seed_from_u64(pool_seed);
     let mut seeds = Vec::with_capacity(pool_size);
 
     for _ in 0..pool_size {
@@ -81,16 +81,12 @@ pub(crate) fn epidemic_seeds(
 pub fn simulate_epidemics(
     graph: &Graph,
     params: &SirSampleParams,
-    batch_seed: u64,
+    pool_seed: u64,
 ) -> Vec<Epidemic> {
     assert!(params.num_epidemics > 0, "num_epidemics must be at least 1",);
 
     let attempts = params.max_epidemic_retries + 1;
-    let seeds = epidemic_seeds(
-        batch_seed,
-        params.num_epidemics,
-        params.max_epidemic_retries,
-    );
+    let seeds = epidemic_seeds(pool_seed, params.num_epidemics, params.max_epidemic_retries);
     let mut epidemics = Vec::with_capacity(params.num_epidemics);
 
     for epidemic in 0..params.num_epidemics {
@@ -528,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn two_graphs_under_one_batch_seed_face_an_identical_pool() {
+    fn two_graphs_under_one_pool_seed_face_an_identical_pool() {
         // Different graphs, so the outcomes differ; the dice must not.
         let (pair, params) = coin_flip_sample(6, 1, 5);
         let path = path_graph(5);
@@ -555,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_batch_seed_replays_the_same_epidemics() {
+    fn the_same_pool_seed_replays_the_same_epidemics() {
         let (graph, params) = coin_flip_sample(8, 3, 4);
 
         assert_eq!(
@@ -565,7 +561,7 @@ mod tests {
         assert_ne!(
             simulate_epidemics(&graph, &params, 7),
             simulate_epidemics(&graph, &params, 8),
-            "a different batch seed is a different set of dice",
+            "a different pool seed is a different set of dice",
         );
     }
 

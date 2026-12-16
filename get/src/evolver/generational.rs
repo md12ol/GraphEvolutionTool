@@ -5,7 +5,8 @@ use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
 use super::common::{
-    PopulationFitness, best_index, breed_pair, express_and_score, generation_stats, rank_by_index,
+    PopulationFitness, Randomness, best_index, breed_pair, express_and_score, generation_stats,
+    rank_by_index,
 };
 use super::{
     EvolutionOutcome, Evolver, GenerationStats, GenerationalContext, SharedEvolutionContext,
@@ -62,6 +63,17 @@ impl<G: Genome> GenerationalEvolver<G> {
         }
 
         self.population = next;
+    }
+
+    /// Express and score the whole population under one draw: a generation is
+    /// ranked only against itself.
+    fn score<F: Fitness>(&self, fitness: &F) -> (Vec<Graph>, Vec<Option<f64>>) {
+        express_and_score(
+            &self.population,
+            &self.shared.genome_context,
+            fitness,
+            Randomness::SharedByBatch,
+        )
     }
 
     /// Package the best of the final population, and the accumulated history,
@@ -137,8 +149,7 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
     fn run<F: Fitness>(&mut self, fitness: &F, seed: u64) -> EvolutionOutcome<G> {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
 
-        let (mut graphs, scores) =
-            express_and_score(&self.population, &self.shared.genome_context, fitness);
+        let (mut graphs, scores) = self.score(fitness);
         let mut fitnesses = PopulationFitness::new(scores);
         let mut evaluations = self.population.len();
 
@@ -154,7 +165,7 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
             }
             self.advance_generation(fitnesses.all(), &mut rng);
 
-            let scored = express_and_score(&self.population, &self.shared.genome_context, fitness);
+            let scored = self.score(fitness);
             graphs = scored.0;
             fitnesses.replace_all(scored.1);
             evaluations += self.population.len();
@@ -176,7 +187,7 @@ mod tests {
     use crate::evolver::common::{Crossover, Selection};
     use crate::evolver::scope::Scope;
     use crate::evolver::test_support::{
-        LivingOnly, Mortal, MostNodes, NodeCount, Val, Walk, all_living, best_of, mean_of,
+        LivingOnly, Mortal, MostNodes, NodeCount, SeedLog, Val, Walk, all_living, best_of, mean_of,
     };
     use crate::graph::Graph;
 
@@ -420,6 +431,17 @@ mod tests {
     }
 
     #[test]
+    fn every_generation_shares_one_seed_and_the_next_gets_another() {
+        let mut evolver = walk_evolver(6, 3);
+        let fitness = SeedLog::default();
+
+        evolver.run(&fitness, 4);
+
+        let expected = vec![vec![0; 6], vec![1; 6], vec![2; 6], vec![3; 6]];
+        assert_eq!(*fitness.batches.lock().unwrap(), expected);
+    }
+
+    #[test]
     fn a_budget_stops_the_run_before_the_generation_that_would_pass_it() {
         // 50 fits the starting population and four generations of ten exactly,
         // and 55 leaves the fifth, which would reach 60, unaffordable.
@@ -512,14 +534,14 @@ mod tests {
         // The point of the whole thing. Without this, an `advance_generation`
         // that never breeds still satisfies most of the tests above.
         let mut evolver = walk_evolver(10, 60);
-        let (_, before) = express_and_score(&evolver.population, &(), &NodeCount);
+        let (_, before) = evolver.score(&NodeCount);
         let before = all_living(before);
         let best_before = best_of(&before);
         let mean_before = mean_of(&before);
 
         let outcome = evolver.run(&NodeCount, 2024);
 
-        let (_, after) = express_and_score(&evolver.population, &(), &NodeCount);
+        let (_, after) = evolver.score(&NodeCount);
         let mean_after = mean_of(&all_living(after));
 
         assert!(
@@ -556,7 +578,7 @@ mod tests {
         let outcome = evolver.run(&NodeCount, 31);
 
         // Nothing in the final population may beat the reported best.
-        let (_, finals) = express_and_score(&evolver.population, &(), &NodeCount);
+        let (_, finals) = evolver.score(&NodeCount);
         assert_eq!(outcome.best_fitness_engine, best_of(&all_living(finals)));
 
         // The graph must be the winner's expression, not a stale one from an

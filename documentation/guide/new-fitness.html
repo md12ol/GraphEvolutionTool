@@ -255,7 +255,7 @@ impl Fitness for EdgeBudget {
 <table>
   <thead><tr><th>Step</th><th>Where</th><th>What</th></tr></thead>
   <tbody>
-    <tr><td>1</td><td><code>get/src/fitness.rs:438</code></td>
+    <tr><td>1</td><td><code>get/src/fitness.rs:493</code></td>
         <td>implement the trait, and validate the objective's inputs in its constructor</td></tr>
     <tr><td>2</td><td><code>get/src/config.rs:385</code>, <code>:403</code> and <code>:1270</code></td>
         <td>the config variant, its type name, and its validation arm</td></tr>
@@ -287,7 +287,7 @@ impl Fitness for EdgeBudget {
   with the type and its implementation, in <code>get/src/fitness.rs</code>:
 </p>
 
-<pre><code class="language-rust" data-example>// step 1: fitness.rs:438
+<pre><code class="language-rust" data-example>// step 1: fitness.rs:493
 pub struct MyObjective {
     threshold: f64,
 }
@@ -492,6 +492,18 @@ let cases = [
   <code>evaluate</code>: the default <code>evaluate_batch</code> calls <code>evaluate</code>, so
   that is infinite recursion and a stack overflow at runtime rather than a compile error. And if
   you override <code>evaluate_batch</code>, remember it must produce results in input order.
+</div>
+
+<div class="warn" id="stochastic">
+  <b>A stochastic objective overrides two methods, and the compiler asks for neither.</b>
+  <code>evaluate_batch</code> scores the batch under one draw that every graph shares, which is what
+  a generational run ranks; <code>evaluate_each</code> gives every graph a draw of its own, which is
+  what a steady-state run ranks. Their defaults suit an objective without randomness. Derive each
+  draw from a seed your constructor was given plus a counter, and take one counter step per graph in
+  a single increment, so which graph gets which draw never depends on thread scheduling.
+  <code>EpidemicScorer</code> in <code>get/src/fitness.rs</code> is the worked example, with
+  <code>mean_batch</code> for the first and <code>mean_each</code> for the second; the reasons are
+  on <a href="fitness.html#dice">The Epidemic Dice</a>.
 </div>
 
 <h3>Sharing One Simulation Between Objectives</h3>
