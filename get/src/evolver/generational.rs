@@ -358,6 +358,15 @@ mod tests {
             "stopped at generation 1: 7 of 8 individuals are dead, more than \
              max_dead_fraction = 0.75 allows"
         );
+
+        let mut born_dead = mortal_evolver(2, 3);
+        born_dead.shared.max_dead_fraction = 0.75;
+        born_dead.population[..7].fill(Mortal(100));
+        let stop = born_dead
+            .run(&LivingOnly(Direction::Minimize), 5)
+            .err()
+            .expect("seven start dead");
+        assert_eq!((stop.iteration, stop.num_dead), (0, 7));
     }
 
     #[test]

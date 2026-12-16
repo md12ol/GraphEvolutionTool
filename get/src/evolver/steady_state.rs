@@ -690,6 +690,12 @@ mod tests {
         let mut shorter = mortal_evolver(10, past_limit - 1);
         shorter.shared.max_dead_fraction = 0.4;
         finish(&mut shorter, &objective, 8);
+
+        let mut born_dead = mortal_evolver(10, 40);
+        born_dead.shared.max_dead_fraction = 0.4;
+        born_dead.population[..5].fill(Mortal(100));
+        let stop = born_dead.run(&objective, 8).err().expect("5 start dead");
+        assert_eq!((stop.iteration, stop.num_dead), (0, 5));
     }
 
     #[test]

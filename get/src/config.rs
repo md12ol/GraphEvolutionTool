@@ -2394,6 +2394,10 @@ num_epidemics  = 30
             (bounds, 1.1, false),
             (bounds, f64::NAN, false),
             (bounds, f64::INFINITY, false),
+            // Any one of the four bounds is enough.
+            ([Some(1.0), None, None, None], 0.5, true),
+            ([None, None, Some(1.0), None], 0.5, true),
+            ([None, None, None, Some(1.0)], 0.5, true),
             // In range, but nothing is ever dead for it to count.
             ([None; 4], 0.5, false),
         ] {
