@@ -2306,8 +2306,8 @@ mod tests {
         }
     }
 
-    /// The lowest failing run is paused, so a later one fails first by the
-    /// clock and an error picked by arrival is the wrong one.
+    /// Every run up to the lowest failing one is paused, so a later one fails
+    /// first by the clock and an error picked by arrival is the wrong one.
     #[test]
     fn several_failing_replicates_report_the_lowest_run_whichever_fails_first() {
         let config = runnable(
@@ -2334,10 +2334,11 @@ mod tests {
 
         let mut objectives: Vec<Box<dyn Fitness>> = Vec::with_capacity(seeds.len());
         for run_index in 0..seeds.len() {
-            let pause = if run_index == *lowest { 20 } else { 0 };
+            let pause = if run_index <= *lowest { 20 } else { 0 };
             objectives.push(Box::new(PausedNodes(Duration::from_millis(pause))));
         }
-        for max_cores in [1, 8] {
+        // On two cores a later run has failed before the lowest one starts.
+        for max_cores in [1, 2, 8] {
             let error = run_replicates(&config, &objectives, None, &seeds, Some(max_cores))
                 .err()
                 .expect("some of the replicates fail");
