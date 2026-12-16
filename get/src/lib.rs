@@ -1293,8 +1293,9 @@ pub fn experiment_output_dir(out_dir: Option<&str>, stamp: &str, seed: u64) -> P
 ///
 /// # Errors
 ///
-/// The config's own parse or validate error, or `[fitness] type = "python"`,
-/// which has no callable to call on this route.
+/// The config's own parse or validate error, `[fitness] type = "python"`, which
+/// has no callable to call on this route, or a run stopped part-way because more
+/// than `max_dead_fraction` of its SDA population is dead.
 pub fn run_from_toml(config_path: &str, seed: u64) -> Result<RunSummary, String> {
     let mut summaries = run_many_from_toml(config_path, seed, 1)?;
     Ok(summaries.remove(0))
@@ -1310,8 +1311,10 @@ pub fn run_from_toml(config_path: &str, seed: u64) -> Result<RunSummary, String>
 ///
 /// # Errors
 ///
-/// The config's own parse or validate error, `n_runs` of zero, or
-/// `[fitness] type = "python"` with nothing to call it.
+/// The config's own parse or validate error, `n_runs` of zero,
+/// `[fitness] type = "python"` with nothing to call it, or a replicate stopped
+/// part-way because more than `max_dead_fraction` of its SDA population is dead.
+/// One such replicate fails the whole call, and the error names its `run_index`.
 pub fn run_many_from_toml(
     config_path: &str,
     seed: u64,
