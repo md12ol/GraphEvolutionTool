@@ -876,8 +876,9 @@ impl GraphEvolver {
     /// `max_cores` caps the concurrency; unset means all available.
     ///
     /// A replicate that fails abandons the remaining runs rather than returning
-    /// half-complete. An SDA run with necrotic limits raises `RuntimeError` once
-    /// more than `max_dead_fraction` of its population is dead.
+    /// half-complete, and the error names the lowest `run_index` that failed. An
+    /// SDA run with necrotic limits raises `RuntimeError` once more than
+    /// `max_dead_fraction` of its population is dead.
     ///
     /// # Memory: the sizes multiply, they do not add
     ///
@@ -1364,7 +1365,7 @@ pub fn run_many_from_toml(
             evolver.starting_point(),
             run_seed,
         )
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| dispatch::name_replicate(err, run_index, n_runs).to_string())?;
 
         let mut best_edges = outcome.best_edges;
         shift_out(&mut best_edges, evolver.min_node_index);

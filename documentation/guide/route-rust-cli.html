@@ -104,7 +104,8 @@ patient zero sweep at iteration 14850, after 50100 evaluations: node 4</code></p
   files and exits with a failure. An SDA run can fail part-way: it stops once more than
   <a href="configuration.html#dead-bounds"><code>max_dead_fraction</code></a> of its population is
   dead, and the message names the mating event or generation and the count. Under
-  <code>--runs</code> one such replicate fails the whole invocation.
+  <code>--runs</code> one such replicate fails the whole invocation, and the message starts with its
+  <code>run_index</code>, counted from 0.
 </p>
 
 <div class="table-wrap">

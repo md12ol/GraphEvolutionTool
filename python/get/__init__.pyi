@@ -78,8 +78,9 @@ class GraphEvolver:
         `max_cores` caps the concurrency; unset means all available.
 
         A replicate that fails abandons the remaining runs rather than returning
-        half-complete. An SDA run with necrotic limits raises `RuntimeError` once
-        more than `max_dead_fraction` of its population is dead.
+        half-complete, and the error names the lowest `run_index` that failed. An
+        SDA run with necrotic limits raises `RuntimeError` once more than
+        `max_dead_fraction` of its population is dead.
 
         # Memory: the sizes multiply, they do not add
 

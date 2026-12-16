@@ -220,7 +220,8 @@ except ValueError as err:
   One config can still fail part-way. <code>run</code> raises <code>RuntimeError</code> when more
   than <a href="configuration.html#dead-bounds"><code>max_dead_fraction</code></a> of an SDA
   population is dead, naming the mating event or generation and the count, and none of that call's
-  replicates are returned.
+  replicates are returned. When <code>n_runs</code> is above 1 it also names the
+  <code>run_index</code> that stopped.
 </p>
 
 <h2>Several Replicates</h2>

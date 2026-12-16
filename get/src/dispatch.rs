@@ -6,6 +6,7 @@
 //! not move down into `evolver/`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -627,7 +628,8 @@ fn effective_concurrency(max_cores: Option<usize>, n_runs: usize) -> usize {
 /// once per session, so a global configuration would make `max_cores` a property
 /// of whichever `run` happened first and fail the next call outright.
 ///
-/// The first replicate to fail returns its error and the rest are abandoned.
+/// If any replicate fails, the error is that of the lowest failing run,
+/// whatever order they finish in, and names it when there are several.
 pub(crate) fn run_replicates(
     config: &Config,
     objectives: &[Box<dyn Fitness>],
@@ -645,8 +647,10 @@ pub(crate) fn run_replicates(
 
     if matches!(config.fitness, FitnessConfig::Python) {
         let mut outcomes = Vec::with_capacity(seeds.len());
-        for (objective, &seed) in objectives.iter().zip(seeds) {
-            outcomes.push(evolve(config, objective, start, seed)?);
+        for (run_index, (objective, &seed)) in objectives.iter().zip(seeds).enumerate() {
+            let outcome = evolve(config, objective, start, seed)
+                .map_err(|error| name_replicate(error, run_index, seeds.len()))?;
+            outcomes.push(outcome);
         }
         return Ok(outcomes);
     }
@@ -659,12 +663,45 @@ pub(crate) fn run_replicates(
     // `zip` over two slices is an *indexed* parallel iterator, so `collect`
     // rebuilds the vector by position rather than by completion — which is what
     // makes the result order the run order, whatever order the runs finish in.
-    pool.install(|| {
+    let lowest_failed = AtomicUsize::new(usize::MAX);
+    let results: Vec<Option<PyResult<ErasedOutcome>>> = pool.install(|| {
         seeds
             .par_iter()
             .zip(objectives.par_iter())
-            .map(|(&seed, objective)| evolve(config, objective, start, seed))
-            .collect::<PyResult<Vec<ErasedOutcome>>>()
+            .enumerate()
+            .map(|(run_index, (&seed, objective))| {
+                // Only a later run may be skipped: an earlier one can still
+                // fail, and its error is then the one to report.
+                if run_index > lowest_failed.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let result = evolve(config, objective, start, seed);
+                if result.is_err() {
+                    lowest_failed.fetch_min(run_index, Ordering::Relaxed);
+                }
+                Some(result)
+            })
+            .collect()
+    });
+
+    let mut outcomes = Vec::with_capacity(seeds.len());
+    for (run_index, result) in results.into_iter().enumerate() {
+        let result = result.expect("a skipped run comes after a failed one");
+        let outcome = result.map_err(|error| name_replicate(error, run_index, seeds.len()))?;
+        outcomes.push(outcome);
+    }
+    Ok(outcomes)
+}
+
+/// The same exception, its message naming the replicate that raised it if the
+/// request was for more than one.
+pub(crate) fn name_replicate(error: PyErr, run_index: usize, n_runs: usize) -> PyErr {
+    if n_runs == 1 {
+        return error;
+    }
+    Python::attach(|py| {
+        let message = format!("run_index {run_index}: {}", error.value(py));
+        PyErr::from_type(error.get_type(py), message)
     })
 }
 
@@ -910,6 +947,8 @@ fn sir_sample_params(params: &config::SirParams) -> SirSampleParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::time::Duration;
 
     use rand::SeedableRng;
     use rand_chacha::ChaCha8Rng;
@@ -2253,6 +2292,59 @@ mod tests {
             assert_eq!(
                 parallel.best_edges, sequential.best_edges,
                 "run {index}'s graph differs between max_cores=4 and max_cores=1",
+            );
+        }
+    }
+
+    /// Node count, after a pause that holds one replicate back.
+    struct PausedNodes(Duration);
+
+    impl Fitness for PausedNodes {
+        fn evaluate(&self, graph: &Graph) -> f64 {
+            std::thread::sleep(self.0);
+            graph.num_nodes as f64
+        }
+    }
+
+    /// The lowest failing run is paused, so a later one fails first by the
+    /// clock and an error picked by arrival is the wrong one.
+    #[test]
+    fn several_failing_replicates_report_the_lowest_run_whichever_fails_first() {
+        let config = runnable(
+            GENERATIONAL,
+            &format!(
+                "{SDA}min_edges_per_node = 2.0\n\
+                 max_edges_per_node = 2.0\n\
+                 max_dead_fraction = 0.6\n"
+            ),
+        );
+        let seeds = replicate_seeds(6, 8);
+
+        let mut failures = Vec::new();
+        for (run_index, &seed) in seeds.iter().enumerate() {
+            let objective = PausedNodes(Duration::ZERO);
+            if let Err(error) = evolve(&config, &objective, None, seed) {
+                let message = error.to_string().replace("RuntimeError: ", "");
+                failures.push((run_index, message));
+            }
+        }
+        assert!(failures.len() > 1, "fixture: only {failures:?} failed");
+        let (lowest, message) = &failures[0];
+        assert!(*lowest > 0, "fixture: no run finishes before the failure");
+
+        let mut objectives: Vec<Box<dyn Fitness>> = Vec::with_capacity(seeds.len());
+        for run_index in 0..seeds.len() {
+            let pause = if run_index == *lowest { 20 } else { 0 };
+            objectives.push(Box::new(PausedNodes(Duration::from_millis(pause))));
+        }
+        for max_cores in [1, 8] {
+            let error = run_replicates(&config, &objectives, None, &seeds, Some(max_cores))
+                .err()
+                .expect("some of the replicates fail");
+            assert_eq!(
+                error.to_string(),
+                format!("RuntimeError: run_index {lowest}: {message}"),
+                "max_cores = {max_cores}"
             );
         }
     }
