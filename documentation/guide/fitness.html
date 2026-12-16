@@ -483,10 +483,12 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
   parse-the-filename step in whatever plots them. <code>evaluations</code> is the number of
   individuals scored since the run began, the starting population included, so runs of different
   population sizes can be plotted against the same budget. A dead SDA counts as one evaluation
-  though the objective never sees it, and the four statistics cover only the living, or everyone when nobody
-  is alive. <code>num_dead</code> is how many individuals the SDA's
-  <a href="configuration.html">dead bounds</a> mark dead when the row is taken, so a row whose
-  statistics cover penalised scores says so; it is 0 in a run without the bounds.
+  though the objective never sees it, and the four statistics cover only the living.
+  <code>num_dead</code> is how many individuals the SDA's
+  <a href="configuration.html#dead-bounds">dead bounds</a> mark dead when the row is taken; it is 0
+  in a run without the bounds. A run stops with an error once more than
+  <code>max_dead_fraction</code> of its population is dead, so only at <code>1.0</code> can nobody
+  be alive, and a row taken then covers the dead and their penalised scores.
 </p>
 
 <div class="note">

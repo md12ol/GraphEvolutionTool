@@ -21,6 +21,9 @@ pub use steady_state::SteadyStateEvolver;
 //
 //     pub use my_strategy::MyStrategyEvolver;
 
+use std::error::Error;
+use std::fmt;
+
 use crate::fitness::{Direction, Fitness};
 use crate::genomes::Genome;
 use crate::graph::Graph;
@@ -51,7 +54,14 @@ pub struct SharedEvolutionContext<G: Genome> {
     /// Recombination operator, applied to every pair that passes the
     /// `crossover_rate` roll.
     pub crossover: Crossover,
+    /// A run stops with [`TooManyDead`] once more than this fraction of the
+    /// population is dead; `1.0` never stops one. It has no effect on a genome
+    /// whose networks are always alive.
+    pub max_dead_fraction: f64,
 }
+
+/// The `max_dead_fraction` a config that leaves it out runs with.
+pub const DEFAULT_MAX_DEAD_FRACTION: f64 = 0.8;
 
 /// Extra configuration specific to the generational strategy.
 pub struct GenerationalContext {
@@ -141,6 +151,38 @@ pub struct EvolutionOutcome<G: Genome> {
     pub patient_zero_sweeps: Vec<PatientZeroSweep>,
 }
 
+/// Why a run stopped without an outcome: more than
+/// [`SharedEvolutionContext::max_dead_fraction`] of its population was dead.
+///
+/// A population mostly dead searches a handful of networks while reporting the
+/// evaluations of all of them, so the run stops rather than look healthy.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TooManyDead {
+    /// What the strategy counts its progress in, such as `"mating event"`.
+    pub unit: &'static str,
+    /// The mating event or generation the count was taken after, numbered as
+    /// [`GenerationStats::iteration`] is.
+    pub iteration: usize,
+    /// Dead individuals.
+    pub num_dead: usize,
+    pub population_size: usize,
+    /// The limit that was passed.
+    pub max_dead_fraction: f64,
+}
+
+impl fmt::Display for TooManyDead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "stopped at {} {}: {} of {} individuals are dead, more than \
+             max_dead_fraction = {} allows",
+            self.unit, self.iteration, self.num_dead, self.population_size, self.max_dead_fraction,
+        )
+    }
+}
+
+impl Error for TooManyDead {}
+
 /// A genetic-algorithm evolution strategy over genome type `G`.
 ///
 /// Implementors pair the [`SharedEvolutionContext`] with their own
@@ -170,10 +212,17 @@ pub trait Evolver<G: Genome> {
     /// Evolve the population against `fitness` and return the best genome and
     /// its expressed graph.
     ///
+    /// Errors once more than `max_dead_fraction` of the population is dead,
+    /// checked after every scoring that can change who is alive.
+    ///
     /// Every draw an implementation makes comes from an RNG seeded from `seed`
     /// and from nowhere else — not the clock, not an address, not thread
     /// scheduling, not iteration order over a hash map — or two runs at the same
     /// seed disagree. Seed a `ChaCha8Rng`, not a `StdRng`, whose algorithm may
     /// change between `rand` releases.
-    fn run<F: Fitness>(&mut self, fitness: &F, seed: u64) -> EvolutionOutcome<G>;
+    fn run<F: Fitness>(
+        &mut self,
+        fitness: &F,
+        seed: u64,
+    ) -> Result<EvolutionOutcome<G>, TooManyDead>;
 }

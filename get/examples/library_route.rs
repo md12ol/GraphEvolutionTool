@@ -240,6 +240,9 @@ fn run_once(seed: u64) -> get::evolver::EvolutionOutcome<SdaGenome> {
         // How a pair recombines, separately from `crossover_rate`'s decision
         // of whether it does. Two-point is the only operator GET ships.
         crossover: Crossover::TwoPoint,
+        // With `necrotic_bounds` set, the share of dead networks past which
+        // the run stops with an error. Nothing here can die.
+        max_dead_fraction: 1.0,
     };
 
     // 4. The strategy's own configuration, and the run.
@@ -251,7 +254,9 @@ fn run_once(seed: u64) -> get::evolver::EvolutionOutcome<SdaGenome> {
     let fitness = Regularity { target_degree: 4 };
 
     let mut evolver = GenerationalEvolver::new(shared, strategy, population);
-    evolver.run(&fitness, seed)
+    evolver
+        .run(&fitness, seed)
+        .expect("a max_dead_fraction of 1.0 never stops a run")
 }
 
 fn main() {

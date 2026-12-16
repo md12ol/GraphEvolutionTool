@@ -216,6 +216,13 @@ best.save_results("best_individual.txt")</code></pre>
 except ValueError as err:
     print("bad config:", err)   # names the field and the constraint</code></pre>
 
+<p>
+  One config can still fail part-way. <code>run</code> raises <code>RuntimeError</code> when more
+  than <a href="configuration.html#dead-bounds"><code>max_dead_fraction</code></a> of an SDA
+  population is dead, naming the mating event or generation and the count, and none of that call's
+  replicates are returned.
+</p>
+
 <h2>Several Replicates</h2>
 
 <pre><code class="language-python">from pathlib import Path

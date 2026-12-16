@@ -287,6 +287,12 @@ pub struct SdaGenomeConfig {
     pub min_weight_per_node: Option<f64>,
     #[serde(default)]
     pub max_weight_per_node: Option<f64>,
+    /// The run stops with an error once more than this fraction of its
+    /// population is dead; `1.0` never stops one. Unset, it is
+    /// [`crate::evolver::DEFAULT_MAX_DEAD_FRACTION`]. Refused without any of
+    /// the four limits above, since nothing is then ever dead.
+    #[serde(default)]
+    pub max_dead_fraction: Option<f64>,
     /// Which mutation this representation applies. The rates above shape it;
     /// this selects it.
     #[serde(default)]
@@ -1073,7 +1079,8 @@ impl Config {
         Ok(())
     }
 
-    /// Refuse necrotic bounds that no graph of this size and edge cap can meet.
+    /// Refuse necrotic bounds that no graph of this size and edge cap can meet,
+    /// and a `max_dead_fraction` that could never act.
     ///
     /// Bounds that pass can still admit nothing, such as a range narrower than
     /// one edge; drawing the starting population reports those.
@@ -1088,6 +1095,24 @@ impl Config {
                 && !(bound.is_finite() && bound >= 0.0)
             {
                 return Err(invalid(field, "must be finite and not negative"));
+            }
+        }
+
+        if let Some(fraction) = sda.max_dead_fraction {
+            if !(0.0..=1.0).contains(&fraction) {
+                return Err(invalid("max_dead_fraction", "must be between 0.0 and 1.0"));
+            }
+            if sda.min_edges_per_node.is_none()
+                && sda.max_edges_per_node.is_none()
+                && sda.min_weight_per_node.is_none()
+                && sda.max_weight_per_node.is_none()
+            {
+                return Err(invalid(
+                    "max_dead_fraction",
+                    "has no effect without min_edges_per_node, max_edges_per_node, \
+                     min_weight_per_node or max_weight_per_node: with none of them set no \
+                     network is ever dead",
+                ));
             }
         }
 
@@ -1515,7 +1540,8 @@ num_epidemics  = 30
         let text = sda_config_text(
             "\ninit_state = 7\nzero_probability = 0.9\n\
              min_edges_per_node = 1\nmax_edges_per_node = 4\n\
-             min_weight_per_node = 4\nmax_weight_per_node = 16",
+             min_weight_per_node = 4\nmax_weight_per_node = 16\n\
+             max_dead_fraction = 0.5",
         );
         match Config::from_toml_str(&text)
             .expect("sda config should parse")
@@ -1526,6 +1552,7 @@ num_epidemics  = 30
                 assert_eq!(sda.max_edges_per_node, Some(4.0));
                 assert_eq!(sda.min_weight_per_node, Some(4.0));
                 assert_eq!(sda.max_weight_per_node, Some(16.0));
+                assert_eq!(sda.max_dead_fraction, Some(0.5));
                 assert_eq!(sda.init_state, 7);
                 assert_eq!(sda.zero_probability, Some(0.9));
                 assert_eq!(sda.num_states, 12);
@@ -2237,6 +2264,7 @@ num_epidemics  = 30
             max_edges_per_node: None,
             min_weight_per_node: None,
             max_weight_per_node: None,
+            max_dead_fraction: None,
             mutation: SdaMutationConfig::default(),
         })
     }
@@ -2357,13 +2385,44 @@ num_epidemics  = 30
     }
 
     #[test]
-    fn an_edge_edit_genome_refuses_a_necrotic_bound() {
-        let error = Config::from_toml_str(&config_text("min_edges_per_node = 1.0"))
-            .expect_err("only an sda genome is filtered");
-        assert!(
-            error.to_string().contains("min_edges_per_node"),
-            "the error should name the key, got: {error}"
-        );
+    fn a_dead_limit_is_a_fraction_and_needs_a_necrotic_bound() {
+        let bounds = [None, Some(4.0), None, None];
+        for (bounds, fraction, accepted) in [
+            (bounds, 0.0, true),
+            (bounds, 1.0, true),
+            (bounds, -0.1, false),
+            (bounds, 1.1, false),
+            (bounds, f64::NAN, false),
+            (bounds, f64::INFINITY, false),
+            // In range, but nothing is ever dead for it to count.
+            ([None; 4], 0.5, false),
+        ] {
+            let mut config = with_bounds(5, bounds);
+            if let GenomeConfig::Sda(sda) = &mut config.genome {
+                sda.max_dead_fraction = Some(fraction);
+            }
+            if accepted {
+                config.validate().expect("a fraction beside a bound");
+            } else {
+                assert_eq!(
+                    validation_field(&config),
+                    "max_dead_fraction",
+                    "{fraction} with {bounds:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_edge_edit_genome_refuses_the_necrotic_keys() {
+        for key in ["min_edges_per_node", "max_dead_fraction"] {
+            let error = Config::from_toml_str(&config_text(&format!("{key} = 1.0")))
+                .expect_err("only an sda genome is filtered");
+            assert!(
+                error.to_string().contains(key),
+                "the error should name the key, got: {error}"
+            );
+        }
     }
 
     #[test]

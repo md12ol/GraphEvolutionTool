@@ -129,7 +129,8 @@ let genome_context = SdaContext {
 };
 
 // 3. What the engine owns: the variation rates and cap, the scope bred from,
-//    who is selected, and which crossover operator runs. Never the strategy.
+//    who is selected, which crossover operator runs, and how much of the
+//    population may be dead. Never the strategy.
 let shared = SharedEvolutionContext {
     genome_context,
     crossover_rate: 0.8,
@@ -138,6 +139,7 @@ let shared = SharedEvolutionContext {
     selection: Selection::Tournament { tournament_size: 7 },
     scope: Scope::Global,
     crossover: Crossover::TwoPoint,
+    max_dead_fraction: 1.0,  // nothing can die without necrotic bounds
 };
 
 // 4. The strategy's own configuration, and the run.
@@ -149,7 +151,16 @@ let strategy = GenerationalContext {
 let fitness = Regularity { target_degree: 4 };
 
 let mut evolver = GenerationalEvolver::new(shared, strategy, population);
-let outcome = evolver.run(&amp;fitness, seed);</code></pre>
+let outcome = evolver.run(&amp;fitness, seed)?;</code></pre>
+
+<p>
+  <code>run</code> returns <code>Result&lt;EvolutionOutcome&lt;G&gt;, TooManyDead&gt;</code>. With
+  <code>NecroticBounds</code> set, it errs once more than <code>max_dead_fraction</code> of the
+  population is outside them; a config leaves that at
+  <code>get::evolver::DEFAULT_MAX_DEAD_FRACTION</code>. <code>TooManyDead</code> implements
+  <code>std::error::Error</code> and holds the mating event or generation, the dead count, the
+  population size and the limit.
+</p>
 
 <h2>The Two Strategies</h2>
 

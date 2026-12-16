@@ -81,7 +81,10 @@ print(best.best_fitness, len(best.best_edges))</code></pre>
 <p>
   <code>run</code> always returns a list, one result per replicate, even for
   <code>n_runs=1</code>. That is deliberate: code written against a single run does not have to be
-  rewritten when you ask for twenty.
+  rewritten when you ask for twenty. It raises <code>RuntimeError</code>, and returns none of the
+  replicates, if more than
+  <a href="configuration.html#dead-bounds"><code>max_dead_fraction</code></a> of an SDA population
+  is dead.
 </p>
 
 <h2>Reading a Result</h2>

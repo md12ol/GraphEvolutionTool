@@ -10,6 +10,7 @@ use super::common::{
 };
 use super::{
     EvolutionOutcome, Evolver, GenerationStats, GenerationalContext, SharedEvolutionContext,
+    TooManyDead,
 };
 use crate::fitness::{Direction, Fitness};
 use crate::genomes::Genome;
@@ -146,11 +147,19 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
     /// Every individual is rescored every generation, elites included: under a
     /// stochastic objective an elite's recorded fitness moves while its genome
     /// does not.
-    fn run<F: Fitness>(&mut self, fitness: &F, seed: u64) -> EvolutionOutcome<G> {
+    ///
+    /// Errors at the first generation that leaves too many dead, the starting
+    /// population included.
+    fn run<F: Fitness>(
+        &mut self,
+        fitness: &F,
+        seed: u64,
+    ) -> Result<EvolutionOutcome<G>, TooManyDead> {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
 
         let (mut graphs, scores) = self.score(fitness);
         let mut fitnesses = PopulationFitness::new(scores);
+        fitnesses.check_dead(self.shared.max_dead_fraction, "generation", 0)?;
         let mut evaluations = self.population.len();
 
         self.history.clear();
@@ -168,13 +177,14 @@ impl<G: Genome> Evolver<G> for GenerationalEvolver<G> {
             let scored = self.score(fitness);
             graphs = scored.0;
             fitnesses.replace_all(scored.1);
+            fitnesses.check_dead(self.shared.max_dead_fraction, "generation", generation)?;
             evaluations += self.population.len();
 
             self.history
                 .push(generation_stats(generation, evaluations, &fitnesses));
         }
 
-        self.outcome(graphs, fitnesses.all(), fitness.direction(), evaluations)
+        Ok(self.outcome(graphs, fitnesses.all(), fitness.direction(), evaluations))
     }
 }
 
@@ -187,7 +197,8 @@ mod tests {
     use crate::evolver::common::{Crossover, Selection};
     use crate::evolver::scope::Scope;
     use crate::evolver::test_support::{
-        LivingOnly, Mortal, MostNodes, NodeCount, SeedLog, Val, Walk, all_living, best_of, mean_of,
+        LivingOnly, Mortal, MostNodes, NodeCount, SeedLog, Val, Walk, all_living, best_of, finish,
+        mean_of,
     };
     use crate::graph::Graph;
 
@@ -249,6 +260,7 @@ mod tests {
             selection: selection(),
             scope: Scope::Global,
             crossover: Crossover::TwoPoint,
+            max_dead_fraction: 1.0,
         };
         let context = GenerationalContext {
             num_generations,
@@ -269,6 +281,7 @@ mod tests {
             selection: selection(),
             scope: Scope::Global,
             crossover: Crossover::TwoPoint,
+            max_dead_fraction: 1.0,
         };
         let context = GenerationalContext {
             num_generations,
@@ -289,6 +302,7 @@ mod tests {
             selection: selection(),
             scope: Scope::Global,
             crossover: Crossover::TwoPoint,
+            max_dead_fraction: 1.0,
         };
         let context = GenerationalContext {
             num_generations,
@@ -309,7 +323,7 @@ mod tests {
             (Direction::Maximize, -8.0, -7.5),
         ] {
             let mut evolver = mortal_evolver(2, 3);
-            let outcome = evolver.run(&LivingOnly(direction), 5);
+            let outcome = finish(&mut evolver, &LivingOnly(direction), 5);
 
             assert_eq!(outcome.history[0].num_dead, 0);
             for row in &outcome.history[1..] {
@@ -324,10 +338,32 @@ mod tests {
         }
     }
 
+    /// Every child is dead, so the elites are the whole living population.
     #[test]
-    fn a_run_goes_on_when_a_whole_generation_is_dead() {
+    fn a_generation_with_one_more_dead_than_the_limit_stops_the_run() {
+        // Six of eight dead is exactly the limit, and seven is past it.
+        let mut on_the_limit = mortal_evolver(2, 3);
+        on_the_limit.shared.max_dead_fraction = 0.75;
+        let outcome = finish(&mut on_the_limit, &LivingOnly(Direction::Minimize), 5);
+        assert_eq!(outcome.history[3].num_dead, 6);
+
+        let mut past_it = mortal_evolver(1, 3);
+        past_it.shared.max_dead_fraction = 0.75;
+        let stop = past_it
+            .run(&LivingOnly(Direction::Minimize), 5)
+            .err()
+            .expect("seven of eight are dead");
+        assert_eq!(
+            stop.to_string(),
+            "stopped at generation 1: 7 of 8 individuals are dead, more than \
+             max_dead_fraction = 0.75 allows"
+        );
+    }
+
+    #[test]
+    fn a_max_dead_fraction_of_one_goes_on_when_a_whole_generation_is_dead() {
         let mut evolver = mortal_evolver(0, 3);
-        let outcome = evolver.run(&LivingOnly(Direction::Minimize), 5);
+        let outcome = finish(&mut evolver, &LivingOnly(Direction::Minimize), 5);
 
         // The starting population's worst is 8 nodes, and nobody after it lives.
         let dead = 8.0 + 0.1 * 8.0;
@@ -353,7 +389,7 @@ mod tests {
         // best two" fails. Mutation is certain and adds 100, so every bred child
         // is unmistakably not an elite.
         let mut evolver = val_evolver(&[5, 3, 9, 1, 7, 2], 2, 1, 0.0, 1.0, 1);
-        evolver.run(&NodeCount, 4);
+        finish(&mut evolver, &NodeCount, 4);
 
         assert_eq!(evolver.population[0], Val(1), "best elite");
         assert_eq!(evolver.population[1], Val(2), "second-best elite");
@@ -373,7 +409,7 @@ mod tests {
         for size in [9, 10] {
             let values: Vec<usize> = (0..size).collect();
             let mut evolver = val_evolver(&values, 2, 3, 0.5, 1.0, 1);
-            evolver.run(&NodeCount, 11);
+            finish(&mut evolver, &NodeCount, 11);
 
             assert_eq!(
                 evolver.population.len(),
@@ -389,7 +425,7 @@ mod tests {
         // child's value splits cleanly: hundreds are the mutation count, units
         // are the parent it came from. Certain mutation, no crossover.
         let mut evolver = val_evolver(&[0, 1, 2, 3, 4], 1, 1, 0.0, 1.0, 3);
-        evolver.run(&NodeCount, 8);
+        finish(&mut evolver, &NodeCount, 8);
 
         for individual in evolver.population.iter().skip(1) {
             let mutations = individual.0 / 100;
@@ -415,7 +451,7 @@ mod tests {
             passes: AtomicUsize::new(0),
         };
         let mut evolver = val_evolver(&[0, 1, 2, 3, 4, 5, 6, 7], 2, 1, 0.0, 1.0, 1);
-        let outcome = evolver.run(&objective, 6);
+        let outcome = finish(&mut evolver, &objective, 6);
 
         // Unchanged as genomes.
         assert_eq!(evolver.population[0], Val(0));
@@ -435,7 +471,7 @@ mod tests {
         let mut evolver = walk_evolver(6, 3);
         let fitness = SeedLog::default();
 
-        evolver.run(&fitness, 4);
+        finish(&mut evolver, &fitness, 4);
 
         let expected = vec![vec![0; 6], vec![1; 6], vec![2; 6], vec![3; 6]];
         assert_eq!(*fitness.batches.lock().unwrap(), expected);
@@ -450,7 +486,7 @@ mod tests {
         {
             let mut evolver = walk_evolver(10, generations);
             evolver.context.max_evaluations = Some(budget);
-            let outcome = evolver.run(&NodeCount, 9);
+            let outcome = finish(&mut evolver, &NodeCount, 9);
 
             assert_eq!(outcome.evaluations, expected, "budget {budget}");
             assert_eq!(outcome.history.len(), expected / 10);
@@ -461,7 +497,7 @@ mod tests {
     fn the_starting_population_is_generation_zero_and_every_generation_is_logged() {
         for generations in [0, 1, 5, 20] {
             let mut evolver = walk_evolver(10, generations);
-            let outcome = evolver.run(&NodeCount, 5);
+            let outcome = finish(&mut evolver, &NodeCount, 5);
 
             assert_eq!(
                 outcome.history.len(),
@@ -484,7 +520,7 @@ mod tests {
     fn a_run_of_zero_generations_returns_the_starting_population() {
         let mut evolver = walk_evolver(8, 0);
         let before = evolver.population.clone();
-        let outcome = evolver.run(&NodeCount, 3);
+        let outcome = finish(&mut evolver, &NodeCount, 3);
 
         assert_eq!(evolver.population, before);
         assert_eq!(outcome.best_fitness_engine, 21.0);
@@ -496,8 +532,8 @@ mod tests {
         let mut a = walk_evolver(12, 40);
         let mut b = walk_evolver(12, 40);
 
-        let first = a.run(&NodeCount, 2026);
-        let second = b.run(&NodeCount, 2026);
+        let first = finish(&mut a, &NodeCount, 2026);
+        let second = finish(&mut b, &NodeCount, 2026);
 
         assert_eq!(first.best_genome, second.best_genome);
         assert_eq!(first.best_fitness_engine, second.best_fitness_engine);
@@ -516,8 +552,8 @@ mod tests {
         let mut a = walk_evolver(12, 40);
         let mut b = walk_evolver(12, 40);
 
-        let first = a.run(&NodeCount, 1);
-        let second = b.run(&NodeCount, 999);
+        let first = finish(&mut a, &NodeCount, 1);
+        let second = finish(&mut b, &NodeCount, 999);
 
         let mut histories_match = true;
         for (x, y) in first.history.iter().zip(&second.history) {
@@ -539,7 +575,7 @@ mod tests {
         let best_before = best_of(&before);
         let mean_before = mean_of(&before);
 
-        let outcome = evolver.run(&NodeCount, 2024);
+        let outcome = finish(&mut evolver, &NodeCount, 2024);
 
         let (_, after) = evolver.score(&NodeCount);
         let mean_after = mean_of(&all_living(after));
@@ -560,7 +596,7 @@ mod tests {
         // elite_count is 1 here and the objective is deterministic, so the best
         // individual is copied forward every generation and cannot be lost.
         let mut evolver = walk_evolver(10, 60);
-        let outcome = evolver.run(&NodeCount, 77);
+        let outcome = finish(&mut evolver, &NodeCount, 77);
 
         for pair in outcome.history.windows(2) {
             assert!(
@@ -575,7 +611,7 @@ mod tests {
     #[test]
     fn the_outcome_reports_the_actual_best_and_its_graph() {
         let mut evolver = walk_evolver(10, 30);
-        let outcome = evolver.run(&NodeCount, 31);
+        let outcome = finish(&mut evolver, &NodeCount, 31);
 
         // Nothing in the final population may beat the reported best.
         let (_, finals) = evolver.score(&NodeCount);
@@ -596,7 +632,7 @@ mod tests {
     #[test]
     fn the_outcome_stays_engine_oriented_and_carries_the_direction() {
         let mut evolver = walk_evolver(8, 0);
-        let outcome = evolver.run(&MostNodes, 3);
+        let outcome = finish(&mut evolver, &MostNodes, 3);
 
         assert_eq!(outcome.best_fitness_engine, -28.0);
         assert_eq!(outcome.history[0].best_fitness, -28.0);
@@ -615,7 +651,7 @@ mod tests {
     #[test]
     fn a_seeded_run_reproduces_slot_for_slot() {
         let mut evolver = walk_evolver(8, 20);
-        let outcome = evolver.run(&NodeCount, 20_260_820);
+        let outcome = finish(&mut evolver, &NodeCount, 20_260_820);
 
         let mut values = Vec::with_capacity(evolver.population.len());
         for individual in &evolver.population {

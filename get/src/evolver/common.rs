@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use rand::Rng;
 use rayon::prelude::*;
 
-use super::{GenerationStats, SharedEvolutionContext};
+use super::{GenerationStats, SharedEvolutionContext, TooManyDead};
 use crate::fitness::Fitness;
 use crate::genomes::Genome;
 use crate::graph::Graph;
@@ -478,6 +478,31 @@ impl PopulationFitness {
             }
         }
         dead
+    }
+
+    /// Errors when more than `max_dead_fraction` of the population is dead.
+    /// `unit` and `iteration` say when the run reached this count.
+    pub(super) fn check_dead(
+        &self,
+        max_dead_fraction: f64,
+        unit: &'static str,
+        iteration: usize,
+    ) -> Result<(), TooManyDead> {
+        let num_dead = self.num_dead();
+        let population_size = self.scores.len();
+
+        // Divided, because `fraction * population_size` rounds: 0.29 * 100 is
+        // below 29, which would stop a run exactly on its limit.
+        if num_dead as f64 / population_size as f64 > max_dead_fraction {
+            return Err(TooManyDead {
+                unit,
+                iteration,
+                num_dead,
+                population_size,
+                max_dead_fraction,
+            });
+        }
+        Ok(())
     }
 
     /// What a log row summarizes: the living, or everyone if nobody is alive.
@@ -951,6 +976,34 @@ mod tests {
         population.replace_all(vec![None, None, None]);
         assert_eq!(population.all(), [33.0, 33.0, 33.0]);
         assert_eq!(population.logged(), [33.0, 33.0, 33.0]);
+    }
+
+    #[test]
+    fn a_population_exactly_on_the_dead_limit_passes_and_one_more_does_not() {
+        for (population_size, limit, allowed) in [
+            (250, 0.8, 200),
+            // `0.29 * 100` rounds below 29.
+            (100, 0.29, 29),
+            (3, 0.0, 0),
+        ] {
+            let mut scores = vec![Some(1.0); population_size];
+            for score in &mut scores[..allowed] {
+                *score = None;
+            }
+            let mut population = PopulationFitness::new(scores);
+            let checked = population.check_dead(limit, "generation", 3);
+            assert_eq!(checked, Ok(()), "{allowed} of {population_size}");
+
+            population.replace(&[allowed], &[None]);
+            let stopped = population
+                .check_dead(limit, "generation", 3)
+                .expect_err("one more than the limit");
+            assert_eq!(stopped.num_dead, allowed + 1);
+        }
+
+        let mut extinct = PopulationFitness::new(vec![Some(1.0)]);
+        extinct.replace_all(vec![None]);
+        assert_eq!(extinct.check_dead(1.0, "generation", 3), Ok(()));
     }
 
     #[test]

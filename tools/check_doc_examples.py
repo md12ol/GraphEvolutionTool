@@ -360,7 +360,7 @@ BUILDER_COMBINATIONS = [
     "population_size=12,network_size=20,crossover_rate=0.9,mutation_rate=0.2,"
     "num_mating_events=10,scope_size=6,tournament_size=3,"
     "num_states=4,max_resp_len=3,min_edges_per_node=0.5,max_edges_per_node=9,"
-    "min_weight_per_node=0.5,max_weight_per_node=9,"
+    "min_weight_per_node=0.5,max_weight_per_node=9,max_dead_fraction=1,"
     "infection_rate=0.5,num_epidemics=2,patient_zero=sweeps,patient_zero_sweeps=2",
 ]
 

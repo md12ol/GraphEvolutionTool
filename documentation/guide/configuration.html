@@ -281,13 +281,17 @@
         <td>Least total edge weight, per node.</td></tr>
     <tr><td><code>max_weight_per_node</code></td><td>unset</td>
         <td>Most total edge weight, per node.</td></tr>
+    <tr><td><code>max_dead_fraction</code></td><td><code>0.8</code></td>
+        <td>The run stops with an error once more than this fraction of its population is dead.
+            <code>1.0</code> never stops it. In <code>[0, 1]</code>, and refused without any of the
+            four bounds, since nothing is then ever dead.</td></tr>
     <tr><td><code>mutation</code></td><td><code>{ type = "redraw_one" }</code></td>
         <td>Which mutation operator applies.</td></tr>
   </tbody>
 </table>
 </div>
 
-<h4>Ruling out networks too sparse or too dense</h4>
+<h4 id="dead-bounds">Ruling out networks too sparse or too dense</h4>
 
 <p>
   The four bounds mark an SDA as <b>dead</b> when its network falls outside them. Set any of them
@@ -299,7 +303,17 @@
 <ul>
   <li>A dead individual is never scored. It ranks 10% worse than the worst living one, counts as one
       evaluation, and is left out of the logged statistics, though each row's <code>num_dead</code>
-      counts it. If every individual is dead, the run goes on and that row covers them all.</li>
+      counts it.</li>
+  <li>The run stops with an error once more than <code>max_dead_fraction</code> of the population is
+      dead, counted after every mating event or generation. Exactly that fraction goes on: at the
+      default <code>0.8</code>, 200 dead of 250 is allowed and 201 is not. The error names the
+      mating event or generation, the count and the limit, for example <code>stopped at mating event
+      412: 201 of 250 individuals are dead, more than max_dead_fraction = 0.8 allows</code>. From
+      Python it is a <code>RuntimeError</code>, <code>get-run</code> prints it after <code>run
+      failed:</code> and exits with a failure, and no replicate of that invocation returns a
+      result.</li>
+  <li>Only at <code>max_dead_fraction = 1.0</code> can every individual be dead while the run goes
+      on. A log row taken then covers them all.</li>
   <li>The starting population is redrawn until all of it is alive. After 10,000 dead draws in a row
       the run stops with an error naming the bounds.</li>
   <li>Each must be finite and not negative, no minimum may exceed its maximum, and bounds no network

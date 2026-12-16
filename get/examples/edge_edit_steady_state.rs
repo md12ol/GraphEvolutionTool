@@ -106,6 +106,8 @@ fn main() {
         // from the scope being small, not from a draw within it.
         selection: Selection::Best,
         crossover: Crossover::TwoPoint,
+        // Only an SDA outside its necrotic bounds is ever dead.
+        max_dead_fraction: 1.0,
     };
 
     let fitness = EpiLength::new(
@@ -142,7 +144,9 @@ fn main() {
     };
 
     let mut evolver = SteadyStateEvolver::new(shared, strategy, population);
-    let outcome = evolver.run(&fitness, SEED);
+    let outcome = evolver
+        .run(&fitness, SEED)
+        .expect("a max_dead_fraction of 1.0 never stops a run");
 
     let best = outcome.direction.orient(outcome.best_fitness_engine);
     println!("edge-edit + steady-state, objective epi_length");

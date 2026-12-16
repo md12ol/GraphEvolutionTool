@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rand::Rng;
 
+use crate::evolver::{EvolutionOutcome, Evolver};
 use crate::fitness::{Direction, Fitness};
 use crate::genomes::Genome;
 use crate::graph::Graph;
@@ -238,6 +239,16 @@ impl Fitness for SeedLog {
         let first = self.next.fetch_add(graphs.len(), Ordering::Relaxed);
         self.record(graphs, (first..first + graphs.len()).collect())
     }
+}
+
+/// Run an evolver that has no reason to stop early.
+pub(crate) fn finish<G, E, F>(evolver: &mut E, fitness: &F, seed: u64) -> EvolutionOutcome<G>
+where
+    G: Genome,
+    E: Evolver<G>,
+    F: Fitness,
+{
+    evolver.run(fitness, seed).expect("the run finishes")
 }
 
 /// The best (lowest) fitness among a population's scores.

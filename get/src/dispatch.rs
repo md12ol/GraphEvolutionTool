@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -24,8 +24,9 @@ use crate::evolver::common::{Crossover, Selection};
 use crate::evolver::replacement::Replacement;
 use crate::evolver::scope::Scope;
 use crate::evolver::{
-    EvolutionOutcome, Evolver, GenerationStats, GenerationalContext, GenerationalEvolver,
-    PatientZeroSweep, SharedEvolutionContext, SteadyStateContext, SteadyStateEvolver,
+    DEFAULT_MAX_DEAD_FRACTION, EvolutionOutcome, Evolver, GenerationStats, GenerationalContext,
+    GenerationalEvolver, PatientZeroSweep, SharedEvolutionContext, SteadyStateContext,
+    SteadyStateEvolver, TooManyDead,
 };
 use crate::fitness::{EpiLength, EpiProfMatch, EpiSpread, Fitness, StructMatch};
 use crate::genomes::edge_edit::NULL_GENE;
@@ -554,7 +555,7 @@ pub(crate) fn evolve<F: Fitness>(
             };
             let (genome_context, population) =
                 edge_edit_start(config, edge_edit, base_graph, &mut rng)?;
-            Ok(run_strategy(
+            run_strategy(
                 config,
                 genome_context,
                 population,
@@ -562,7 +563,7 @@ pub(crate) fn evolve<F: Fitness>(
                 selection,
                 fitness,
                 rng.random::<u64>(),
-            ))
+            )
         }
         GenomeConfig::Sda(sda) => {
             let seeded = match start {
@@ -570,7 +571,7 @@ pub(crate) fn evolve<F: Fitness>(
                 _ => None,
             };
             let (genome_context, population) = sda_start(config, sda, seeded, &mut rng)?;
-            Ok(run_strategy(
+            run_strategy(
                 config,
                 genome_context,
                 population,
@@ -578,13 +579,13 @@ pub(crate) fn evolve<F: Fitness>(
                 selection,
                 fitness,
                 rng.random::<u64>(),
-            ))
+            )
         } // ADD A GENOME STEP 6 — one arm, the arm above verbatim with your own
           // start builder called in place of `sda_start`:
           //
           //     GenomeConfig::MyGenome(mine) => {
           //         let (genome_context, population) = my_genome_start(config, mine, &mut rng)?;
-          //         Ok(run_strategy(
+          //         run_strategy(
           //             config,
           //             genome_context,
           //             population,
@@ -592,7 +593,7 @@ pub(crate) fn evolve<F: Fitness>(
           //             selection,
           //             fitness,
           //             rng.random::<u64>(),
-          //         ))
+          //         )
           //     }
     }
 }
@@ -667,6 +668,14 @@ pub(crate) fn run_replicates(
     })
 }
 
+/// A run that stopped for its dead is a `RuntimeError`: the config was valid,
+/// and what went wrong is what the run found.
+impl From<TooManyDead> for PyErr {
+    fn from(stop: TooManyDead) -> Self {
+        PyRuntimeError::new_err(stop.to_string())
+    }
+}
+
 /// Pick the evolution strategy and run it, for a genome type already settled.
 fn run_strategy<G: Genome, F: Fitness>(
     config: &Config,
@@ -676,7 +685,13 @@ fn run_strategy<G: Genome, F: Fitness>(
     selection: Selection,
     fitness: &F,
     seed: u64,
-) -> ErasedOutcome {
+) -> PyResult<ErasedOutcome> {
+    // Only an SDA can die, so only its block holds the limit.
+    let max_dead_fraction = match &config.genome {
+        GenomeConfig::Sda(sda) => sda.max_dead_fraction,
+        _ => None,
+    };
+
     let shared = SharedEvolutionContext {
         genome_context,
         crossover_rate: config.crossover_rate,
@@ -685,6 +700,7 @@ fn run_strategy<G: Genome, F: Fitness>(
         selection,
         scope,
         crossover: crossover(&config.crossover),
+        max_dead_fraction: max_dead_fraction.unwrap_or(DEFAULT_MAX_DEAD_FRACTION),
     };
 
     match &config.evolution {
@@ -701,7 +717,7 @@ fn run_strategy<G: Genome, F: Fitness>(
                 elite_count: *elite_count,
             };
             let mut evolver = GenerationalEvolver::new(shared, type_context, population);
-            erase(evolver.run(fitness, seed))
+            Ok(erase(evolver.run(fitness, seed)?))
         }
         EvolutionConfig::SteadyState {
             num_mating_events,
@@ -717,7 +733,7 @@ fn run_strategy<G: Genome, F: Fitness>(
                 patient_zero_updates: config.fitness.sir().map_or(0, config::SirParams::sweeps),
             };
             let mut evolver = SteadyStateEvolver::new(shared, type_context, population);
-            erase(evolver.run(fitness, seed))
+            Ok(erase(evolver.run(fitness, seed)?))
         } // ADD A STRATEGY STEP 4 — one arm, building your `TypeContext` and
           // calling your evolver's `new` and `run`. `shared` already carries the
           // scope and the selection scheme, so only what is *yours* goes in the
@@ -728,7 +744,7 @@ fn run_strategy<G: Genome, F: Fitness>(
           //             num_my_events: *num_my_events,
           //         };
           //         let mut evolver = MyStrategyEvolver::new(shared, type_context, population);
-          //         erase(evolver.run(fitness, seed))
+          //         Ok(erase(evolver.run(fitness, seed)?))
           //     }
     }
 }
@@ -2137,6 +2153,53 @@ mod tests {
                     "{name}: weight {weight} outside 1..=max_edge_multiplicity",
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_run_with_too_many_dead_is_a_runtime_error_unless_the_limit_is_one() {
+        // Exactly 16 of 28 edges, which few children keep to.
+        let sda = format!("{SDA}min_edges_per_node = 2.0\nmax_edges_per_node = 2.0\n");
+        // Steady-state over a global scope replaces its own dead, so it never
+        // holds more than two and needs a limit of its own to trip.
+        for (evolution, unit, limit_key, limit) in [
+            (GENERATIONAL, "generation", "", "0.8"),
+            (
+                STEADY_STATE,
+                "mating event",
+                "max_dead_fraction = 0.2\n",
+                "0.2",
+            ),
+        ] {
+            let run = |genome: &str, seed: u64| {
+                let config = runnable(evolution, genome);
+                let objective: Box<dyn Fitness> =
+                    Box::new(EpiSpread::new(sir_sample_params(sir_of(&config)), seed));
+                evolve(&config, &objective, None, seed)
+            };
+
+            let mut stopped = None;
+            for seed in 0..40 {
+                if let Err(error) = run(&format!("{sda}{limit_key}"), seed) {
+                    stopped = Some((seed, error));
+                    break;
+                }
+            }
+            let (seed, error) = stopped.expect("one seed in forty passes the limit");
+
+            let message = error.to_string();
+            assert!(
+                message.starts_with(&format!("RuntimeError: stopped at {unit} ")),
+                "{message}"
+            );
+            assert!(
+                message.ends_with(&format!(
+                    "of 6 individuals are dead, more than max_dead_fraction = {limit} allows"
+                )),
+                "{message}"
+            );
+
+            run(&format!("{sda}max_dead_fraction = 1.0\n"), seed).expect("1.0 never stops a run");
         }
     }
 

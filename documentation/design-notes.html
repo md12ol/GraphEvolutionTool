@@ -176,7 +176,10 @@
             non-dominated sorting, no crowding distance.</td></tr>
     <tr><td><b>Fixed-length runs</b></td>
         <td>A run ends after its configured generations or mating events. No convergence detection,
-            no stagnation cutoff, no target-fitness early stop.</td></tr>
+            no stagnation cutoff, no target-fitness early stop. The one early stop is an error: an
+            SDA run ends when
+            <a href="guide/configuration.html#dead-bounds">too much of its population is
+            dead</a>.</td></tr>
     <tr><td><b>Fixed-size genomes</b></td>
         <td>Gene length and the SDA dimensions are set once per run. Crossover tolerates unequal
             lengths defensively, but nothing produces them.</td></tr>
