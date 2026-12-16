@@ -1273,10 +1273,10 @@ def fitness(batch):
     }
 
     /// `evaluate` and `evaluate_batch` must read the same thing off an
-    /// epidemic. Each objective writes that reading twice, once per entry
-    /// point, so this is what catches the two drifting apart.
+    /// epidemic, and each writes that reading out itself, so this is what
+    /// catches the two drifting apart.
     #[test]
-    fn both_entry_points_use_the_same_reading() {
+    fn evaluate_and_evaluate_batch_use_the_same_reading() {
         // The star, not the path: a path scores 6 under either reading, so the
         // two entry points would agree here even if they read different fields.
         let graph = star_graph(6);
