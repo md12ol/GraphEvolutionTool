@@ -582,7 +582,7 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
 
-    use crate::evolver::test_support::{LivingOnly, Mortal, all_living};
+    use crate::evolver::test_support::{LivingOnly, Mortal, SeedLog, all_living};
     use crate::fitness::Direction;
 
     /// Scores a graph by its node count, which `IndexGenome` sets from its own
@@ -934,7 +934,10 @@ mod tests {
     /// the assertions proves neither was scored.
     #[test]
     fn express_and_score_withholds_the_dead_from_the_objective() {
-        for randomness in [Randomness::SharedByBatch, Randomness::OwnPerNetwork] {
+        for (randomness, living_seeds) in [
+            (Randomness::SharedByBatch, [0, 0]),
+            (Randomness::OwnPerNetwork, [0, 1]),
+        ] {
             let objective = LivingOnly(Direction::Maximize);
 
             let mixed = [Mortal(4), Mortal(100), Mortal(2)];
@@ -943,6 +946,10 @@ mod tests {
             // The dead one is in the middle, so a score that slides into its slot shows.
             assert_eq!(scores, vec![Some(-5.0), None, Some(-3.0)]);
             assert_eq!(graphs[1].num_nodes, 101, "the dead are still expressed");
+
+            let seed_log = SeedLog::default();
+            express_and_score(&mixed, &(), &seed_log, randomness);
+            assert_eq!(*seed_log.batches.lock().unwrap(), [living_seeds]);
 
             let dead = [Mortal(100), Mortal(200)];
             let (_, scores) = express_and_score(&dead, &(), &objective, randomness);
