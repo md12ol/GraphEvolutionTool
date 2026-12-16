@@ -336,8 +336,8 @@ and mutation. Every one is set from the config and has an
   Each gene is a struct of typed fields, all drawn when the gene is made: an operation
   <code>op</code> from the operation mix; two vertices <code>a</code> and <code>b</code>, each
   uniform over the <code>n</code> nodes; two neighbour indices <code>i</code> and <code>j</code>,
-  uniform over the full 32-bit range and reduced modulo the vertex's neighbour count when the gene
-  is applied, so any value names a real neighbour; a direction flag <code>increase</code>; and a
+  uniform over the full 32-bit range and <a href="#neighbour-pick">reduced to a real neighbour</a>
+  when the gene is applied, whatever their value; a direction flag <code>increase</code>; and a
   <code>fill_or_clear</code> flag, true with probability
   <a href="configuration.html#genome"><code>fill_or_clear_probability</code></a> (default
   <code>0.0</code>). Every field is drawn for every gene, whatever its operation reads, so every
@@ -388,8 +388,18 @@ and mutation. Every one is set from the config and has an
 </table>
 </div>
 
+<p id="neighbour-pick">
+  <b>A neighbour is picked in proportion to edge weight.</b> An index is reduced modulo the total
+  weight of the vertex's edges, then counted off along its neighbours in ascending order, each taking
+  as many positions as its edge has copies: weights 3 and 1 are picked 75% and 25% of the time. That
+  holds for all five operations that name a neighbour, the three <code>Local</code> ones,
+  <code>Hop</code> and <code>Swap</code>, and for both steps of a two-hop walk. Degree counts
+  distinct neighbours, whatever their weights, and with <code>max_edge_multiplicity = 1</code> every
+  neighbour is equally likely.
+</p>
+
 <p>
-  All of them are no-ops when their preconditions fail: nothing errors and nothing is retried. You
+  All nine are no-ops when their preconditions fail: nothing errors and nothing is retried. You
   choose the mix with <b>one probability per operation</b>, and the nine must sum to 1;
   <code>0.0</code> disables an operation.
 </p>

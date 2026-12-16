@@ -47,9 +47,10 @@ pub struct EdgeEditGene {
     pub a: usize,
     /// Read by `Toggle`, `Add`, `Delete` and `Swap`.
     pub b: usize,
-    /// Neighbour indices, reduced modulo the neighbour count when the gene is
-    /// applied, so any value names a real neighbour. Read by `Hop`, `Swap` and
-    /// the three `Local` operations.
+    /// Neighbour indices, reduced modulo the vertex's total edge weight when
+    /// the gene is applied, so any value names a real neighbour and a heavier
+    /// edge is named more often. Read by `Hop`, `Swap` and the three `Local`
+    /// operations.
     pub i: u32,
     pub j: u32,
     /// Whether `Toggle` and `LocalToggle` add, when the edge is neither absent

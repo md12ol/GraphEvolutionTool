@@ -114,22 +114,32 @@ impl Graph {
             .count()
     }
 
-    /// Return the distinct neighbour at `index`, wrapping modulo the number of
-    /// distinct neighbours.
+    /// Return the neighbour at `index`, wrapping modulo the total weight of
+    /// `node`'s edges.
+    ///
+    /// Ascending, each neighbour takes as many positions as its edge has
+    /// copies, so a uniform index picks in proportion to edge weight: weights 3
+    /// and 1 are picked 75% and 25% of the time. `None` for a node with no
+    /// neighbours.
     pub(crate) fn get_neighbour_at_index(&self, node: usize, index: usize) -> Option<usize> {
-        let count = self.neighbour_count(node);
-        if count == 0 {
+        if node >= self.num_nodes {
             return None;
         }
-        let target = index % count;
-        let mut seen = 0;
+        let mut total: u64 = 0;
+        for &weight in &self.adjacency[node] {
+            total += u64::from(weight);
+        }
+        if total == 0 {
+            return None;
+        }
+
+        let mut copies_left = index as u64 % total;
         for (neighbour, &weight) in self.adjacency[node].iter().enumerate() {
-            if weight > 0 {
-                if seen == target {
-                    return Some(neighbour);
-                }
-                seen += 1;
+            let weight = u64::from(weight);
+            if copies_left < weight {
+                return Some(neighbour);
             }
+            copies_left -= weight;
         }
         None
     }
@@ -251,18 +261,44 @@ mod tests {
     }
 
     #[test]
-    fn neighbour_count_and_selection_use_distinct_neighbours() {
-        let mut graph = Graph::new(4, 5);
-        graph.set_edge(0, 1, 2);
-        graph.set_edge(0, 3, 1);
+    fn the_count_is_of_distinct_neighbours_and_the_pick_is_by_edge_weight() {
+        // Edge weights to nodes 1 to 3, and the neighbour at each index from 0
+        // on, the last one wrapping.
+        for (weights, picks) in [
+            ([3, 0, 1], vec![1, 1, 1, 3, 1]),
+            ([1, 0, 3], vec![1, 3, 3, 3, 1]),
+            // Simple edges: an index names the neighbours one by one.
+            ([1, 1, 1], vec![1, 2, 3, 1]),
+        ] {
+            let mut graph = Graph::new(4, 5);
+            let mut distinct = 0;
+            for (neighbour, weight) in (1..).zip(weights) {
+                graph.set_edge(0, neighbour, weight);
+                if weight > 0 {
+                    distinct += 1;
+                }
+            }
 
-        assert_eq!(graph.neighbour_count(0), 2);
-        // Two neighbours, but three edge copies between them — the distinction
-        // neighbour_count() exists to make.
-        assert_eq!(graph.weight(0, 1) + graph.weight(0, 3), 3);
-        assert_eq!(graph.get_neighbour_at_index(0, 0), Some(1));
-        assert_eq!(graph.get_neighbour_at_index(0, 1), Some(3));
-        assert_eq!(graph.get_neighbour_at_index(0, 2), Some(1));
+            assert_eq!(graph.neighbour_count(0), distinct, "{weights:?}");
+            for (index, neighbour) in picks.into_iter().enumerate() {
+                assert_eq!(
+                    graph.get_neighbour_at_index(0, index),
+                    Some(neighbour),
+                    "index {index} over weights {weights:?}"
+                );
+            }
+        }
+
+        // Their total passes `u32::MAX`, so a 32-bit sum would wrap to 1.
+        let mut heavy = Graph::new(3, u32::MAX);
+        heavy.set_edge(0, 1, u32::MAX);
+        heavy.set_edge(0, 2, 2);
+        assert_eq!(heavy.get_neighbour_at_index(0, 1), Some(1));
+        assert_eq!(
+            heavy.get_neighbour_at_index(0, u32::MAX as usize),
+            Some(2),
+            "the first copy past node 1's"
+        );
     }
 
     #[test]
