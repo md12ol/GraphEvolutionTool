@@ -312,6 +312,11 @@ applies, so a file this page hands you loads.</p>
                   <p class="cb-hint" data-hint="max_weight_per_node">Total edge weight per node.</p>
                 </div>
               </div>
+              <div class="cb-field" style="max-width:20rem">
+                <label class="cb-label" for="max_dead_fraction">Most dead <span class="key">max_dead_fraction</span></label>
+                <input type="number" id="max_dead_fraction" min="0" max="1" step="0.05" placeholder="left out: 0.8">
+                <p class="cb-hint" data-hint="max_dead_fraction">The run stops with an error once more than this fraction of its population is dead. 1 never stops it. Needs one of the limits above.</p>
+              </div>
             </div>
           </details>
         </div>
@@ -665,7 +670,7 @@ whose genome expresses to its own edges under this config.</p>
     crossover_rate: 1, mutation_rate: 1, fill_or_clear_probability: 1,
     init_char_mutation_rate: 1, transition_vs_response_rate: 1, zero_probability: 1,
     min_edges_per_node: 1, max_edges_per_node: 1, min_weight_per_node: 1, max_weight_per_node: 1,
-    infection_rate: 1, density_weight: 1
+    max_dead_fraction: 1, infection_rate: 1, density_weight: 1
   };
   WEIGHTS.forEach(function (w) { FLOAT_KEYS[w] = 1; });
   STRUCT_FAMILIES.forEach(function (f) {
@@ -685,7 +690,10 @@ whose genome expresses to its own edges under this config.</p>
 
   /* ---------------- an SDA's network limits ---------------- */
 
-  /** Write the four limits, or note why no graph could meet them. */
+  /**
+   * Write the four limits, or note why no graph could meet them, then the
+   * fraction that may be dead under them.
+   */
   function necroticBounds(L, net, mem) {
     function bound(id) {
       return num(id, "", { min: 0, optional: true, minMsg: "must be finite and not negative" });
@@ -731,6 +739,19 @@ whose genome expresses to its own edges under this config.</p>
       Object.keys(set).forEach(function (key) {
         if (set[key] !== null) { kv(L, key, set[key]); }
       });
+    }
+
+    var dead = num("max_dead_fraction", "", { min: 0, max: 1, optional: true,
+                                              minMsg: "must be between 0.0 and 1.0",
+                                              maxMsg: "must be between 0.0 and 1.0" });
+    // Asked of the raw text, so a limit with a bad value is reported once, as
+    // itself.
+    var limited = Object.keys(set).some(function (key) { return raw(key) !== ""; });
+    if (dead !== null && !limited) {
+      refuse("max_dead_fraction", "has no effect without one of the four limits above: with none " +
+             "of them set no network is ever dead");
+    } else if (dead !== null) {
+      kv(L, "max_dead_fraction", dead);
     }
   }
 

@@ -25,6 +25,7 @@
     fn evaluate(&amp;self, graph: &amp;Graph) -&gt; f64;
     fn direction(&amp;self) -&gt; Direction { Direction::Minimize }
     fn evaluate_batch(&amp;self, graphs: &amp;[Graph]) -&gt; Vec&lt;f64&gt; { /* par_iter over evaluate */ }
+    fn evaluate_each(&amp;self, graphs: &amp;[Graph]) -&gt; Vec&lt;f64&gt; { self.evaluate_batch(graphs) }
     fn set_patient_zero(&amp;self, _node: usize) {}
 }</code></pre>
 
@@ -34,8 +35,11 @@
   better, and is a property of what the function computes, never of the run, so it is never
   configurable. <code>evaluate_batch</code> scores a whole population at once, which is what lets a
   <a href="new-fitness.html">Python objective</a> pay one crossing per batch rather than one per
-  individual. <code>set_patient_zero</code> moves every later epidemic to one node; the three SIR
-  objectives honour it, and every other objective ignores it.
+  individual. <code>evaluate_each</code> does the same with
+  <a href="#dice">randomness of its own for every graph</a>; its default is
+  <code>evaluate_batch</code>, right for an objective that draws none and for a Python one, so only
+  a stochastic Rust objective overrides it. <code>set_patient_zero</code> moves every later
+  epidemic to one node; the three SIR objectives honour it, and every other objective ignores it.
 </p>
 
 <h2 id="gate">Two Number Systems, One Gate</h2>
@@ -99,13 +103,17 @@
 impossible rather than merely unlikely.</figcaption>
 </figure>
 
-<pre><code class="language-rust">common::express_and_score(batch, context, fitness) -&gt; (Vec&lt;Graph&gt;, Vec&lt;Option&lt;f64&gt;&gt;)</code></pre>
+<pre><code class="language-rust">common::express_and_score(batch, context, fitness, randomness) -&gt; (Vec&lt;Graph&gt;, Vec&lt;Option&lt;f64&gt;&gt;)</code></pre>
 
 <p>
   This one function expresses every genome in parallel, scores the batch, applies the direction
   conversion and rejects <code>NaN</code>. It is the only place the whole population is scored, so
-  it is the only place "exactly once" can be guaranteed rather than remembered. A score of
-  <code>None</code> is a dead individual, one whose graph was never handed to the objective.
+  it is the only place "exactly once" can be guaranteed rather than remembered.
+  <code>randomness</code> is the strategy's choice between
+  <code>Randomness::SharedByBatch</code>, which calls <code>evaluate_batch</code>, and
+  <code>Randomness::OwnPerNetwork</code>, which calls <code>evaluate_each</code>; see
+  <a href="#dice">The Epidemic Dice</a>. A score of <code>None</code> is a dead individual, one
+  whose graph was never handed to the objective.
 </p>
 
 <div class="warn">
@@ -300,9 +308,12 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
 
 <p>
   Before v0.95 <code>max_epidemic_retries</code> counted every attempt, the first included. A config
-  that sets it to <code>N</code> now sets it to <code>N - 1</code>, and then replays the same
-  epidemics draw for draw; a config that leaves it out needs no change, since the default moved
-  from 5 attempts to 4 retries, which is the same five simulations.
+  that sets it to <code>N</code> now sets it to <code>N - 1</code>; a config that leaves it out needs
+  no change, since the default moved from 5 attempts to 4 retries, which is the same five
+  simulations. A converted config does not replay an earlier release's run at the same seed: a
+  steady-state run scores every network under <a href="#dice">epidemics of its own</a>, where before
+  v0.95 each batch shared one seed, so its scores differ, and breeding draws differ under either
+  strategy.
 </p>
 
 <h3>SIR Parameters</h3>
@@ -324,9 +335,9 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
             epidemic, as leaving it unset does. <code>"from_file"</code> takes that file's own
             <code># patient_zero</code>; beside a file carrying one, leaving this unset is
             refused. <code>{ sweeps = N }</code>, steady-state only, has the run choose it N times,
-            evenly spaced from the start: each sweep scores the population under every node, one
-            ordinary batch per node, and keeps the node with the best total; every later epidemic
-            starts there, until the next sweep. The full rules are in
+            evenly spaced from the start: each sweep scores the population under every node, each
+            network under epidemics of its own, and keeps the node with the best total; every later
+            epidemic starts there, until the next sweep. The full rules are in
             <a href="configuration.html">Configuration</a>.</td></tr>
     <tr><td><code>min_epidemic_length</code></td><td><code>3</code></td>
         <td>Re-roll threshold; <code>1</code> disables.</td></tr>
@@ -352,7 +363,8 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
       asked for: requesting 50 reproduces the first 30 exactly.</li>
   <li>Within a run, the starting population is drawn, then the evolver's own seed next from the
       same stream.</li>
-  <li>Each scoring batch derives an epidemic seed from the run seed and a batch counter.</li>
+  <li>Each scoring derives its epidemic seed from the run seed and a counter: one seed for a whole
+      generation in a generational run, one for every network scored in a steady-state run.</li>
 </ol>
 
 <div class="note">
@@ -361,31 +373,45 @@ element than <code>length</code>, because of the terminating zero.</figcaption>
   seed argument.
 </div>
 
-<h3>The Epidemic Dice</h3>
+<h3 id="dice">The Epidemic Dice</h3>
 
 <p>
-  Two requirements pull in opposite directions. <b>Within one evaluation</b> every population
-  member must face the <i>same</i> draws: <b>common random numbers</b>, which is what makes
-  fitness differences reflect the graph rather than the dice. <b>Across evaluations</b> the same
-  network must <i>not</i> keep getting the same epidemic, or the run optimises against one frozen
-  sample of the disease.
+  The two strategies throw different dice, because they compare scores differently:
+</p>
+
+<ul>
+  <li><b>Generational: one seed per generation, shared by the whole population.</b> A generation is
+      scored together and ranked only against itself, so every member faces the <i>same</i> draws:
+      <b>common random numbers</b>, which is what makes fitness differences reflect the graph
+      rather than the dice.</li>
+  <li><b>Steady-state: a seed of its own for every network, wherever it is scored.</b> That is the
+      starting population, the population under each candidate node of a patient zero sweep, the
+      rescore under the node the sweep keeps, and each of the two children of a mating event. A
+      child is ranked against members scored many events earlier, so no seed could be common to
+      both, and one seed for a whole batch would make it lucky or unlucky together.</li>
+</ul>
+
+<p>
+  Under both, the same network does <i>not</i> keep getting the same epidemic when it is scored
+  again, or the run would optimise against one frozen sample of the disease.
 </p>
 
 <p>
-  So the objective holds a run seed plus an <b>atomic evaluation counter</b>: each batch increments
-  it once and derives that batch's epidemic seed from the pair. Within the batch, epidemic
-  <code>i</code> attempt <code>a</code> takes draw
-  <code>i × (max_epidemic_retries + 1) + a</code>, counting the first attempt as
-  <code>a = 0</code>, position-indexed, which is what keeps the
-  <a href="#reroll">re-roll</a> compatible with common random numbers and makes scoring
-  <b>order-independent</b> across parallel workers.
+  So the objective holds a run seed plus an <b>atomic counter</b>, and derives each epidemic seed
+  from the pair. A generation takes one step of the counter. A steady-state batch takes one step
+  per network, all in a single increment before the work is split up, so network <code>i</code>
+  always gets the batch's step <code>i</code>. Under its seed, a network's epidemic <code>i</code>
+  attempt <code>a</code> takes draw <code>i × (max_epidemic_retries + 1) + a</code>, counting the
+  first attempt as <code>a = 0</code>. Both positions are fixed, which makes scoring
+  <b>order-independent</b> across parallel workers, and the second keeps the
+  <a href="#reroll">re-roll</a> compatible with common random numbers.
 </p>
 
 <div class="note">
-  <b>"The re-roll breaks CRN" is the easy misreading, and it is wrong.</b> Every graph draws from
-  an identical pool of dice, none of it graph-specific. What differs is only <i>which</i> of those
-  common draws each one stops on, and that is what a retry <b>is</b>. The randomness is common;
-  the stopping rule is outcome-dependent, deliberately.
+  <b>"The re-roll breaks CRN" is the easy misreading, and it is wrong.</b> In a generational run
+  every graph of a generation draws from an identical pool of dice, none of it graph-specific. What
+  differs is only <i>which</i> of those common draws each one stops on, and that is what a retry
+  <b>is</b>. The randomness is common; the stopping rule is outcome-dependent, deliberately.
 </div>
 
 <p>
@@ -460,10 +486,12 @@ nodes; the mean tracks it a little below, which is what a healthy run looks like
   parse-the-filename step in whatever plots them. <code>evaluations</code> is the number of
   individuals scored since the run began, the starting population included, so runs of different
   population sizes can be plotted against the same budget. A dead SDA counts as one evaluation
-  though the objective never sees it, and the four statistics cover only the living, or everyone when nobody
-  is alive. <code>num_dead</code> is how many individuals the SDA's
-  <a href="configuration.html">dead bounds</a> mark dead when the row is taken, so a row whose
-  statistics cover penalised scores says so; it is 0 in a run without the bounds.
+  though the objective never sees it, and the four statistics cover only the living.
+  <code>num_dead</code> is how many individuals the SDA's
+  <a href="configuration.html#dead-bounds">dead bounds</a> mark dead when the row is taken; it is 0
+  in a run without the bounds. A run stops with an error once more than
+  <code>max_dead_fraction</code> of its population is dead, so only at <code>1.0</code> can nobody
+  be alive, and a row taken then covers the dead and their penalised scores.
 </p>
 
 <div class="note">

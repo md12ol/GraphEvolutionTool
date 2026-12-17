@@ -124,7 +124,8 @@ anything else.</figcaption>
     <li><b>Every method forwarded, including the defaulted ones.</b> Omitting any compiles and
         is wrong: dropping <code>direction</code> makes a maximizing objective run backwards,
         dropping <code>evaluate_batch</code> makes a Python objective fall back to a per-individual
-        fan-out, which is the exact thing the batched design exists to prevent, and dropping
+        fan-out, which is the exact thing the batched design exists to prevent, dropping
+        <code>evaluate_each</code> puts a whole steady-state batch under one draw, and dropping
         <code>set_patient_zero</code> leaves an epidemic objective on the node it was built
         with.</li>
     <li><b>A factory, not a value.</b> Replicates need per-run objective instances, so the erasing
@@ -189,9 +190,9 @@ anything else.</figcaption>
 
 <div class="warn">
   <b>Score through <code>express_and_score</code>.</b> The engine never calls
-  <code>Fitness::evaluate</code> or <code>evaluate_batch</code> directly, anywhere. That single
-  function is both the orientation point and the <code>NaN</code> gate, and a direct call bypasses
-  both, producing values that compare backwards under a maximizing objective, and letting a
+  <code>Fitness::evaluate</code>, <code>evaluate_batch</code> or <code>evaluate_each</code>
+  directly, anywhere. That single function is both the orientation point and the <code>NaN</code>
+  gate, and a direct call bypasses both, producing values that compare backwards under a maximizing objective, and letting a
   <code>NaN</code> through that will take over the population. Neither failure announces itself.
   Any new evolution strategy scores its population through this function or it is wrong. Detail on
   <a href="fitness.html#gate">Fitness &amp; Output</a>.

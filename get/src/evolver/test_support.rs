@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rand::Rng;
 
+use crate::evolver::{EvolutionOutcome, Evolver};
 use crate::fitness::{Direction, Fitness};
 use crate::genomes::Genome;
 use crate::graph::Graph;
@@ -199,6 +200,55 @@ impl Fitness for FavouriteNode {
     fn set_patient_zero(&self, node: usize) {
         self.node.store(node, Ordering::Relaxed);
     }
+}
+
+/// Node count, recording the seed number each graph of each batch was handed,
+/// numbered from zero as an epidemic objective takes them: one for a whole
+/// batch, or one per graph.
+#[derive(Default)]
+pub(crate) struct SeedLog {
+    next: AtomicUsize,
+    pub(crate) batches: Mutex<Vec<Vec<usize>>>,
+}
+
+impl SeedLog {
+    fn record(&self, graphs: &[Graph], seeds: Vec<usize>) -> Vec<f64> {
+        self.batches
+            .lock()
+            .expect("no test panicked holding it")
+            .push(seeds);
+        let mut scores = Vec::with_capacity(graphs.len());
+        for graph in graphs {
+            scores.push(self.evaluate(graph));
+        }
+        scores
+    }
+}
+
+impl Fitness for SeedLog {
+    fn evaluate(&self, graph: &Graph) -> f64 {
+        graph.num_nodes as f64
+    }
+
+    fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> {
+        let seed = self.next.fetch_add(1, Ordering::Relaxed);
+        self.record(graphs, vec![seed; graphs.len()])
+    }
+
+    fn evaluate_each(&self, graphs: &[Graph]) -> Vec<f64> {
+        let first = self.next.fetch_add(graphs.len(), Ordering::Relaxed);
+        self.record(graphs, (first..first + graphs.len()).collect())
+    }
+}
+
+/// Run an evolver that has no reason to stop early.
+pub(crate) fn finish<G, E, F>(evolver: &mut E, fitness: &F, seed: u64) -> EvolutionOutcome<G>
+where
+    G: Genome,
+    E: Evolver<G>,
+    F: Fitness,
+{
+    evolver.run(fitness, seed).expect("the run finishes")
 }
 
 /// The best (lowest) fitness among a population's scores.

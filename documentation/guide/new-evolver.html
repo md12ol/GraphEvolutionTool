@@ -29,7 +29,7 @@
 <pre><code class="language-rust">pub trait Evolver&lt;G: Genome&gt; {
     type TypeContext;
     fn new(shared: SharedEvolutionContext&lt;G&gt;, type_context: Self::TypeContext, population: Vec&lt;G&gt;) -&gt; Self;
-    fn run&lt;F: Fitness&gt;(&amp;mut self, fitness: &amp;F, seed: u64) -&gt; EvolutionOutcome&lt;G&gt;;
+    fn run&lt;F: Fitness&gt;(&amp;mut self, fitness: &amp;F, seed: u64) -&gt; Result&lt;EvolutionOutcome&lt;G&gt;, TooManyDead&gt;;
 }</code></pre>
 
 <div class="table-wrap">
@@ -41,14 +41,15 @@
             its generation count and elite count, the steady-state one its mating-event count.</td></tr>
     <tr><td><code>SharedEvolutionContext</code></td>
         <td>What every strategy needs: the genome context; <code>crossover_rate</code>,
-            <code>mutation_rate</code> and <code>max_mutations</code>; and the configured
-            <code>scope</code>, <code>selection</code> and <code>crossover</code> operator. Nothing
-            else; see below.</td></tr>
+            <code>mutation_rate</code> and <code>max_mutations</code>; the configured
+            <code>scope</code>, <code>selection</code> and <code>crossover</code> operator; and
+            <code>max_dead_fraction</code>, past which a run stops. Nothing else; see
+            below.</td></tr>
     <tr><td><code>population</code></td>
         <td>Handed in, already built. You never mint genomes.</td></tr>
     <tr><td><code>run</code></td>
         <td>The loop. Returns the best genome, its expressed graph, its fitness, and the run
-            history.</td></tr>
+            history, or the error <code>TooManyDead</code>.</td></tr>
   </tbody>
 </table>
 </div>
@@ -102,18 +103,18 @@ num_my_events = 500</code></pre>
     <tr><td>2</td><td><code>get/src/config.rs:71</code></td>
         <td>An <code>EvolutionConfig</code> variant carrying your stopping condition, plus any axis
             that is <i>yours</i> rather than every strategy's.</td></tr>
-    <tr><td>3</td><td><code>get/src/config.rs:931</code></td>
+    <tr><td>3</td><td><code>get/src/config.rs:937</code></td>
         <td><b>Optional.</b> A constraint arm in <code>validate_evolution_and_selection</code>. A
             strategy with nothing to constrain adds no arm.</td></tr>
-    <tr><td>4</td><td><code>get/src/dispatch.rs:721</code></td>
+    <tr><td>4</td><td><code>get/src/dispatch.rs:774</code></td>
         <td>One arm building your <code>TypeContext</code> and calling your evolver's
             <code>new</code> and <code>run</code>. The genome match is not touched.</td></tr>
-    <tr><td>5</td><td><code>get/src/dispatch.rs:745</code></td>
+    <tr><td>5</td><td><code>get/src/dispatch.rs:798</code></td>
         <td><b>Usually nothing, and that is the point.</b> <code>erase</code> is generic over the
             genome with no match on strategy inside it.</td></tr>
-    <tr><td>6</td><td><code>get/src/py_config.rs:246</code> and <code>:797</code></td>
+    <tr><td>6</td><td><code>get/src/py_config.rs:246</code> and <code>:803</code></td>
         <td><b>Optional.</b> The Python-side variant, and its <code>to_toml_value</code> arm.</td></tr>
-    <tr><td>7</td><td><code>config.example.toml:217</code></td>
+    <tr><td>7</td><td><code>config.example.toml:220</code></td>
         <td><b>Optional, and the step people skip.</b> A commented-out <code>[evolution]</code>
             block for your strategy. The shipped example is what a user copies from, so a strategy
             missing from it is one most people never find.</td></tr>
@@ -135,7 +136,7 @@ MyStrategy {
     num_my_events: usize,
 },
 
-// step 3: config.rs:931, optional
+// step 3: config.rs:937, optional
 EvolutionConfig::MyStrategy { num_my_events, .. } =&gt; {
     if *num_my_events == 0 {
         return Err(invalid("num_my_events", "must be at least 1"));
@@ -154,13 +155,13 @@ EvolutionConfig::MyStrategy { num_my_events, .. } =&gt; {
 
 <h2>Steps 4 and 5: Dispatch</h2>
 
-<pre><code class="language-rust">// step 4: dispatch.rs:721
+<pre><code class="language-rust">// step 4: dispatch.rs:774
 EvolutionConfig::MyStrategy { num_my_events } =&gt; {
     let type_context = MyStrategyContext {
         num_my_events: *num_my_events,
     };
     let mut evolver = MyStrategyEvolver::new(shared, type_context, population);
-    erase(evolver.run(fitness, seed))
+    Ok(erase(evolver.run(fitness, seed)?))
 }</code></pre>
 
 <div class="callout">
@@ -181,12 +182,12 @@ EvolutionConfig::MyStrategy { num_my_events } =&gt; {
 <p>
   Leaving step 6 out costs nothing elsewhere; the strategy is then configurable from a TOML file but
   absent from the Python API. The variant goes at <code>get/src/py_config.rs:246</code> and its
-  <code>to_toml_value</code> arm at <code>:797</code>.
+  <code>to_toml_value</code> arm at <code>:803</code>.
 </p>
 
 <p>
   Step 7 is a commented-out <code>[evolution]</code> block in
-  <code>config.example.toml:217</code>, beside generational's and steady-state's. <b>It is the step
+  <code>config.example.toml:220</code>, beside generational's and steady-state's. <b>It is the step
   people skip</b>, and it costs nothing mechanically: the example file is simply what a user copies
   from, so a strategy missing from it is one most people never find. The test suite parses and
   validates that file, so a block that does not parse fails the build rather than a user's
@@ -197,9 +198,9 @@ EvolutionConfig::MyStrategy { num_my_events } =&gt; {
 
 <div class="warn">
   <b>1. Score through <code>express_and_score</code>, always.</b> The engine never calls
-  <code>Fitness::evaluate</code> or <code>evaluate_batch</code> directly, anywhere. That one
-  function is both the direction conversion and the <code>NaN</code> gate. Calling the trait
-  yourself produces values that compare backwards under a maximizing objective <i>and</i> lets a
+  <code>Fitness::evaluate</code>, <code>evaluate_batch</code> or <code>evaluate_each</code>
+  directly, anywhere. That one function is both the direction conversion and the <code>NaN</code>
+  gate. Calling the trait yourself produces values that compare backwards under a maximizing objective <i>and</i> lets a
   <code>NaN</code> through that will win every tournament it enters, and neither failure announces
   itself. Hold what it returns in a <code>PopulationFitness</code>, which gives a dead individual its
   score and keeps it out of the log. Detail on <a href="fitness.html#gate">Fitness &amp; Output</a>.
@@ -225,6 +226,14 @@ EvolutionConfig::MyStrategy { num_my_events } =&gt; {
   strategies.
 </div>
 
+<div class="warn">
+  <b>5. Check for the dead after every scoring.</b> Call
+  <code>PopulationFitness::check_dead</code> with <code>shared</code>'s
+  <code>max_dead_fraction</code>, your unit of progress and how far the run has got, and pass its
+  error on with <code>?</code>. A strategy that leaves it out accepts the user's
+  <a href="configuration.html#dead-bounds"><code>max_dead_fraction</code></a> and never acts on it.
+</div>
+
 <h2>Decisions Your Strategy Has to Make</h2>
 
 <h3>How Much of the Population Turns Over?</h3>
@@ -240,7 +249,8 @@ EvolutionConfig::MyStrategy { num_my_events } =&gt; {
   <thead><tr><th>If you replace…</th><th>Then</th></tr></thead>
   <tbody>
     <tr><td>the whole population</td>
-        <td>You must rescore everyone, which is expensive but makes every comparison fair under a
+        <td>You must rescore everyone, which is expensive but, under
+            <code>Randomness::SharedByBatch</code>, makes every comparison fair under a
             stochastic objective, and gives you population-wide parallelism.</td></tr>
     <tr><td>a few individuals</td>
         <td>You score incrementally, which is cheap, but the population then carries
@@ -254,6 +264,17 @@ EvolutionConfig::MyStrategy { num_my_events } =&gt; {
   That trade-off is inherent rather than a defect of either implementation, and it is documented as
   an accepted limitation of steady-state. If your strategy scores incrementally, say so plainly in
   its documentation.
+</p>
+
+<h3>Which Randomness Is Each Network Scored Under?</h3>
+
+<p>
+  <code>express_and_score</code> takes a <code>Randomness</code>, so your strategy has to choose.
+  <code>SharedByBatch</code> scores the whole batch under one draw, as generational does: right when
+  a batch is ranked only against itself. <code>OwnPerNetwork</code> gives every network a draw of
+  its own, as steady-state does: right when scores from different batches are ranked together, where
+  a shared draw would make a whole batch lucky at once. An objective that draws no randomness scores
+  the same either way. Background on <a href="fitness.html#dice">The Epidemic Dice</a>.
 </p>
 
 <h3>Where Does Elitism Come From?</h3>

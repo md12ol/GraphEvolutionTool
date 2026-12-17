@@ -78,7 +78,9 @@ class GraphEvolver:
         `max_cores` caps the concurrency; unset means all available.
 
         A replicate that fails abandons the remaining runs rather than returning
-        half-complete.
+        half-complete, and the error names the lowest `run_index` that failed. An
+        SDA run with necrotic limits raises `RuntimeError` once more than
+        `max_dead_fraction` of its population is dead.
 
         # Memory: the sizes multiply, they do not add
 
@@ -419,7 +421,7 @@ class GenomeConfig:
         No `num_chars`: the alphabet is `max_edge_multiplicity + 1`, so every
         character is a legal edge weight.
         """
-        def __init__(self, num_states: int, max_resp_len: int, init_state: int=0, init_char_mutation_rate: float | None=None, transition_vs_response_rate: float | None=None, mutation: SdaMutationConfig | None=None, zero_probability: float | None=None, min_edges_per_node: float | None=None, max_edges_per_node: float | None=None, min_weight_per_node: float | None=None, max_weight_per_node: float | None=None) -> None:
+        def __init__(self, num_states: int, max_resp_len: int, init_state: int=0, init_char_mutation_rate: float | None=None, transition_vs_response_rate: float | None=None, mutation: SdaMutationConfig | None=None, zero_probability: float | None=None, min_edges_per_node: float | None=None, max_edges_per_node: float | None=None, min_weight_per_node: float | None=None, max_weight_per_node: float | None=None, max_dead_fraction: float | None=None) -> None:
             ...
         @property
         def init_char_mutation_rate(self) -> float | None:
@@ -431,6 +433,15 @@ class GenomeConfig:
         def init_state(self) -> int:
             """State the automaton starts in. Must be less than `num_states`, or
             expression panics.
+            """
+            ...
+        @property
+        def max_dead_fraction(self) -> float | None:
+            """Once more than this fraction of the population is dead, the run stops
+            with a `RuntimeError`; omitted, 0.8, and 1.0 never stops one.
+
+            Needs at least one of the four limits on edges and weight per node,
+            without which no network is ever dead.
             """
             ...
         @property

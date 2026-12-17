@@ -83,6 +83,12 @@ impl Fitness for Regularity {
     }
 }</code></pre>
 
+<p>
+  An objective with randomness of its own also overrides <code>evaluate_batch</code>, for one draw
+  shared by a whole generation, and <code>evaluate_each</code>, for a draw per network under
+  steady-state. See <a href="new-fitness.html#stochastic">Add an Objective</a>.
+</p>
+
 <h2>Assembling a Run, in Four Parts</h2>
 
 <p>
@@ -123,7 +129,8 @@ let genome_context = SdaContext {
 };
 
 // 3. What the engine owns: the variation rates and cap, the scope bred from,
-//    who is selected, and which crossover operator runs. Never the strategy.
+//    who is selected, which crossover operator runs, and how much of the
+//    population may be dead. Never the strategy.
 let shared = SharedEvolutionContext {
     genome_context,
     crossover_rate: 0.8,
@@ -132,6 +139,7 @@ let shared = SharedEvolutionContext {
     selection: Selection::Tournament { tournament_size: 7 },
     scope: Scope::Global,
     crossover: Crossover::TwoPoint,
+    max_dead_fraction: 1.0,  // nothing can die without necrotic bounds
 };
 
 // 4. The strategy's own configuration, and the run.
@@ -143,7 +151,16 @@ let strategy = GenerationalContext {
 let fitness = Regularity { target_degree: 4 };
 
 let mut evolver = GenerationalEvolver::new(shared, strategy, population);
-let outcome = evolver.run(&amp;fitness, seed);</code></pre>
+let outcome = evolver.run(&amp;fitness, seed)?;</code></pre>
+
+<p>
+  <code>run</code> returns <code>Result&lt;EvolutionOutcome&lt;G&gt;, TooManyDead&gt;</code>. With
+  <code>NecroticBounds</code> set, it errs once more than <code>max_dead_fraction</code> of the
+  population is outside them; a config leaves that at
+  <code>get::evolver::DEFAULT_MAX_DEAD_FRACTION</code>. <code>TooManyDead</code> implements
+  <code>std::error::Error</code> and holds the mating event or generation, the dead count, the
+  population size and the limit.
+</p>
 
 <h2>The Two Strategies</h2>
 
@@ -155,6 +172,7 @@ let outcome = evolver.run(&amp;fitness, seed);</code></pre>
     <tr><td><b>Context</b></td><td><code>GenerationalContext</code></td><td><code>SteadyStateContext</code></td></tr>
     <tr><td><b>Stops after</b></td><td><code>num_generations</code>, or <code>max_evaluations</code> first</td><td><code>num_mating_events</code>, or <code>max_evaluations</code> first</td></tr>
     <tr><td><b>Its own knob</b></td><td><code>elite_count</code>, how many survive intact</td><td><code>replacement</code>, who the children overwrite; <code>log_interval</code>, the mating events between log rows; and <code>patient_zero_updates</code>, how many times patient zero is re-chosen over the population</td></tr>
+    <tr><td><b>A stochastic objective's draws</b></td><td>One per generation, shared by everyone</td><td>One of its own for every network scored</td></tr>
   </tbody>
 </table>
 </div>

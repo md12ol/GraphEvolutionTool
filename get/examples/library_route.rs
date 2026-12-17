@@ -87,10 +87,11 @@ impl Fitness for Regularity {
         Direction::Maximize
     }
 
-    // `evaluate_batch` is left at its default, which runs `evaluate` across
-    // rayon. Override it only if scoring is stochastic — the default would
-    // draw a fresh sample per graph, and scores inside one batch would stop
-    // being comparable — or if a batch can be scored more cheaply at once.
+    // `evaluate_batch` and `evaluate_each` are left at their defaults, which
+    // run `evaluate` across rayon. A stochastic objective overrides both: the
+    // first to score a whole batch under one draw, the second to give every
+    // graph a draw of its own. Override `evaluate_batch` alone if a batch can
+    // be scored more cheaply at once.
 }
 
 const NUM_NODES: usize = 30;
@@ -239,6 +240,9 @@ fn run_once(seed: u64) -> get::evolver::EvolutionOutcome<SdaGenome> {
         // How a pair recombines, separately from `crossover_rate`'s decision
         // of whether it does. Two-point is the only operator GET ships.
         crossover: Crossover::TwoPoint,
+        // With `necrotic_bounds` set, the share of dead networks past which
+        // the run stops with an error. Nothing here can die.
+        max_dead_fraction: 1.0,
     };
 
     // 4. The strategy's own configuration, and the run.
@@ -250,7 +254,9 @@ fn run_once(seed: u64) -> get::evolver::EvolutionOutcome<SdaGenome> {
     let fitness = Regularity { target_degree: 4 };
 
     let mut evolver = GenerationalEvolver::new(shared, strategy, population);
-    evolver.run(&fitness, seed)
+    evolver
+        .run(&fitness, seed)
+        .expect("a max_dead_fraction of 1.0 never stops a run")
 }
 
 fn main() {

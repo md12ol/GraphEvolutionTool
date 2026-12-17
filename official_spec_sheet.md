@@ -58,8 +58,8 @@ its own `max_edge_multiplicity`; `1` makes it a simple unweighted graph.
 |---|---|
 | `set_edge` **clamps** to the cap rather than rejecting | Feeding a cap-5 result into a cap-1 run silently collapses every weight to 1 (§8, base graph) |
 | Self-loops and out-of-range vertices are **silently ignored** by `set_edge` and `weight` | Genome expression does not rely on this: every edge-edit operation checks its own vertices before it edits, and SDA expression names only pairs inside the graph |
-| `neighbour_count` counts **distinct neighbours**, not edge copies | On a multigraph the two differ, and the edit operations pick neighbours rather than copies |
-| `get_neighbour_at_index` wraps modulo the neighbour count | Lets an arbitrary 32-bit neighbour index always name a real neighbour. `None` only for an isolated or invalid node |
+| `neighbour_count` counts **distinct neighbours**, not edge copies | A vertex's degree. On a multigraph it differs from the total edge weight, its strength. The edit operations' minimum-neighbour checks read the degree |
+| `get_neighbour_at_index` picks **in proportion to edge weight**: the index wraps modulo the vertex's total edge weight, and each neighbour answers for as many indices as its edge has copies | Weights 3 and 1 are picked 75% and 25% of the time. Lets an arbitrary 32-bit neighbour index always name a real neighbour. `None` only for an isolated or invalid node |
 | `get_edge_list` returns each edge once, `u < v`, row-major | The shape the Python `run` returns. SDA expression writes in a different order, along diagonals (§3.2) |
 
 `add_edge` adds one parallel edge, saturating at the cap, and reports whether the multiplicity
@@ -80,7 +80,7 @@ pub trait Genome: Clone + Send + Sync {
     type Context: Send + Sync;
     fn express(&self, context: &Self::Context) -> Graph;
     fn crossover<R: Rng + ?Sized>(&mut self, other: &mut Self, rng: &mut R);
-    fn mutate<R: Rng + ?Sized>(&mut self, rng: &mut R);
+    fn mutate<R: Rng + ?Sized>(&mut self, context: &Self::Context, rng: &mut R);
     fn print(&self) -> String;
 }
 ```
@@ -102,13 +102,18 @@ A `Vec` of genes, each a struct of typed fields, drawn when the gene is made:
 |---|---|---|
 | `op` | the operation weights | every gene |
 | `a`, `b` | two vertices, uniform over `0..n` | `a` by every operation but `Null`; `b` by `Toggle`, `Add`, `Delete` and `Swap` |
-| `i`, `j` | two neighbour indices, uniform over the full 32-bit range, reduced modulo the neighbour count when applied | `Hop`, `Swap` and the three `Local*` |
+| `i`, `j` | two neighbour indices, uniform over the full 32-bit range, reduced modulo the vertex's total edge weight when applied (§2) | `Hop`, `Swap` and the three `Local*` |
 | `increase` | a direction flag, uniform over false and true; on an edge neither absent nor at the cap, true adds a copy and false removes one | `Toggle` and `LocalToggle` |
 | `fill_or_clear` | true with probability `fill_or_clear_probability` (default `0.0`) | `Add` and `Delete` only |
 
 Every field is drawn for every gene, whatever its operation, so changing a gene's operation never
 leaves a field out of range. Each vertex field is exactly uniform, and a neighbour index is uniform
-to within `degree / 2³²`, on any network size.
+over the vertex's edge copies to within `total edge weight / 2³²`, on any network size.
+
+**A heavier edge is likelier to be walked, and that is a decision.** Every operation that names a
+neighbour picks it in proportion to edge weight, `Swap` included, while the thresholds below count
+distinct neighbours, so two copies of one edge are still one neighbour. Every neighbour stays
+reachable. At `max_edge_multiplicity = 1` the pick is uniform over the neighbours.
 
 Expression clones `context.base_graph` and applies every gene in order. On a zero-node graph
 every gene is a no-op. The genome is a *script*, not a graph: the same genome expressed
@@ -263,7 +268,8 @@ What "one mutation" *is* belongs to the representation:
   remainder between a transition target and a response. Carried on `SdaContext`, not on the genome —
   the same reasoning that keeps `init_state` off the genome (§3.2). An `init_char` redraw draws
   uniformly from the characters other than the current one, so it always changes `init_char`; under
-  a binary alphabet (`max_edge_multiplicity = 1`) that is a flip.
+  a binary alphabet (`max_edge_multiplicity = 1`) that is a flip. The one exception is an alphabet of
+  a single character, which no config can produce (§3.2): there the redraw changes nothing.
 
 Both rates are config fields because an internal probability shaping a run defaults to
 user-editable, and a private constant needs justifying rather than the reverse.
@@ -280,6 +286,7 @@ pub trait Fitness: Send + Sync {
     fn evaluate(&self, graph: &Graph) -> f64;
     fn direction(&self) -> Direction { Direction::Minimize }
     fn evaluate_batch(&self, graphs: &[Graph]) -> Vec<f64> { /* par_iter over evaluate */ }
+    fn evaluate_each(&self, graphs: &[Graph]) -> Vec<f64> { self.evaluate_batch(graphs) }
     fn set_patient_zero(&self, _node: usize) {}
 }
 ```
@@ -318,12 +325,14 @@ node, then the one it keeps.
 ### 5.1 Where the conversion happens — one gate, named `express_and_score`
 
 ```
-common::express_and_score(batch, context, fitness) -> (Vec<Graph>, Vec<f64>)
+common::express_and_score(batch, context, fitness, randomness) -> (Vec<Graph>, Vec<Option<f64>>)
 ```
 
 Expresses every genome in parallel, scores the batch, and **applies the direction conversion
 exactly once**. The fitnesses it returns are always lower-is-better, whatever the objective. Index
-`i` of both vectors is `population[i]`.
+`i` of both vectors is `population[i]`. `randomness` is the evolver's choice between one seed for the
+batch and one per network (§5.2), and picks `evaluate_batch` or `evaluate_each`. A dead individual
+(§5.5) has no score.
 
 This is the engine's single point of conversion, and the reason is that it is the only place the
 whole population is scored — so it is the only place "exactly once" can be *guaranteed* rather
@@ -334,9 +343,9 @@ is not converging.
 
 It is also the `NaN` gate above. Orientation and rejection share one door by design.
 
-**Invariant: the engine never calls `Fitness::evaluate` or `Fitness::evaluate_batch`
+**Invariant: the engine never calls `Fitness::evaluate`, `evaluate_batch` or `evaluate_each`
 directly.** `express_and_score` is the sole path from a batch of genomes to a set of fitnesses —
-generational scoring, steady-state child scoring, everything. The two trait methods exist to be
+generational scoring, steady-state child scoring, everything. The three trait methods exist to be
 *implemented* by an objective and to be *called by* `express_and_score`, never by the engine.
 
 This is what makes the guarantees above structural rather than habitual. A direct call would
@@ -473,21 +482,22 @@ deliberately, and is why both values are exposed rather than hardcoded.
 convention above, so nothing is ever re-rolled. `max_epidemic_retries = 0` gives one attempt and is
 equivalent. `min_epidemic_length` must be at least 1; `max_epidemic_retries` may be 0 (§7).
 
-**Seed epidemics by position, using the same scheme as replicate seeding (§8.1).** The batch seed
-seeds a generator whose output stream *is* the epidemic seed list, and epidemic `i` attempt `a`
-takes draw `i × (max_epidemic_retries + 1) + a`. Not a second mechanism: the identical one, applied to a
+**Seed epidemics by position, using the same scheme as replicate seeding (§8.1).** The seed a
+network is scored under (see the dice below) seeds a generator whose output stream *is* the epidemic
+seed list, and epidemic `i` attempt `a` takes draw
+`i × (max_epidemic_retries + 1) + a`. Not a second mechanism: the identical one, applied to a
 different index, and it inherits §8.1's reasoning wholesale, including why the index must not be
 folded in with `xor`.
 
-**This is what keeps the re-roll compatible with common random numbers**, and drawing the epidemics
-sequentially from one stream instead would not. Whether a graph re-rolls depends on its own
+**This is what keeps the re-roll compatible with common random numbers**, which a generational run
+scores under, and drawing the epidemics sequentially from one stream instead would not. Whether a graph re-rolls depends on its own
 outcome, so a graph that retries consumes extra draws — and under sequential drawing every
 subsequent epidemic in that evaluation is then offset from the graphs that did not retry, for the
 rest of the batch. Position-indexed seeds resynchronise at the next epidemic index, exactly as
 asking for 50 replicates leaves the first 30 unchanged.
 
 The property this preserves is worth stating precisely, because "the re-roll breaks CRN" is the
-easy misreading. **Every graph in the batch draws from an identical pool of dice** —
+easy misreading. **Every graph in a generation draws from an identical pool of dice**:
 `h(batch, i, 0) … h(batch, i, max_epidemic_retries)` are the same for all of them, and none is
 graph-specific. What differs between graphs is only *which* of those common draws each one stops
 on, and that is what a retry **is**. The randomness is common; the stopping rule is
@@ -536,26 +546,44 @@ user. It is not a tuning nicety: a single SIR draw is very noisy, and selection 
 that noise instead of graph structure. It also dominates run time, since everything else in an
 evaluation is cheap by comparison.
 
-#### Dice: shared within an evaluation, different across evaluations
+#### Dice: shared across a generation, a network's own in steady-state
 
-Two requirements pull in opposite directions, and both matter.
+**No network keeps getting the same epidemic**, under either strategy. Otherwise the run optimizes
+against one frozen sample of the disease rather than the disease. Which networks share their
+epidemics depends on the evolver:
 
-- **Within one evaluation**, every population member must face the *same* epidemic draws. That is
-  common random numbers: fitness differences then reflect the graph rather than the dice, which is
-  what makes selection meaningful under a stochastic objective.
-- **Across evaluations**, the same network must *not* keep getting the same epidemic. Otherwise
-  the run optimizes against one frozen sample of the disease rather than the disease.
+- **Generational: one seed per scored generation.** Every population member faces the *same*
+  epidemic draws. That is common random numbers: the whole population is rescored together and
+  compared only with itself, so fitness differences reflect the graph rather than the dice.
+- **Steady-state: every network its own seed, at every scoring.** That covers the starting
+  population, every member under every candidate node of a patient zero sweep, the rescore under the
+  chosen node, and each of the two children of a mating event.
+
+**Why steady-state does not share.** Its scores are compared across events, so a child mostly meets
+scores drawn under other dice and sharing one event's seed buys little. In a sweep sharing does
+harm: a population holds many near-copies of one network, and under one seed they repeat one draw
+instead of averaging several, so the chosen node follows the luck of that draw. Measured at 5
+epidemics per score, own seeds while the candidate nodes are compared improved the average run's
+network by 2.9% to 11.2% on six of seven problems, the smallest of these gains within noise on a
+rank test, with no clear effect on the seventh. Own seeds for the rescore, the children and the
+starting population are argued, not measured.
 
 The trait forces the mechanism. `evaluate` takes `&self` and `Fitness: Sync`, so an objective
 cannot carry a mutable RNG across a parallel population. So:
 
-> The objective holds a **run seed** plus an **atomic evaluation counter**. Each call to the batch
-> scorer increments the counter once and derives that batch's epidemic seed from
-> `(run_seed, counter)`. Every graph in the batch is simulated from that one derived seed; the next
-> batch gets a different one. Reproducible, shared within a batch, fresh across batches.
+> The objective holds a **run seed** plus an **atomic counter**, and derives the seed a network is
+> scored under from `(run_seed, counter)`. `evaluate_batch` takes one step of the counter and simulates every graph
+> in the batch from that one seed; `evaluate_each` takes one step per graph, all in a single
+> increment, and graph `i` always gets the `i`-th of them. Either way the next call gets fresh
+> seeds, and no seed depends on which worker reaches which graph first.
+
+**The evolver chooses, by naming one of the two where it scores** (§5.1). `evaluate_each` defaults to
+`evaluate_batch`, which is exact for an objective that draws no randomness and keeps a Python
+objective at one call per batch; an objective with randomness of its own overrides both. The choice
+is not a config key.
 
 **The counter is per-run state, not shared.** Each run owns its own objective instance and
-therefore its own counter. A counter shared across concurrently executing runs (§9) would let
+therefore its own counter. A counter shared across concurrently executing runs (§8.1) would let
 thread scheduling decide which run sees which epidemic seed, and reproducibility would evaporate
 in a way that only shows up under load.
 
@@ -565,16 +593,14 @@ seed of its own — a separately configured fitness seed would mean replicate ru
 evolution seeds still faced *identical* epidemic draws, which is exactly the thing replicates
 exist to vary.
 
-Deriving the seed from the graph's contents or its index instead would satisfy neither
-requirement — it reintroduces exactly the between-individual noise CRN removes, *and* freezes each
-network's epidemic forever.
+Deriving the seed from the graph's contents instead would be wrong under either strategy: it would
+freeze each network's epidemic forever.
 
 **Known limitation, accepted: steady-state carries stale fitnesses.** Steady-state scores only the
-two new children per mating event, so the batch counter advances per *event*. The fitness values
-sitting in the population were computed under different dice than the children being compared
-against them, and an individual that drew lucky dice keeps its inflated score for the rest of the
-run because nothing rescores it. Generational is immune — it rescores everyone each generation
-under one seed.
+two new children per mating event. The fitness values sitting in the population were computed under
+different dice than the children being compared against them, and an individual that drew lucky dice keeps its inflated score until a patient zero
+sweep, if the run has any left, rescores it. Generational is immune: it rescores everyone each
+generation under one seed.
 
 This is inherent to combining incremental scoring with a stochastic objective: the alternatives
 (rescoring the population periodically, or freezing the seed across a generation-equivalent) each
@@ -603,10 +629,9 @@ from the start: `2` is the start and the halfway point, `1` is the start only. S
 steady-state only, and a generational config that asks for them is refused (§7). The evolver runs
 the sweep (§6.3), and the node it chose is run state, not configuration.
 
-**Each candidate node is scored as one ordinary batch.** It takes the next batch seed, and every
-population member faces that seed, so the candidates are compared under different seeds. A seed
-shared across the whole sweep would not replay the same outbreak from a different starting node,
-so it would buy little for a special path through the scorer.
+**Every member faces its own epidemics under every candidate node**, like any other steady-state
+scoring, so a candidate's total adds up independent draws. A seed shared across the whole sweep would
+not replay the same outbreak from a different starting node, so it would buy little.
 
 **Guidance:** keep hot objectives native in Rust. The Python adapter (§8) is for prototyping,
 where developer speed matters more than run time.
@@ -637,8 +662,8 @@ unavailable on both registries (taken on crates.io since 2024-03-14, blocked out
 both share one name; the crate keeps `[lib] name = "get"` so `use get::` is unaffected and so
 `import get` does not break.
 
-The requirement to publish both applies **from 1.0 onward**. Publishing is automated on the version
-tag rather than performed by hand, so neither registry can be forgotten.
+The requirement to publish both binds releases numbered 1.0 and above. Publishing is automated on
+the version tag rather than performed by hand, so neither registry can be forgotten.
 
 **How a route-4 user obtains `get-run`: from source, and it is not in the wheel.** Route 4 is
 reached by cloning or forking the repository and building the binary — `cargo build --features cli`
@@ -690,7 +715,7 @@ would kill the Rust-library route silently, with no compile error inside `get`:
 - the `Fitness` trait, and `Direction`
 - the `Genome` implementations and their `Context` types
 - `SharedEvolutionContext`, each strategy's `TypeContext`, and `Evolver::new`
-- `Evolver::run` and `EvolutionOutcome`
+- `Evolver::run`, `EvolutionOutcome` and `TooManyDead`
 
 **Not in scope here:** the ergonomics of assembling a population and contexts by hand. That is a
 real cost of the Rust-library route and may deserve a builder later; it is not a reason to route
@@ -700,9 +725,9 @@ user objectives through the config enum instead.
 
 Every objective in §5.2 reads one SIR
 simulation, so §5's architecture and §5.2's epidemiology have never been distinguishable on a first
-read. This objective shares none of the epidemic vocabulary: no `evaluate_batch` override, no batch
-counter, no common-random-numbers concern, no stale-fitness caveat — it is deterministic, so a
-second call on the same graph gives the same score.
+read. This objective shares none of the epidemic vocabulary: no `evaluate_batch` or `evaluate_each`
+override, no seed counter, no common-random-numbers concern, no stale-fitness caveat: it is
+deterministic, so a second call on the same graph gives the same score.
 
 **What it computes.** Three structural statistics of a graph — degree histogram, clustering-
 coefficient histogram, Laplacian spectrum — each compared by an RBF kernel against the same
@@ -756,12 +781,17 @@ number of edges, and a minimum and a maximum total weight. Each bound is multipl
 - **A dead individual scores 10% worse than the worst living individual**, taken in engine
   orientation, where lower is better. The dead score follows the worst living score as the
   population changes, so it is always 10% worse.
-- **Every random member of the starting population is redrawn until it is alive.** A saved SDA
+- **Every random member of the starting population is redrawn until it is alive.** After 10,000 dead
+  draws in a row the run stops with an error naming the bounds. A saved SDA
   (§6) cannot be redrawn, so a dead one is refused when the config is loaded.
 - **A mating event is never repeated because its children are dead.** They take the dead score and
   the run moves on. A dead child counts as one evaluation (§6), though the objective never sees it.
-- **If every individual is dead, the run goes on.** The dead keep their last score, and the
-  statistics of a log row taken then cover them.
+- **A run stops with an error when more than 80% of its population is dead.** The error names the
+  mating event or generation, the number dead and the limit. Exactly 80% does not stop it. Both
+  evolvers check after every scoring that can change who is alive, and nothing of the stopped run is
+  reported as a result. `max_dead_fraction` sets the share and defaults to `0.8`.
+- **At `max_dead_fraction = 1.0` nothing stops a run.** If every individual is then dead, the dead
+  keep their last score, and the statistics of a log row taken then cover them.
 - **Off unless the bounds are set**, and a config that sets them for any other genome is rejected
   (§7).
 
@@ -776,9 +806,11 @@ the edge count toward a reference mean inside one objective.
 pub trait Evolver<G: Genome> {
     type TypeContext;
     fn new(shared: SharedEvolutionContext<G>, type_context: Self::TypeContext, population: Vec<G>) -> Self;
-    fn run<F: Fitness>(&mut self, fitness: &F, seed: u64) -> EvolutionOutcome<G>;
+    fn run<F: Fitness>(&mut self, fitness: &F, seed: u64) -> Result<EvolutionOutcome<G>, TooManyDead>;
 }
 ```
+
+The one error is §5.5's: too much of the population is dead.
 
 **The evolver does not build genomes.** Constructors differ per representation and some are
 fallible, so a generic evolver cannot mint a `G`. The dispatch layer builds the starting
@@ -814,7 +846,8 @@ run starts under when `patient_zero = "from_file"`, with a pinned `patient_zero`
 numbering. The run's results are still written 0-indexed.
 
 **Every value has one source of truth.** `SharedEvolutionContext` carries only the genome
-context, the rates, `max_mutations` and the selection strategy. Population size is
+context, the rates, `max_mutations`, the scope, the selection strategy, the crossover operator and
+`max_dead_fraction`. Population size is
 `population.len()`. Network size and edge cap belong to the genome context. Config still carries
 all three, but the dispatch layer is the only place they are read — a second copy on the context
 could drift, and nothing would report the disagreement.
@@ -970,17 +1003,18 @@ parents are replaced by their own children. The floor is *derived* from the arit
 **strategy-specific**: generational has no such floor, and the same `[scope] size` that is rejected
 here is accepted there.
 
-Scoring is incremental: only the two new children are evaluated per event, in one batch. Correct
-and cheap for a native objective; for a Python-backed one it means one FFI hop per *event*
-instead of per generation, which makes steady-state a poor fit for Python fitness.
+Scoring is incremental: only the two new children are evaluated per event, in one call that gives
+each its own epidemics (§5.2). Correct and cheap for a native objective; for a Python-backed one it
+means one FFI hop per *event* instead of per generation, which makes steady-state a poor fit for
+Python fitness.
 
-**An individual that is not replaced keeps the fitness it was born with.**
+**Between patient zero sweeps, an individual that is not replaced keeps the fitness it has.**
 It is the opposite of what §6.2 argues for. §6.2 rescores elites every generation on the
 grounds that the new number is a fresh sample of the same individual and that freezing the old one
-lets a lucky draw persist; here nothing but the two new children is ever rescored, so a score can
-stand for thousands
-of events — and the bias compounds in the worst available direction, since a lucky score makes an
-individual both likelier to be selected and less likely to be replaced. The exception is a dead
+lets a lucky draw persist; here a mating event scores nothing but its two new children, so until a
+patient zero sweep rescores the population a score can stand for thousands of events. The bias
+compounds in the worst available direction, since a lucky score makes an individual both likelier to
+be selected and less likely to be replaced. The exception is a dead
 individual (§5.5), which was never measured: its score follows the worst living score, and no
 objective is called to move it.
 
@@ -1013,7 +1047,8 @@ self-contained, and without it a run shorter than one interval produced nothing 
 
 ### 6.4 Run output
 
-Every run produces two things: a **convergence log** and a **best individual**.
+Every run that finishes produces two things: a **convergence log** and a **best individual**. A run
+stopped for its dead (§5.5) produces neither.
 
 **The log** — one row per logged iteration, which is every generation for generational and every
 `log_interval` mating events for steady-state (§6.3):
@@ -1021,11 +1056,14 @@ Every run produces two things: a **convergence log** and a **best individual**.
 | Column | |
 |---|---|
 | `iteration` | generation number, or mating-event number |
-| `best_fitness` | best in the population at that iteration |
-| `mean_fitness` | population mean |
-| `std_dev` | **population** deviation (divides by `n` — these are all the individuals there are, not a sample, so a single individual has deviation zero) |
+| `best_fitness` | best among the living at that iteration |
+| `mean_fitness` | mean over the living |
+| `std_dev` | **population** deviation over the living (divides by `n`, the number living, since these are all the individuals there are and not a sample; a single individual has deviation zero) |
 | `ci_95` | 95% confidence interval half-width on the mean — see the caveat below |
 | `num_dead` | individuals in the population that the necrotic filter (§5.5) marks dead at that iteration; 0 in a run without the filter |
+
+The living are the whole population unless the necrotic filter marks some of it dead. A row taken
+when nobody is alive covers everyone (§5.5).
 
 **The best individual** — the most fit genome (via `Genome::print`), the network it expressed as
 a weighted edge list, and its fitness.
@@ -1094,9 +1132,12 @@ elite_count     = 1
 type = "global"
 # size = 6                    random_subset only; distinct members per event (§6.1)
 
-[selection]                   # tournament
+[selection]                   # best | tournament
 type            = "tournament"
 tournament_size = 5
+
+[crossover]                   # two_point; the table may be omitted
+type = "two_point"
 
 [genome]                      # edge_edit | sda
 type        = "edge_edit"
@@ -1112,6 +1153,7 @@ gene_length = 256
 # max_edges_per_node = 4
 # min_weight_per_node = 4
 # max_weight_per_node = 16
+# max_dead_fraction = 0.8              sda only; a run with more of its population dead stops (§5.5)
 
 [fitness]                     # epi_spread | epi_length | epi_prof_match | struct_match | python
 type           = "epi_spread"
@@ -1194,6 +1236,8 @@ named exception:
   only (§4), probabilities like the others above
 - `0.0 <= zero_probability <= 1.0` when set, SDA only (§3.2)
 - the necrotic bounds are rejected for any genome but SDA (§5.5)
+- `0.0 <= max_dead_fraction <= 1.0`, SDA only, and refused when none of the four necrotic bounds is
+  set, since it could never act (§5.5)
 - a warning, not an error: a steady-state config under `max_evaluations` whose runs all end at a
   patient zero sweep, before one that would pass the budget or with too little of it left for a
   mating event after the last (§6.3)
@@ -1270,10 +1314,11 @@ Three things this requires, each of which fails silently if missed:
 - **A forwarding `impl Fitness for Box<dyn Fitness>`**, which must live beside the trait — the
   orphan rule rejects it anywhere else. It exists because `Evolver::run<F>` needs `F: Fitness`, and
   a `Box` holding a `Fitness` is not itself one until said so.
-- **Every method forwarded, including the three defaulted ones.** `direction`, `evaluate_batch`
-  and `set_patient_zero` have defaults, so omitting any one compiles and is wrong: a maximizing
-  objective would silently run backwards, a Python objective would fall back to the per-individual
-  rayon fan-out that §8 exists to prevent, and an SIR objective would keep the patient zero it was
+- **Every method forwarded, including the four defaulted ones.** `direction`, `evaluate_batch`,
+  `evaluate_each` and `set_patient_zero` have defaults, so omitting any one compiles and is wrong: a
+  maximizing objective would silently run backwards, a Python objective would fall back to the
+  per-individual rayon fan-out that §8 exists to prevent, an SIR objective would share one seed where
+  steady-state asked for one each (§5.2), and it would keep the patient zero it was
   built with, so neither a hand-off file's node nor a sweep (§5.2) would reach it.
 - **A factory, not a value.** Replicates need per-run objective instances (§8.1), so the erasing
   match must be re-run once per replicate rather than producing one shared box — a single boxed
@@ -1429,9 +1474,10 @@ ways: through a setter before `run`, as an inline config value, or as files a co
   silent one-step shift and a silent rescale are two ways to get a wrong number rather than an
   error, and neither is worth carrying for comparability with archived runs whose network size is
   usually not 128 anyway.
-- **An edge-edit base graph.** Not a config value: it is either data the user brings or the output
-  of a previous run. Since `run` already returns `(u, v, multiplicity)` triples, the two
-  representations **stack with no new data format**: evolve a topology with SDA, then refine it
+- **An edge-edit base graph.** Either data the user brings or the output of a previous run. It
+  arrives through a setter, or as a file that `[genome] base_graph` names in a config file; the
+  graph itself is never written into the config. Since `run` already returns
+  `(u, v, multiplicity)` triples, the two representations **stack with no new data format**: evolve a topology with SDA, then refine it
   with edge-edit. The output file carries the run's patient zero, when it has one, and both
   evaluation counts beside the edges, and the next stage reads them as §6.4 describes.
 - **The reference set for §5.4's structural-distance objective**, a folder of edge files named by
@@ -1460,10 +1506,10 @@ GIL, with the Python adapter re-acquiring it per batch.
    also seeds a genome of `NULL_GENE`s (§6).
 
 Checks 1–3 **reject**, raising an error that names the offending value. They do not clamp and do not
-drop. `Graph::set_edge` stays permissive by contrast, and deliberately: the nine operations apply
-randomly drawn gene fields and must be no-ops when their preconditions fail, so making
-`set_edge` fallible would turn that into an error path in all nine. Permissiveness that is right for
-engine-generated indices is wrong for caller-supplied data at the boundary.
+drop. `Graph::set_edge` stays permissive by contrast, and deliberately: every engine caller has
+already checked its vertices (§2) and never asks for more than the cap, so a fallible `set_edge`
+would hand each of them an error that cannot occur. Permissiveness that is right for engine-generated
+indices is wrong for caller-supplied data at the boundary.
 
 **A base graph may arrive from a file as well as from a setter call, and a reference set (§5.4)
 arrives only as files.**
@@ -1477,7 +1523,7 @@ eagerly, whole-file, before anything is built — the same shape as checks 1–3
 rejected outright and names the offending line, a repeated edge (canonicalized as
 `(min(u,v), max(u,v))`, so order never hides a duplicate) overwrites with a warning, a zero-weight
 edge warns, a negative weight is rejected, a missing file is a loud error, and an empty file is a
-warning with an empty graph. Floating-point weights are out of scope for now.
+warning with an empty graph. Weights are whole numbers, and a fractional one is rejected.
 
 **Every caller-supplied edge file carries `# nodes = N`, and there is no inference fallback.**
 A line beginning `#` is a comment; only `nodes`, `min_node_index`, `patient_zero`, `evaluations`,
@@ -1525,7 +1571,8 @@ Stated so their absence reads as a decision rather than an oversight.
 - **Single objective.** One `f64` per individual. The pymoo-shaped interface (§8) is about the
   batched call signature, not multi-objective optimization — there is no Pareto front, no
   non-dominated sorting, no crowding distance.
-- **Fixed-length runs.** A run ends after `num_generations` or `num_mating_events`. There is no
+- **Fixed-length runs.** A run ends after `num_generations` or `num_mating_events`, or at its
+  `max_evaluations` budget (§6). Its one early stop is the error of §5.5. There is no
   convergence detection, no stagnation cutoff, no target-fitness early stop.
 - **Fixed-size genomes.** `gene_length` and the SDA dimensions are set once per run. Crossover
   tolerates unequal lengths defensively, but nothing produces them.

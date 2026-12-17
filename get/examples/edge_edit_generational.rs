@@ -208,6 +208,8 @@ fn main() {
         scope: Scope::Global,
         selection: Selection::Tournament { tournament_size: 7 },
         crossover: Crossover::TwoPoint,
+        // Only an SDA outside its necrotic bounds is ever dead.
+        max_dead_fraction: 1.0,
     };
 
     // 5. The objective, built by hand. `run_seed` fixes which epidemics every
@@ -237,7 +239,9 @@ fn main() {
     };
 
     let mut evolver = GenerationalEvolver::new(shared, strategy, population);
-    let outcome = evolver.run(&fitness, SEED);
+    let outcome = evolver
+        .run(&fitness, SEED)
+        .expect("a max_dead_fraction of 1.0 never stops a run");
 
     // 7. Reading the result. Everything inside the engine is lower-is-better,
     //    whatever the objective computed, so convert once on the way out —

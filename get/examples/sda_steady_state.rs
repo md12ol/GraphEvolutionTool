@@ -127,6 +127,9 @@ fn main() {
         // from the scope being small, not from a draw within it.
         selection: Selection::Best,
         crossover: Crossover::TwoPoint,
+        // With `necrotic_bounds` set, the share of dead networks past which
+        // the run stops with an error. Nothing here can die.
+        max_dead_fraction: 1.0,
     };
 
     // 3. The driving objective. The target is the shape of epidemic being
@@ -162,7 +165,9 @@ fn main() {
     };
 
     let mut evolver = SteadyStateEvolver::new(shared, strategy, population);
-    let outcome = evolver.run(&fitness, SEED);
+    let outcome = evolver
+        .run(&fitness, SEED)
+        .expect("a max_dead_fraction of 1.0 never stops a run");
 
     let best = outcome.direction.orient(outcome.best_fitness_engine);
     println!("sda + steady-state, objective epi_prof_match");

@@ -123,7 +123,8 @@
   compared against them. The alternatives, rescoring periodically or freezing the seed across a
   generation equivalent, each trade it for a different distortion rather than removing it. So it is
   accepted and documented, with the guidance to prefer generational when the comparison needs to be
-  fair. <a href="guide/variation.html#steady-state">→</a>
+  fair. Since no seed could be common to every score a steady-state run compares, each network is
+  scored under epidemics of its own, the two children of one event included. <a href="guide/variation.html#steady-state">→</a>
 </p>
 
 <h2>Smaller Decisions, Each With a Reason</h2>
@@ -175,7 +176,10 @@
             non-dominated sorting, no crowding distance.</td></tr>
     <tr><td><b>Fixed-length runs</b></td>
         <td>A run ends after its configured generations or mating events. No convergence detection,
-            no stagnation cutoff, no target-fitness early stop.</td></tr>
+            no stagnation cutoff, no target-fitness early stop. The one early stop is an error: an
+            SDA run ends when
+            <a href="guide/configuration.html#dead-bounds">too much of its population is
+            dead</a>.</td></tr>
     <tr><td><b>Fixed-size genomes</b></td>
         <td>Gene length and the SDA dimensions are set once per run. Crossover tolerates unequal
             lengths defensively, but nothing produces them.</td></tr>

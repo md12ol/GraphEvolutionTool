@@ -421,6 +421,38 @@ mod tests {
         assert_eq!(graph.weight(0, 2), 0);
     }
 
+    /// Over one full cycle of indices each neighbour comes up once per edge
+    /// copy, in both steps of a walk and in Swap.
+    #[test]
+    fn operations_pick_a_neighbour_in_proportion_to_edge_weight() {
+        let walked = graph_with_edges(5, &[(0, 1, 3), (0, 2, 1), (1, 3, 1), (2, 4, 1)]);
+        for op in [Hop, LocalAdd, LocalToggle] {
+            // Index 3 from node 1 passes its three copies back to node 0.
+            for (i, endpoint) in [(0, 3), (1, 3), (2, 3), (3, 4)] {
+                let mut graph = walked.clone();
+                walk(op, 0, i, 3).apply(&mut graph);
+                assert_eq!(graph.weight(0, endpoint), 1, "{op:?} at index {i}");
+            }
+        }
+
+        let swapped = graph_with_edges(
+            8,
+            &[
+                (0, 1, 3),
+                (0, 3, 1),
+                (0, 4, 1),
+                (2, 5, 1),
+                (2, 6, 1),
+                (2, 7, 1),
+            ],
+        );
+        for (i, neighbour) in [(0, 1), (1, 1), (2, 1), (3, 3), (4, 4)] {
+            let mut graph = swapped.clone();
+            swap_gene(0, 2, i, 0).apply(&mut graph);
+            assert_eq!(graph.weight(2, neighbour), 1, "Swap at index {i}");
+        }
+    }
+
     #[test]
     fn local_operations_are_noops_without_a_two_hop_endpoint() {
         let mut graph = graph_with_edges(3, &[(0, 1, 1)]);
@@ -437,7 +469,8 @@ mod tests {
     fn hop_moves_one_copy_and_can_increase_target_multiplicity() {
         let mut graph = graph_with_edges(3, &[(0, 1, 2), (1, 2, 1), (0, 2, 2)]);
 
-        walk(Hop, 0, 0, 1).apply(&mut graph);
+        // Node 1 holds two copies of its edge to 0, so index 2 is node 2.
+        walk(Hop, 0, 0, 2).apply(&mut graph);
 
         assert_eq!(graph.weight(0, 1), 1);
         assert_eq!(graph.weight(0, 2), 3);
@@ -469,7 +502,7 @@ mod tests {
         let mut graph = graph_with_edges(3, &[(0, 1, 2), (1, 2, 1), (0, 2, 5)]);
         let before = graph.clone();
 
-        walk(Hop, 0, 0, 1).apply(&mut graph);
+        walk(Hop, 0, 0, 2).apply(&mut graph);
 
         assert_eq!(graph, before);
     }

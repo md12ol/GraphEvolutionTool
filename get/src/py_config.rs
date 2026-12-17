@@ -362,6 +362,7 @@ pub enum PyGenomeConfig {
         max_edges_per_node = None,
         min_weight_per_node = None,
         max_weight_per_node = None,
+        max_dead_fraction = None,
     ))]
     Sda {
         num_states: usize,
@@ -386,6 +387,10 @@ pub enum PyGenomeConfig {
         max_edges_per_node: Option<f64>,
         min_weight_per_node: Option<f64>,
         max_weight_per_node: Option<f64>,
+        /// The run stops with a `RuntimeError` once more than this fraction of
+        /// its population is dead; omitted, 0.8, and 1.0 never stops one.
+        /// Needs one of the four limits above.
+        max_dead_fraction: Option<f64>,
     },
     // ADD A GENOME STEP 7 — the Python-side variant, if the representation should
     // be selectable from Python, plus its arm in `to_toml_value` below writing
@@ -603,6 +608,7 @@ fn python_attribute_path(field: &str) -> Option<&'static str> {
         "max_edges_per_node" => Some("config.genome.max_edges_per_node"),
         "min_weight_per_node" => Some("config.genome.min_weight_per_node"),
         "max_weight_per_node" => Some("config.genome.max_weight_per_node"),
+        "max_dead_fraction" => Some("config.genome.max_dead_fraction"),
         // ADD A GENOME STEP 7 — one line per field step 4's validation names, or a
         // Python caller gets an error naming a TOML field they never wrote.
         //
@@ -1013,6 +1019,7 @@ impl PyGenomeConfig {
                 max_edges_per_node,
                 min_weight_per_node,
                 max_weight_per_node,
+                max_dead_fraction,
             } => {
                 table.insert("type".to_string(), Value::String("sda".to_string()));
                 table.insert(
@@ -1041,14 +1048,15 @@ impl PyGenomeConfig {
                 if let Some(probability) = zero_probability {
                     table.insert("zero_probability".to_string(), Value::Float(*probability));
                 }
-                for (key, bound) in [
+                for (key, limit) in [
                     ("min_edges_per_node", min_edges_per_node),
                     ("max_edges_per_node", max_edges_per_node),
                     ("min_weight_per_node", min_weight_per_node),
                     ("max_weight_per_node", max_weight_per_node),
+                    ("max_dead_fraction", max_dead_fraction),
                 ] {
-                    if let Some(bound) = bound {
-                        table.insert(key.to_string(), Value::Float(*bound));
+                    if let Some(limit) = limit {
+                        table.insert(key.to_string(), Value::Float(*limit));
                     }
                 }
                 if let Some(mutation) = mutation {
@@ -1377,6 +1385,7 @@ mod tests {
             max_edges_per_node: Some(4.0),
             min_weight_per_node: Some(5.0),
             max_weight_per_node: Some(16.0),
+            max_dead_fraction: Some(0.5),
         };
         config.max_edge_multiplicity = 5;
         // Sweeps are steady-state only, so this is the fixture that may carry
@@ -1431,6 +1440,7 @@ mod tests {
                 max_edges_per_node,
                 min_weight_per_node,
                 max_weight_per_node,
+                max_dead_fraction,
                 mutation,
             }) => {
                 assert_eq!(mutation, SdaMutationConfig::RedrawOne);
@@ -1448,6 +1458,7 @@ mod tests {
                 assert_eq!(max_edges_per_node, Some(4.0));
                 assert_eq!(min_weight_per_node, Some(5.0));
                 assert_eq!(max_weight_per_node, Some(16.0));
+                assert_eq!(max_dead_fraction, Some(0.5));
             }
             other => panic!("expected sda, got {other:?}"),
         }

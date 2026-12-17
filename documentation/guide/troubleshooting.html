@@ -154,6 +154,17 @@ $env:VIRTUAL_ENV = "$PWD\.venv"
   direction and plot <code>best_fitness</code> and <code>mean_fitness</code> from the history.
 </p>
 
+<h3>An SDA run stops because too many individuals are dead</h3>
+
+<p>
+  <code>stopped at mating event 412: 201 of 250 individuals are dead, more than max_dead_fraction =
+  0.8 allows</code> means most children fell outside the
+  <a href="configuration.html#dead-bounds">dead bounds</a>, so nearly all of the run's evaluations
+  went to networks that can never win. Loosen the bounds, or lower <code>mutation_rate</code> or
+  <code>max_mutations</code> so fewer children leave them. Raise <code>max_dead_fraction</code>, up
+  to <code>1.0</code>, only if a mostly dead population is what you want to study.
+</p>
+
 <h3>A Python objective stops with <code>PanicException</code></h3>
 
 <p>
